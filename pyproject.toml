@@ -1,6 +1,6 @@
 [project]
 name = "livedocs"
-version = "0.2.1"
+version = "0.2.2"
 description = "Notes that know when the code moved on: hash-anchored live docs with a git commit gate, over Fiberplane drift."
 readme = "README.md"
 license = "MIT"

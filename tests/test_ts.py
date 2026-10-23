@@ -216,3 +216,18 @@ def test_jsx_text_whitespace_follows_jsx():
     assert h(base, "C") == h(base.replace("</b> y", "</b>   y"), "C")
     assert h("export const C = () => <p>hello world</p>", "C") == \
         h("export const C = () => (\n  <p>\n    hello\n    world\n  </p>\n)", "C")  # reflow
+
+
+def test_coverage_says_when_mentions_wait_on_untracked_files(ts_repo):
+    from livedocs import coverage as cov
+    (ts_repo / "src/lib/posts.ts").write_text("export function getLatestPost() { return 1 }\n")  # not `git add`ed
+    (ts_repo / "vault/Modules/posts.md").write_text("# src/lib/posts.ts\n\n`getLatestPost()` returns the newest post.\n")
+    rows = {r.note: r for r in cov.coverage(ts_repo, "vault")}
+    assert rows["Modules/posts.md"].anchored == 0
+    assert rows["Modules/posts.md"].untracked == {"getLatestPost()": ["src/lib/posts.ts"]}
+    text = cov.report(list(rows.values()))
+    assert "resolve only against files git doesn't track yet" in text and "src/lib/posts.ts" in text
+    assert "`getLatestPost()`" not in text.split("Dangling")[-1].split("resolve only")[0]  # not listed as stale
+    subprocess.run(["git", "-C", str(ts_repo), "add", "-A"], check=True)
+    rows = {r.note: r for r in cov.coverage(ts_repo, "vault")}
+    assert rows["Modules/posts.md"].anchored == 1 and rows["Modules/posts.md"].untracked == {}

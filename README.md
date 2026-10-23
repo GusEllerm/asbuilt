@@ -94,7 +94,7 @@ edit code ──► git commit
 | `livedocs check <note> [--json]` | one note's state: `fresh`, `changed`, `broken`, `unknown`, `snapshot` |
 | `livedocs affected [--cached]` | notes bound to files changed in the working tree (or the index) |
 | `livedocs verify` | CI: every stamped note against the checked-out tree; exit 1 on changed/broken |
-| `livedocs coverage` | per-note anchored / dangling mentions |
+| `livedocs coverage` | per-note anchored / dangling mentions, and mentions waiting on files not yet `git add`ed |
 | `livedocs rebind` | after an upgrade: re-stamp every unedited note under the current binding rules |
 | `livedocs signatures [--cached \| --rev C] [--json]` | exported API signatures changed, added or removed: staged against HEAD, or commit `C` against its first parent |
 | `livedocs survey` | resolution statistics over a vault (diagnostics) |
