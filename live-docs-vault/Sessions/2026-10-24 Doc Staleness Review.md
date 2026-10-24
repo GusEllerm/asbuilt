@@ -26,10 +26,10 @@ The user asked, through the personal-website session, for out-of-date documentat
 
 ## Decisions
 
-- **User:** D22 records the user's own action (making the repo public), found today.
+- **User:** D22 records the user's own action (making the repo public), found today. D23: release 0.2.2.
 - **Agent:** none proposed.
 
 ## Open threads / next steps
 
 - The calibration pass for run 1 (the user's).
-- Branch `coverage-untracked` (0.2.2: the coverage hint for files not yet `git add`ed) is waiting on the user's call to release.
+- Released 0.2.2 the same session (D23): the coverage hint for files not yet `git add`ed. The docs fixes went to `main` first.
