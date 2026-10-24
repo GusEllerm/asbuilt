@@ -4,12 +4,15 @@ status: active
 authority: log
 summary: "Phase 1b (D13 form): six headless Opus sessions made real changes on the testbench against the commit gate. Every reconciliation was honest and substantive; no gaming; two mechanism bugs found and fixed; overhead is set by how many notes mention a symbol, and declaring dated notes as snapshots (P25) removed 44% of bindings and most hand acks."
 created: 2026-09-23
-updated: 2026-09-23
-reviewed: 2026-09-23
+updated: 2026-10-24
+reviewed: 2026-10-24
 tags: [live-docs, results, phase-1b]
 ---
 
 # 1b Run 1
+
+> **Measured with:** livedocs before its first release (code from `f7c1ee3`, with the two fixes below, `c0a47cb` and `a4bffd5`, applied between runs; the P25 runs at `c87a5cd`), 2026-09-23. 0.1.0 shipped that evening.
+> **Correction (2026-10-24):** three figures in the text did not match this note's own tables and the run artefacts (`results/1b/run*/`, recounted): hand-written reconciliations were 30 (8 updates, 22 acks), not "25"; the per-task cost was $0.29–0.52, not "$0.30–0.55"; mechanical acks were 44 of 74 reconciliations, not "of 78". The tables were right and are unchanged.
 
 > **Question (D13):** at commit, does the agent that changed the code reconcile the affected notes well — correct updates, honest acks, no gaming?
 > **Setup:** testbench branch `1b-base` (gate installed via `livedocs init`, default tiers, 79 notes stamped, 1,519 bindings). One headless Claude Code session per task (`claude -p`, Opus, `acceptEdits`, tools Read/Edit/Write/Bash/Grep/Glob), each on a fresh branch, told only to make the change and commit. The agent learns about the gate from the `CLAUDE.md` block and from the blocked commit. Artefacts: `results/1b/run1*/` (session result, commits, code/note/stamp diffs, the gate's audit log). Graded by the orchestrating agent from the diffs.
@@ -42,7 +45,7 @@ Overhead is set by **how many notes mention the symbol**, not by the size of the
 - **Dated review notes** (`Reference/Review 2026-09-03 — …`, `Security review …`) mention almost every symbol and are acked with "dated snapshot" every time. They should not be stamped as live documentation at all → P25.
 - **The same reason repeated** across several notes for one change; an `--ack-all` for a change is a small UX win.
 
-Mechanical acks (comment-only, verified moves, members-unchanged) absorbed 44 of 78 reconciliations without the agent's involvement.
+Mechanical acks (comment-only, verified moves, members-unchanged) absorbed 44 of 74 reconciliations without the agent's involvement.
 
 ## Run 2: with snapshot notes declared (P25)
 
@@ -63,7 +66,7 @@ t1's gate passed on the first commit: the agent ran `livedocs affected`, updated
 
 ## What this says about D13 and D15
 
-- The committing agent **is** a competent judge when handed the facts: 25 hand-written reconciliations, all correct, at $0.30–0.55 per task including the change itself. The read-time precision that killed the verdict framing in 1a is irrelevant here; the agent decides with context.
+- The committing agent **is** a competent judge when handed the facts: 30 hand-written reconciliations in the six graded runs (8 updates, 22 acks), all correct, at $0.29–0.52 per task including the change itself. The 7 acks t6's first run forced on a mechanism bug were true as well. The read-time precision that killed the verdict framing in 1a is irrelevant here; the agent decides with context.
 - Ack-with-reason (D15) produced reviewable, honest stamps; nothing suggests forced text edits would have helped.
 - The cost model is per-mention, so coverage and note hygiene (P25) matter more than fingerprint precision.
 

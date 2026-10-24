@@ -11,6 +11,7 @@ tags: [live-docs, results, typescript]
 
 # TS Run 1
 
+> **Measured with:** livedocs 0.2.0 as developed on branch `ts-support` (the first path rule, then the revised rule at a 1,000-line limit; the 600-line figures that 0.2.0 shipped with are re-scored from those runs, not run directly), against 0.1.4 (`a9f2e4a`) with the same harness patch. 0.2.1 changed what a path binds for non-code files (P33), which these TypeScript numbers don't exercise.
 > **Provenance:** replays run by the agent on 2026-10-23 on detached clones in `testbench/` (gitignored) with livedocs 0.2.0 (branch `ts-support`) and, for the baseline, 0.1.4 (`a9f2e4a`) with the same harness patch. Artefacts: `results/gw-gate-base`, `gw-gate-new`, `gw-1a`, `sd-gate-base`, `sd-gate-new` (rows compressed). Design: [[TypeScript Support]].
 
 ## 1. Method

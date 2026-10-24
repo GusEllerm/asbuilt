@@ -4,8 +4,8 @@ status: active
 authority: specifies
 summary: "Every project decision, with date, who made it (user or agent), and status (accepted, proposed, contested or superseded)."
 created: 2026-09-21
-updated: 2026-10-23
-reviewed: 2026-10-23
+updated: 2026-10-24
+reviewed: 2026-10-24
 tags: [live-docs, decisions]
 ---
 
@@ -39,11 +39,12 @@ For a decision that needs more than one row, write a note from the [[Decision]] 
 | D12 | 2026-09-23 | **1a verdict: D then C.** Fix the tooling noise (member-level fingerprints, comment-insensitive hashing, move detection, attribute resolution, dangling-mention warning, file anchors for config files), re-run 1a, then add an LLM judge between the hash and the agent. (Resolves C5.) | user | [[1a Run 1]] |
 | D11 | 2026-09-22 | **Write-time posture: block at commit.** A pre-commit hook compares *staged* blobs; `changed` and `broken` notes in the staged tree must be updated or acked before the commit; `unknown` never blocks. CI runs the same check as the backstop for `--no-verify`, merges and rebases. The Stop hook stays non-blocking (a heads-up). Consequence: every commit's notes are vouched for against that commit's code, so the diff base is always the last commit that touched the stamp. Phase 1a stays list-only; 1b tests block-at-commit directly (update / ack / `--no-verify` behaviour). | user | [[2026-09-22 Resolving the Review]] |
 | D16 | 2026-09-23 | **MIT licence.** (Recorded 2026-10-23; the choice is in the session log.) | user | [[2026-09-23 Runs 1 and 2]] |
+| D22 | 2026-10-24 | **The repository `GusEllerm/vault-drift` is public.** GitHub's event log shows it made public on 2026-09-23 at 00:10 UTC by the user, the minute its remote was recorded (`51ebc9b`), so D17's "stays private" (2026-09-24) rested on a mistaken premise; the vault had called it private since. Recorded on 2026-10-24 when the ellerm.com page, which links here, found the discrepancy. Supersedes D17's visibility half. | user | [[2026-10-24 Doc Staleness Review]] |
 | D21 | 2026-10-23 | **Release 0.2.1:** the Obsidian/GUI hook fixes and path rules (P33–P35) and `livedocs signatures` (P36), whose request the user confirmed in this session. | user | [[2026-10-23 TypeScript Support]] |
 | D18 | 2026-10-23 | **P29 accepted with a 600-line limit:** a backtick path to a TS/JS/Astro module binds the whole file if the module has at most 600 lines, otherwise only its default export (`path_anchors` configurable). Chosen from [[TS Run 1]]'s curve: 362 hand reconciliations on gravity-works (931 under 0.1.4), 5 of the 6 sampled anchorable misses flagged. | user | [[2026-10-23 TypeScript Support]] |
 | D19 | 2026-10-23 | **Release 0.2.0:** merge `ts-support` into `main`, tag `v0.2.0`, publish to PyPI. P26–P28 and P30–P32 ship as built; their status stays proposed until reviewed. | user | [[2026-10-23 TypeScript Support]] |
 | D20 | 2026-10-23 | **The global `livedocs` tool is installed from PyPI**, not as an editable install of the live-docs checkout, so development can't reach other projects' gates. | user | [[2026-10-23 TypeScript Support]] |
-| D17 | 2026-09-24 | **Distribute through PyPI; the repo stays private.** Chosen over making the repo public when an agent couldn't install from the private repo. Releases are tag-driven (`v*`) via trusted publishing. (Recorded 2026-10-23.) | user | [[2026-09-24 PyPI Release]] |
+| D17 | 2026-09-24 | **Distribute through PyPI; the repo stays private.** *(Visibility superseded by D22: the repo has been public since 2026-09-23. The PyPI half stands.)* Chosen over making the repo public when an agent couldn't install from the private repo. Releases are tag-driven (`v*`) via trusted publishing. (Recorded 2026-10-23.) | user | [[2026-09-24 PyPI Release]] |
 
 ## Proposed: design v0.2 (awaiting user review)
 

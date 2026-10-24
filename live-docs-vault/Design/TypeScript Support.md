@@ -2,16 +2,16 @@
 type: design
 status: draft
 authority: specifies
-summary: "Draft v0.1: livedocs for TypeScript, JavaScript, Astro and JSON config keys — tree-sitter parsing, drift where it can fingerprint, member hashes everywhere, module paths binding only their default export (P26–P31). Built in 0.2.0; measured in [[TS Run 1]]."
+summary: "livedocs for TypeScript, JavaScript, Astro and JSON config keys: tree-sitter parsing, drift where it can fingerprint, member hashes everywhere, a path to a module of up to 600 lines binding the whole file (D18). Built in 0.2.0 (P26–P32), extended in 0.2.1 (P33–P36); measured in [[TS Run 1]]."
 created: 2026-10-23
-updated: 2026-10-23
-reviewed: 2026-10-23
+updated: 2026-10-24
+reviewed: 2026-10-24
 tags: [live-docs, design, typescript]
 ---
 
 # TypeScript Support
 
-> **Status: draft v0.1, 2026-10-23.** Requested by the user through the personal-website session (the user's new Astro site will use livedocs as its development framework). Everything here is built (branch `ts-support`, 0.2.0). The design choices are agent proposals P26–P31 in [[Decision Log]] until the user accepts them; measurements are in [[TS Run 1]].
+> **Status: draft v0.1, 2026-10-23; released in 0.2.0, extended in 0.2.1.** Requested by the user through the personal-website session (the user's new Astro site will use livedocs as its development framework). Everything here is built. 0.2.1 added, after the website's Phase 0 review: hooks that work under GUI apps such as the Obsidian Git plugin, `ignore_paths`, no binding of vault notes, media or lockfiles by path (P33–P35), and `livedocs signatures` for API-change gates (P36). The design choices are agent proposals P26–P31 in [[Decision Log]] until the user accepts them; measurements are in [[TS Run 1]].
 > **Provenance:** drift facts were probed by the agent on 2026-10-23 with drift v0.10.1 (scratch repo, results below). Testbench facts come from detached clones of the user's gravity-works and scheduler-dojo repositories (`testbench/`, gitignored).
 
 ## 1. Why livedocs has to parse TypeScript itself

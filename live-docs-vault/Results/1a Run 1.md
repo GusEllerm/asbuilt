@@ -11,7 +11,8 @@ tags: [live-docs, results, phase-1a]
 
 # 1a Run 1
 
-> **Status:** agent-graded; the user's calibration pass (7 misses + 25 random flags, `results/1a-run1/user-calibration.md`) is pending. Numbers may move slightly after it.
+> **Status:** agent-graded. The user's calibration pass (7 misses + 25 random flags, `results/1a-run1/user-calibration.md`) **had not been done as of 2026-10-24** (no user verdicts in `results/1a-run1/verdicts/`); it is listed as open for the user in [[Start Here]]. Until it is, these are the grader agents' numbers.
+> **Measured with:** livedocs before its first release (code at `1a763de`, 2026-09-22): drift's top-level fingerprints plus a decorator hash, Python only. No member hashes, move detection or snapshot notes yet; those came with the D fixes ([[1a Run 2]]), P24 and P25, and later releases changed more (0.2.0: Python member hashes stable across CPython versions).
 > **Artefacts:** `results/1a-run1/` in the repo (summary, episodes, verdicts; rows and items compressed). Replay branch `replay/20260923-…` in the testbench clone.
 
 ## Setup (as run)

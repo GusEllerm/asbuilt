@@ -11,6 +11,7 @@ tags: [live-docs, design, implementation]
 
 # Implementation Plan
 
+> **Historical (noted 2026-10-24):** this was the Phase 1 plan; M1–M5 were done on 2026-09-23 and released from 0.1.0. Where it says Python only, see [[TypeScript Support]] (TypeScript/JavaScript, Astro and JSON config keys since 0.2.0). Accepted decisions D11–D15 changed parts of it, as they did [[Live Docs Design]].
 > **Status: draft v0.2, 2026-09-22.** Revised after [[2026-09-22 Implementation Plan Review]]. Implements [[Live Docs Design]] v0.3 for Phase 1 only. drift facts below were verified on the testbench with drift v0.10.1.
 
 ## 1. Scope

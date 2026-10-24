@@ -12,6 +12,7 @@ tags: [live-docs, session]
 # 2026-09-24 PyPI Release
 
 > Provenance: written on 2026-09-24 as a section appended to [[2026-09-23 Runs 1 and 2]]; moved here unchanged on 2026-10-23 so each session has its own log.
+> **Correction (2026-10-24):** the repository was already public (since 2026-09-23 00:10 UTC, GitHub's event log), so whatever stopped that install, it was not the repository being private; see D22 in [[Decision Log]].
 
 ## Published (2026-09-24)
 

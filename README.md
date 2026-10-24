@@ -45,7 +45,9 @@ Then `livedocs` itself, from PyPI (its only dependencies are the tree-sitter Typ
 uv tool install livedocs                   # or: pipx install livedocs
 ```
 
-To hack on it: `uv tool install --editable /path/to/vault-drift`.
+To hack on it: `uv tool install --editable /path/to/vault-drift`. Every repository's gate then runs
+whatever that checkout holds, half-finished branches included, so develop in a separate worktree or
+keep the editable install off your everyday PATH.
 
 Then, in the repository that holds the vault:
 
@@ -210,7 +212,7 @@ Or with the [pre-commit](https://pre-commit.com) framework, add to `.pre-commit-
 
 ```yaml
 - repo: https://github.com/GusEllerm/vault-drift
-  rev: v0.2.0
+  rev: v0.2.1
   hooks: [{ id: livedocs-gate }]
 ```
 
@@ -221,8 +223,9 @@ Or with the [pre-commit](https://pre-commit.com) framework, add to `.pre-commit-
 - It sees code the note names in backticks. A prose claim with nothing to anchor ("tokens rotate every
   15 minutes") is reported `unknown`, never `fresh`. `livedocs coverage` shows how much of each note that is.
 - It does not follow the call graph: a note's claim about what a function *does* can go stale when a
-  callee changes. That is the residual miss class, measured at about 1 in 20 real changes on the
-  reference history.
+  callee changes. That is the residual miss class: 1 of the 23 note-invalidating changes an anchor could
+  have caught on the Python reference history (hpc-bridge, run 1). On the TypeScript one (gravity-works)
+  such changes were half the sampled misses until a path to a small module bound the whole file.
 - Python, TypeScript/JavaScript, Astro and JSON config keys (see [Languages](#languages)). Module
   resolution reads tsconfig/jsconfig `paths`, not bundler aliases (Vite `resolve.alias`). An Astro
   template is compared as normalised text (comments and whitespace removed, `<script>` as TS tokens), not
@@ -234,7 +237,13 @@ Or with the [pre-commit](https://pre-commit.com) framework, add to `.pre-commit-
 ## Background
 
 Design, decisions and the measurements behind every choice live in the vault at `live-docs-vault/`
-(start at `Start Here.md`). The short version: on a real 141-commit history, the hash flagged 22 of the
-23 note-invalidating changes an anchor covered; only ~5% of flags marked a change that made a note wrong
-— which is why the signal is delivered as a fact at commit time, to the agent that has the context, and
-never as a verdict.
+(start at `Start Here.md`). The short version:
+
+- **Python** (hpc-bridge, 141 commits, livedocs before its first release; `Results/1a Run 1.md` and
+  `1a Run 2.md`): the hash flagged 22 of the 23 note-invalidating changes an anchor covered, but only
+  2.7% of its flags (22 of 830) marked a change that made a note wrong in run 1, and 5.1% after run 2's
+  fixes. That is why the signal is a fact delivered at commit time to the agent that has the context,
+  never a verdict. Agents reconciling at the gate did it honestly and well (`Results/1b Run 1.md`).
+- **TypeScript** (gravity-works, 338 commits, livedocs 0.2.0; `Results/TS Run 1.md`): the gate asks for
+  an estimated 362 hand reconciliations where 0.1.4 asked for 931, with a graded sample behind the
+  600-line path rule.

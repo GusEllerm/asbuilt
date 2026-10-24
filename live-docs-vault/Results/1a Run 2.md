@@ -11,6 +11,8 @@ tags: [live-docs, results, phase-1a]
 
 # 1a Run 2
 
+> **Measured with:** livedocs before its first release, code at `ba54e61` (2026-09-23): the D fixes (member-level fingerprints, move detection, dangling-mention warnings, config-file anchors). Constant anchors (P24) and snapshot notes (P25) came later the same day, 0.1.0 that evening.
+
 > **Status:** agent-graded (Opus graders for the 455 new items; 728 verdicts carried over from [[1a Run 1]] where the question was unchanged; 67 pre-graded mechanically). The user's calibration pass is still pending. Artefacts in `results/1a-run2/`.
 
 ## What changed between runs (D12, step D)

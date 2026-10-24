@@ -4,8 +4,8 @@ status: active
 authority: specifies
 summary: "Rules for reading and writing this vault: folder layout, frontmatter schema, writing rules, and what to do at the end of a session."
 created: 2026-09-21
-updated: 2026-09-21
-reviewed: 2026-09-21
+updated: 2026-10-24
+reviewed: 2026-10-24
 tags: [live-docs, conventions]
 ---
 
@@ -53,7 +53,7 @@ tags: [live-docs]
 - **`summary`** is for triage. Agents can scan summaries with grep instead of opening every note, so keep it accurate when the content changes.
 - **`updated` and `reviewed` mean different things.** `updated` is when the content last changed. `reviewed` is when someone last confirmed the content is still accurate.
 - **Keep frontmatter flat,** with no nested objects. Obsidian can't display them and rewrites the block when properties are edited. Quote strings that could look like numbers or hashes.
-- **Code anchors come later.** Once the project has code, notes that describe it add `depends_on` anchors as in [[Live Docs Design#6.3 Declaring dependencies]]. Until the checker exists, list the anchors anyway so they can be stamped later.
+- **This vault is not checked against code.** livedocs exists (since 2026-09-23) and CI runs `livedocs verify` on this vault as a working example, but no note here is stamped: the notes are design, decisions, results and session logs, about the project rather than descriptions of its code. Where livedocs is used, anchors come from a note's backtick mentions; a `depends_on` field is hashed with the note but adds no anchors.
 
 ## Writing rules
 
