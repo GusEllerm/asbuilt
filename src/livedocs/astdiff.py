@@ -160,6 +160,25 @@ def _stable_dump(node, *, code_only: bool = False, lazy_zero: bool = False) -> s
     return repr(node)
 
 
+def _dump_0_1(node, py: int) -> str:
+    """What `ast.dump` prints on Python 3.`py` (12, 13 or 15; 3.14 prints what 3.13 does), on any Python.
+    0.1 hashed that. 3.12 prints empty lists; 3.13 leaves them out; 3.15 also leaves out `ctx=Load()`, and
+    adds `is_lazy=0` to imports."""
+    if isinstance(node, ast.AST):
+        parts = []
+        for k, v in ast.iter_fields(node):
+            if (v is None and getattr(type(node), k, ...) is None) or (k in _ADDED_FIELDS and not v) \
+                    or (v == [] and py >= 13) or (isinstance(v, ast.Load) and py >= 15):
+                continue
+            parts.append(f"{k}={_dump_0_1(v, py)}")
+        if py >= 15 and isinstance(node, (ast.Import, ast.ImportFrom)) and not getattr(node, "is_lazy", 0):
+            parts.append("is_lazy=0")
+        return f"{type(node).__name__}({', '.join(parts)})"
+    if isinstance(node, list):
+        return "[" + ", ".join(_dump_0_1(x, py) for x in node) + "]"
+    return repr(node)
+
+
 def _sig_dump(node: ast.AST) -> str:
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         # sync→async is a signature change: callers must await it
@@ -230,6 +249,7 @@ def _classify_other(old_source: str | None, new_source: str | None, qualname: st
 # Member hash schemes. The tag is stored with the hash, so a stamp is always compared with the function
 # that made it: bare hex (stored `ast:`) is the 0.1 Python hash, which depends on the CPython minor.
 PY, TS, JSON = "py2:", "ts1:", "json1:"
+_SCHEMES_0_1 = {"0.1 on 3.12": 12, "0.1 on 3.13": 13, "0.1 on 3.15": 15}  # one per spelling of ast.dump
 
 
 def member_hash(source: str | None, qualname: str, *, path: str | None = None) -> str | None:
@@ -247,8 +267,10 @@ def member_hash(source: str | None, qualname: str, *, path: str | None = None) -
 
 def member_matches(stored: str, source: str | None, qualname: str, *, path: str | None = None) -> bool:
     """Whether the member is unchanged since `stored` was taken, using the scheme that took it."""
-    if ":" not in stored:  # 0.1 Python hash
-        return _py_member_hash(source, qualname, "ast") == stored
+    if ":" not in stored:
+        # A 0.1 Python hash, spelt the way the Python that made it prints a tree. Read all of them: which
+        # Python the tool runs on now (a reinstall picks a newer one) says nothing about the code.
+        return any(_py_member_hash(source, qualname, s) == stored for s in _SCHEMES_0_1)
     if member_hash(source, qualname, path=path) == stored:
         return True
     # 0.2.0 to 0.2.2 running on Python 3.15 hashed `is_lazy=0` into every import: the same code, spelt
@@ -265,16 +287,17 @@ def _py_member_hash(source: str | None, qualname: str, scheme: str = "stable") -
            but not method bodies (a note that mentions the class, not the method, doesn't depend on them).
     attribute/constant: the assignment node.
     None if the source doesn't parse or the symbol isn't there.
-    `scheme` is "stable" (current), "ast" (0.1's) or "lazy" (0.2.0 to 0.2.2 on Python 3.15).
+    `scheme` is "stable" (current), "lazy" (0.2.0 to 0.2.2 on Python 3.15) or one of _SCHEMES_0_1.
     """
     tree = _tree(source) if source is not None else None
     node = _find(tree, qualname) if tree else None
     if node is None:
         return None
-    if scheme not in ("stable", "ast", "lazy"):
+    if scheme in _SCHEMES_0_1:
+        dump = functools.partial(_dump_0_1, py=_SCHEMES_0_1[scheme])
+        code = lambda n: dump(_strip_docstrings(n))  # noqa: E731
+    elif scheme not in ("stable", "lazy"):
         raise ValueError(f"unknown hash scheme: {scheme!r}")
-    if scheme == "ast":
-        dump, code = _dump, lambda n: _dump(_strip_docstrings(n))
     else:
         dump = functools.partial(_stable_dump, lazy_zero=scheme == "lazy")
         code = functools.partial(dump, code_only=True)
