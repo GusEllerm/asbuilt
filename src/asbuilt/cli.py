@@ -53,8 +53,13 @@ def cmd_survey(args: argparse.Namespace) -> int:
 
 
 def cmd_stamp(args: argparse.Namespace) -> int:
-    from . import stamp as stp, stamps as st
+    from . import drift_io, stamp as stp, stamps as st
     verdict = st.ACK if args.ack else None
+    if args.all != (args.note is None):
+        print("asbuilt stamp: name a note, or `--all` for every note that has no stamp yet", file=sys.stderr)
+        return 2
+    if args.all:
+        return _stamp_all(args)
     try:
         args.note = stp.find_note(args.repo, args.vault, args.note)
         r = stp.stamp(Path(args.repo), args.vault, args.note, by=args.by, verdict=verdict,
@@ -66,6 +71,38 @@ def cmd_stamp(args: argparse.Namespace) -> int:
     for line in stp.said(r):
         print(line, file=sys.stderr)
     return 0
+
+
+def _stamp_all(args: argparse.Namespace) -> int:
+    from . import drift_io, staged, stamp as stp, stamps as st
+    repo = Path(args.repo)
+    if args.ack or args.reason or args.file_anchors:
+        print("asbuilt stamp: --all binds notes as they stand, so it takes no --ack, --reason or --file-anchors", file=sys.stderr)
+        return 2
+    try:
+        rs = stp.stamp_all(repo, args.vault, by=args.by)
+    except (stp.StampError, st.Busy, drift_io.DriftError) as e:
+        print(f"asbuilt stamp: {e}", file=sys.stderr)
+        return 2
+    if not rs:
+        print("every committed note has a stamp")
+        return 0
+    for line in [l for r in rs for l in stp.said(r)]:
+        print(line, file=sys.stderr)
+    staged.stage_records(repo, args.vault)
+    bound = [r for r in rs if r.linked]
+    print(f"bound {len(bound)} of {len(rs)} notes to the code they name, and staged the records: commit them. From then on, a commit that "
+          "changes that code asks about the note.")
+    gone = {d for r in rs for d in r.stamp.dangling}
+    print("Nobody has checked these notes against the code: a stamp only says which code they were bound to."
+          + (f" {len(gone)} name{'s' if len(gone) > 1 else ''} in them match{'' if len(gone) > 1 else 'es'} nothing in it: read those notes first "
+             "(`asbuilt coverage` lists them)." if gone else ""))
+    return 0
+
+
+def _never_stamped(notes: list[str]) -> str:
+    return (f"{len(notes)} note{'s were' if len(notes) > 1 else ' was'} committed without the gate, so nothing checks "
+            f"{'them' if len(notes) > 1 else 'it'} yet: `asbuilt stamp --all` binds {'them' if len(notes) > 1 else 'it'}")
 
 
 def cmd_ack(args: argparse.Namespace) -> int:
@@ -147,9 +184,9 @@ def _repo_default() -> str:
     return p.stdout.strip() if p.returncode == 0 else "."
 
 
-def _common(p: argparse.ArgumentParser, vault_required: bool = False) -> None:
+def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--repo", default=None, help="repository root (default: the current git repo)")
-    p.add_argument("--vault", default=None, required=vault_required,
+    p.add_argument("--vault", default=None,
                    help="vault path relative to the repo (default: from .asbuilt/config.json)")
 
 
@@ -160,7 +197,7 @@ def _resolve(args: argparse.Namespace) -> None:
     if not args.vault:
         args.vault = config.load(args.repo).get("vault")
         if not args.vault:
-            raise SystemExit("asbuilt: --vault is required (or run `asbuilt init --vault <path>` first)")
+            raise SystemExit("asbuilt: which folder holds the notes? Nothing here says yet: `asbuilt init --vault <path>` sets it")
     args.vault = config.vault_path(args.repo, args.vault)
 
 
@@ -192,7 +229,8 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("stamp", help="bind a note's code mentions with drift and record a stamp")
     _common(s)
-    s.add_argument("note", help="the note's path, from the vault, the repository root or here")
+    s.add_argument("note", nargs="?", help="the note's path, from the vault, the repository root or here")
+    s.add_argument("--all", action="store_true", help="every committed note that has no stamp yet: a vault that was here before asbuilt")
     s.add_argument("--by", default="human")
     s.add_argument("--ack", action="store_true", help="re-verify without edits (requires --reason)")
     s.add_argument("--reason")
@@ -262,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("init", aliases=["install-hooks"],
                        help="set up the git gate (.githooks + core.hooksPath), .asbuilt/config.json, and the Claude Code Stop heads-up")
-    _common(s, vault_required=True)
+    _common(s)
     s.add_argument("--no-claude", action="store_true", help="skip the Claude Code adapter")
     s.add_argument("--shared", action="store_true", help="write .claude/settings.json (project) instead of settings.local.json")
     s.add_argument("--read-gate", action="store_true", help="also install the read-time gate (Tier 2, opt-in)")
@@ -349,7 +387,7 @@ def cmd_affected(args: argparse.Namespace) -> int:
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
-    from . import affected as af, arrivals, check as ck
+    from . import affected as af, arrivals, check as ck, stamp as stp
     try:
         reports = af.verify(Path(args.repo), args.vault)
     except af.CannotVerify as e:
@@ -363,7 +401,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         print(json.dumps([r.to_dict() for r in reports], indent=1))
     else:
         counts = Counter(r.state for r in reports)
-        print(f"asbuilt verify: {len(reports)} stamped notes" + (" — " if counts else "") +
+        print(f"asbuilt verify: {len(reports)} stamped note{'s' if len(reports) != 1 else ''}" + (" — " if counts else "") +
               ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) +
               (f" ({len(benign)} of the changed only in ways that can't make the note wrong)" if benign else ""))
         for line in af.summary_lines(bad):
@@ -373,6 +411,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
         if late := af.unbound(Path(args.repo), args.vault, reports):
             print(f"  not checked yet: code that {len(late)} note{'s' if len(late) > 1 else ''} already named is here now, as after a merge. "
                   "`asbuilt ack` binds it: " + arrivals.line(late))
+        if never := stp.unchecked(args.repo, args.vault):
+            print(f"  {_never_stamped(never)}: {', '.join(never[:12])}" + (f" and {len(never) - 12} more" if len(never) > 12 else ""))
         if bad:
             print("Unreconciled notes: this commit changed code they mention without an update or ack (pre-commit skipped?).")
     # A check that could not run must not pass: drift missing in CI read as success until 0.2.3.
@@ -407,7 +447,7 @@ def _report(log: list[str], dry: bool) -> None:
 
 
 def cmd_install(args: argparse.Namespace) -> int:
-    from . import install, stamps as st
+    from . import install, stamp as stp, stamps as st
     repo = Path(args.repo).resolve()
     w = install.Writer(repo, args.dry_run)
     install.install_config(repo, args.vault, w=w, gate=args.gate)
@@ -430,6 +470,8 @@ def cmd_install(args: argparse.Namespace) -> int:
               "current rules too.")
         if p.stat().st_size > 1_000_000:
             print(f"{p.relative_to(repo)} is {p.stat().st_size / 1e6:.0f} MB, mostly superseded stamps: `asbuilt compact` drops them.")
+    if never := stp.unchecked(repo, args.vault):
+        print(_never_stamped(never) + ". Then commit.")
     from . import config
     if config.load(repo).get("gate") == "branch":
         print("\"gate\": \"branch\" lets commits on a branch through with notes left to reconcile, so CI has to stop the merge: "

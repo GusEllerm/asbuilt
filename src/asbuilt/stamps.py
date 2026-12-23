@@ -28,6 +28,8 @@ except ImportError:  # Windows: no lock
     fcntl = None
 
 INITIAL, UPDATE, ACK = "initial", "update", "ack"
+FOUND = "bound as it was found: nobody checked it"  # the reason of a first stamp that no commit of the note made
+MECHANICAL = ("ack", "pre-commit")  # who acks what can't have made a note wrong, without anybody reading it
 
 
 @dataclass

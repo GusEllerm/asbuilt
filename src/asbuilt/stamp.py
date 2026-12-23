@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple
 
-from . import astdiff, config, configkeys, drift_io, mentions as mn, stamps as st, symbols as sy, ts
+from . import astdiff, config, configkeys, drift_io, gitx, mentions as mn, names, stamps as st, symbols as sy, ts
 
 
 class StampError(RuntimeError):
@@ -302,6 +302,8 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
         st.put(vault, s)
         return StampResult(s, 0, [])
     _refuse(previous, current, verdict, reason)
+    if previous is not None and previous.reason == st.FOUND and verdict == st.ACK and (rules or by in st.MECHANICAL):
+        reason = st.FOUND  # still nobody has
 
     p = plan(repo, doc, text, idx, previous, vault_rel=vault_rel, file_anchors=file_anchors, keep=verdict == st.ACK and not rules)
     quals, raws = p.quals, p.raws
@@ -363,7 +365,8 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
     s = st.Stamp(note=note, note_hash=current, bindings=bindings, mentions={t: raws[t] for t in bindings},
                  unresolved=p.unresolved, stamped=st.now_iso(), by=by, verdict=verdict, reason=reason,
                  dangling=p.dangling, ambiguous=sorted({r.mention.raw for r in p.ambiguous}))
-    if only_if_changed and previous is not None and _says_the_same(previous, s):
+    first_look = previous is not None and previous.reason == st.FOUND != reason
+    if only_if_changed and previous is not None and _says_the_same(previous, s) and not first_look:
         return StampResult(previous, len(bindings), failed, True, p.ambiguous)
     st.put(vault, s)
     told = set(previous.ambiguous) if previous else set()  # said once, when it was written; coverage keeps listing it
@@ -397,6 +400,40 @@ def ambiguous_lines(note: str, ambiguous: list[sy.Resolution], limit: int = 8) -
     if len(seen) > limit:
         out.append(f"  and {len(seen) - limit} more (asbuilt coverage lists them)")
     return out
+
+
+def unstamped(repo: str | Path, vault_rel: str) -> list[str]:
+    """Committed notes that nothing was ever recorded for: they were there before asbuilt, or came in past the
+    gate. A commit stamps the notes it adds or edits, so no commit gets to these, and until 0.5 an existing
+    vault was checked only as far as people happened to edit it. A note with an edit in progress is left
+    out: the commit that contains the edit stamps it."""
+    repo = Path(repo)
+    if not gitx.has_head(repo):
+        return []
+    prefix = f"{vault_rel}/"
+    known = {*st.load(repo / vault_rel).notes(), *(d[len(prefix):] for d, _ in drift_io.lock(repo) if d.startswith(prefix))}
+    editing = set(gitx.changed_files(repo))
+    notes = [p[len(prefix):] for p in gitx.paths(repo, "ls-files", "--", prefix) if p.endswith(".md") and p not in editing]
+    return sorted(n for n in notes if n not in known and not names.in_hidden(n) and (repo / vault_rel / n).is_file()
+                  and not config.is_snapshot(repo, n, (repo / vault_rel / n).read_text(encoding="utf-8", errors="replace")))
+
+
+def unchecked(repo: str | Path, vault_rel: str) -> list[str]:
+    """Those of them with something in backticks. Prose that names nothing has nothing to check."""
+    return [n for n in unstamped(repo, vault_rel)
+            if mn.mentions((Path(repo) / vault_rel / n).read_text(encoding="utf-8", errors="replace"))]
+
+
+def stamp_all(repo: str | Path, vault_rel: str, *, by: str = "human") -> list[StampResult]:
+    """Bind every unstamped note to the code it names, as both are now. That says nothing about whether the note
+    is right, and the stamp records so: from here on, a change to that code asks about it."""
+    repo = Path(repo)
+    notes = unstamped(repo, vault_rel)
+    if not notes:
+        return []
+    idx = sy.index(repo, "WORKTREE")
+    with st.writing(repo / vault_rel):
+        return [stamp(repo, vault_rel, n, by=by, reason=st.FOUND, idx=idx) for n in notes]
 
 
 class Rebound(NamedTuple):

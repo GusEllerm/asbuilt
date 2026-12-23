@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import affected as af, check as ck, config, drift_io, gitx, names, stamps as st
+from . import affected as af, check as ck, config, drift_io, gitx, names, stamp as stp, stamps as st
 from .mentions import frontmatter_end
 
 HOMES = ("home", "start here", "index", "readme", "status")
@@ -308,12 +308,17 @@ class Brief:
         edited = [r.note for r in reports if r.reasons == [ck.EDITED] and r not in bad]
         checked = sum(r.state in (ck.FRESH, ck.CHANGED, ck.BROKEN) for r in reports)
         dated = sum(r.state == ck.SNAPSHOT for r in reports)
+        unchecked = stp.unchecked(self.repo, self.vault_rel)
+        never = f" `asbuilt stamp --all` binds those that name something ({len(unchecked)})." if unchecked else ""
         if not checked:
-            self.say("Which notes to trust", ["- No note is bound to code, so nothing checks what they say about it."])
+            self.say("Which notes to trust", ["- No note is bound to code, so nothing checks what they say about it." + never])
             return
-        lines = [f"- {_n(checked - len(bad), 'note')} checked against the code since it last changed"
+        found = [r.note for r in reports if r.state == ck.FRESH and r.stamp and r.stamp.reason == st.FOUND]
+        lines = [f"- {_n(checked - len(bad) - len(found), 'note')} checked against the code since it last changed"
                  + (f"; for these {len(bad)}, code they name has changed, so read the code instead:" if bad else ".")]
         lines += [f"  - {l}" for l in af.summary_lines(bad)[:8]] + ([f"  - … and {len(bad) - 8} more (`asbuilt verify`)"] if len(bad) > 8 else [])
+        if found:
+            lines.append(f"- {_n(len(found), 'note')} bound as found, and never checked by anybody: " + cut(", ".join(found), 200))
         if edited:
             lines.append(f"- Edited since they were last checked: {cut(', '.join(edited), 200)}")
         said = st.load(self.vault)
@@ -323,7 +328,10 @@ class Brief:
             lines.append(f"- Acked {MANY_ACKS} times or more since anyone edited them, so read their general claims with care: "
                          + ", ".join(f"{note} ({n})" for n, note in often[:6]))
         rest = len(self.notes) - checked - dated
-        lines.append(f"- {_n(dated, 'dated record')} of what was true then" + (f"; {rest} not bound to code, so nothing checks them." if rest > 0 else "."))
+        if dated:
+            lines.append(f"- {_n(dated, 'dated record')} of what was true then.")
+        if rest > 0:
+            lines.append(f"- {rest} not bound to code, so nothing checks {'them' if rest > 1 else 'it'}." + never)
         self.say("Which notes to trust", lines)
 
     def _line(self, note: Note, why: str = "") -> str:
