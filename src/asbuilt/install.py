@@ -154,8 +154,12 @@ def install_attributes(folder: Path, w: Writer) -> None:
     """The merge rule for the stamps file, beside it, so the project's own .gitattributes stays untouched."""
     p = folder / ".gitattributes"
     text = w.read(p) or ""
-    if "stamps.jsonl" not in text:
-        w.write(p, text + ATTRIBUTES)
+    if "stamps.jsonl" in text:
+        return
+    out = subprocess.run(["git", "-C", str(w.repo), "check-attr", "merge", "--", w.rel(folder / "stamps.jsonl")], capture_output=True, text=True).stdout
+    if out.strip() and not out.strip().endswith(": unspecified"):
+        return  # the project has its own rule for this file, and a rule closer to the file would win
+    w.write(p, text + ATTRIBUTES)
 
 
 def move_old_folders(repo: Path, vault_rel: str, w: Writer) -> None:
@@ -246,7 +250,7 @@ def check_languages(repo: Path) -> str | None:
     those notes would silently bind nothing (the failure the 0.1.2 code-discovery fix was about)."""
     from . import gitx, ts
     try:
-        files = gitx.run(repo, "ls-files").split("\n")
+        files = gitx.paths(repo, "ls-files")
     except gitx.GitError:
         return None
     if any(ts.is_ts(f) for f in files) and not ts.available():

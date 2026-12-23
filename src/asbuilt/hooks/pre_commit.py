@@ -2,12 +2,16 @@
 
 Checks the *index*: a checkout-index snapshot is what drift and the checker read, so an unstaged fix
 doesn't count and an unstaged code change doesn't flag. Mechanically benign reports (comment-only
-edits, verified moves, 'class changed elsewhere') are auto-acked with a recorded reason and the
-stamps file is re-staged. UNKNOWN never blocks.
+edits, verified moves, 'class changed elsewhere') are auto-acked with a recorded reason. Every stamp is
+made in the snapshot, from the staged text, and copied back with drift.lock at the end. A note nothing
+can be said about (`unknown`: never stamped, or binding nothing) never blocks; a check that could not
+run does.
 """
 
 from __future__ import annotations
 
+import functools
+import os
 import shlex
 import shutil
 import subprocess
@@ -19,6 +23,11 @@ from .. import names
 from . import repo_root, vault_rel_for
 
 
+def _records(root: Path, vault_rel: str) -> list[str]:
+    from .. import stamps as st
+    return ["drift.lock", st.stamps_rel(root, vault_rel)]
+
+
 def snapshot_index(repo: Path) -> Path:
     tmp = Path(tempfile.mkdtemp(prefix="asbuilt-index-"))
     subprocess.run(["git", "-C", str(repo), "checkout-index", "-a", "--prefix", str(tmp) + "/"], check=True)
@@ -28,22 +37,35 @@ def snapshot_index(repo: Path) -> Path:
     lock = tmp / "drift.lock"
     if not lock.exists():
         lock.write_text("version = 1\n")
+    config = names.folder(repo).relative_to(repo) / "config.json"
+    if not (tmp / config).exists() and (repo / config).exists():  # a clone that keeps it out of git
+        (tmp / config).parent.mkdir(exist_ok=True)
+        shutil.copy(repo / config, tmp / config)
     return tmp
 
 
-def _stamp_staged_notes(repo: Path, snap: Path, vault_rel: str, staged: list[str]) -> list[str]:
-    """Stamp every staged vault note whose staged text is not what its latest stamp vouched for."""
-    import shutil as _sh
-    from .. import gitx, stamp as stp, stamps as st, symbols as sy
+def _copy_back(repo: Path, snap: Path, vault_rel: str) -> None:
+    """The records made in the snapshot become the ones here, and part of the commit."""
+    from .. import gitx
+    for rel in _records(snap, vault_rel):
+        if (snap / rel).exists():
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(snap / rel, repo / rel)
+            gitx.run(repo, "add", rel)
+
+
+def _stamp_staged_notes(repo: Path, snap: Path, vault_rel: str, staged: list[str], index) -> tuple[list[str], bool]:
+    """Stamp every staged vault note whose staged text no stamp covers. Returns the notes stamped, and
+    whether the records changed (dropping a deleted note's changes them too)."""
+    from .. import stamp as stp, stamps as st
     prefix = f"{vault_rel}/"
     notes = [p[len(prefix):] for p in staged if p.startswith(prefix) and p.endswith(".md")
              and not p[len(prefix):].startswith(names.HIDDEN)]
     if not notes:
-        return []
+        return [], False
     all_stamps = st.load(snap / vault_rel)
     done: list[str] = []
     gone = 0  # deleted or renamed notes whose stamps and bindings were dropped
-    idx = None  # one symbol index of the staged tree for every note stamped here
     for note in notes:
         p = snap / vault_rel / note
         if not p.exists():  # deleted, or renamed: the new name is stamped as its own note
@@ -51,23 +73,15 @@ def _stamp_staged_notes(repo: Path, snap: Path, vault_rel: str, staged: list[str
                 stp.forget(snap, vault_rel, note)
                 gone += 1
             continue
-        latest = st.latest(st.for_note(all_stamps, note))
-        if latest is not None and latest.note_hash == st.note_hash(p.read_text(encoding="utf-8")):
+        text_hash = st.note_hash(p.read_text(encoding="utf-8"))
+        if any(s.note_hash == text_hash for s in all_stamps.for_note(note)):
             continue
         try:
-            idx = idx or sy.index(snap, "WORKTREE")
-            stp.stamp(snap, vault_rel, note, by="pre-commit", idx=idx)
+            stp.stamp(snap, vault_rel, note, by="pre-commit", idx=index())
             done.append(note)
         except stp.StampError:
             continue
-    if done or gone:
-        for rel in ("drift.lock", st.stamps_rel(snap, vault_rel)):
-            src = snap / rel
-            if src.exists():
-                (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-                _sh.copy(src, repo / rel)
-                gitx.run(repo, "add", rel)
-    return done
+    return done, bool(done or gone)
 
 
 def _audit(repo: Path, vault_rel: str, staged: list[str], reports) -> None:
@@ -91,14 +105,11 @@ def main() -> int:
         vault_rel = vault_rel_for(repo)
         if not vault_rel:
             return 0
-        from .. import affected as af, check as ck, gitx, stamps as st, stamp as stp
-        stamps_rel = st.stamps_rel(repo, vault_rel)
-        # A fix to the stamps file that isn't staged won't be in the commit: refuse rather than mislead.
-        unstaged = set(gitx.changed_files(repo, cached=False))
+        from .. import affected as af, check as ck, gitx, stamps as st, stamp as stp, symbols as sy
+        records = _records(repo, vault_rel)
         staged = gitx.changed_files(repo, cached=True)
-        if stamps_rel in unstaged and stamps_rel not in staged:
-            print(f"asbuilt: {stamps_rel} is modified but not staged; stage it (git add) or discard the change.")
-            return 1
+        # git runs hooks from the top of the repository; `:/` makes the printed paths work from where it was called
+        add = "git add " + " ".join(shlex.quote((":/" if os.environ.get("GIT_PREFIX") else "") + r) for r in records)
         # Fast path: no staged note and no staged file any note is bound to (site content, an asset, a new
         # file nothing mentions yet) means nothing to stamp or check, so nothing to run, drift included.
         from .. import config, drift_io
@@ -107,9 +118,20 @@ def main() -> int:
         prefix = f"{vault_rel}/"
         staged_notes = [p for p in relevant if p.startswith(prefix) and p.endswith(".md")
                         and not p[len(prefix):].startswith(names.HIDDEN)]
-        bound = {t.split("#", 1)[0] for (_d, t) in drift_io.lock(repo)}
+        lock_text = gitx.blob_at(repo, "", "drift.lock")  # the staged one, which this commit contains
+        lock = drift_io.parse_lock(lock_text) if lock_text is not None else None
+        if lock is None and (why := af.records_missing(None, st.load(repo / vault_rel), vault_rel)):
+            print(f"asbuilt: commit blocked: {why}: git checkout HEAD -- drift.lock")
+            return 1
+        bound = {t.split("#", 1)[0] for (_d, t) in [*(lock or ()), *drift_io.lock(repo)]}
         if not staged_notes and not set(relevant) & bound:
             return 0
+        # An ack that isn't staged would not be in the commit, and the copy back at the end would undo it.
+        left_out = sorted(set(records) & set(gitx.unstaged_files(repo)))
+        if left_out:
+            print(f"asbuilt: commit blocked: {' and '.join(left_out)} changed since {'they were' if len(left_out) > 1 else 'it was'} "
+                  f"staged, so this commit would leave that out. Run: {add}\n(or discard the change with git checkout), and commit again.")
+            return 1
         try:
             drift_io.binary()
         except drift_io.DriftMissing as e:
@@ -123,25 +145,29 @@ def main() -> int:
             # Notes being committed are vouched for at this commit: stamp any staged note whose text
             # differs from its last stamp (new notes included). Runs in the index snapshot so it binds
             # exactly the staged content; the resulting lock and stamps are copied back and staged.
-            stamped_now = _stamp_staged_notes(repo, snap, vault_rel, staged)
+            index = functools.cache(lambda: sy.index(snap, "WORKTREE"))  # of the staged tree, for every stamp here
+            stamped_now, changed = _stamp_staged_notes(repo, snap, vault_rel, staged, index)
             reports = af.affected(repo, vault_rel, changed=staged, snapshot=snap)
             _audit(repo, vault_rel, staged, reports)
+            failed = next((x for r in reports for x in r.reasons if x.startswith(ck.CHECKER_ERROR)), None)
+            if failed:
+                print(f"asbuilt: commit blocked: the check could not run ({failed.removeprefix(ck.CHECKER_ERROR + ': ')}). "
+                      "Commit with --no-verify to skip it; CI's asbuilt verify still checks.")
+                return 1
             blocking: list[ck.Report] = []
             acked: list[str] = []
-            ack_idx = None
             for r in reports:
                 if r.state in (ck.FRESH, ck.UNKNOWN, ck.SNAPSHOT):
                     continue
                 if ck.mechanically_benign(r):
                     kinds = ", ".join(sorted({f.kind for f in r.findings}))
-                    from .. import symbols as sy
-                    ack_idx = ack_idx or sy.index(repo, "WORKTREE")
-                    stp.stamp(repo, vault_rel, r.note, by="pre-commit", verdict=st.ACK, reason=f"mechanical: {kinds}", idx=ack_idx)
+                    stp.stamp(snap, vault_rel, r.note, by="pre-commit", verdict=st.ACK, reason=f"mechanical: {kinds}", idx=index())
                     acked.append(r.note)
                     continue
                 blocking.append(r)
+            if changed or acked:
+                _copy_back(repo, snap, vault_rel)
             if acked:
-                gitx.run(repo, "add", stamps_rel, "drift.lock")
                 print("asbuilt: auto-acked (benign to the mentioned members): " + ", ".join(acked))
             if stamped_now:
                 print("asbuilt: stamped notes in this commit: " + ", ".join(stamped_now))
@@ -153,9 +179,9 @@ def main() -> int:
                 print(render.render(r, max_chars=1200, show_warnings=False))
                 print()
             print("Edit each note that is now wrong and `git add` it: the commit stamps it. For one that is still right:")
-            for r in blocking:
-                print(f"  asbuilt stamp {shlex.quote(r.note)} --ack --reason '<why>'")
-            print(f"Then: git add drift.lock {shlex.quote(stamps_rel)}, and commit again.")
+            for r in blocking:  # an edit that no commit stamped (a merge of two edits) is not an ack
+                print(f"  asbuilt stamp {shlex.quote(r.note)}" + ("" if ck.EDITED in r.reasons else " --ack --reason '<why>'"))
+            print(f"Then: {add}, and commit again.")
             return 1
         finally:
             shutil.rmtree(snap, ignore_errors=True)

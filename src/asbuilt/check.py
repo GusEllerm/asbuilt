@@ -68,14 +68,17 @@ def _note_lines(text: str, raws: list[list]) -> list[int]:
 
 def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None = None,
           text: str | None = None, all_stamps: st.Stamps | None = None, idx=None,
-          refine: bool = False, git_repo: str | Path | None = None) -> Report:
+          refine: bool = False, git_repo: str | Path | None = None, compare_edited: bool = False) -> Report:
     """`text` overrides the note's on-disk content (the replay harness passes the pre-edit text
     to ask whether the old note was wrong about the new code).
     `refine=True` suppresses a drift flag when none of the mentioned members changed (run-2 mode:
     −40% flags, −25% real catches). Default is annotation: the flag stands, the findings say which
     mentioned members changed, or that the change is elsewhere in the class (D13).
     `git_repo` points at the repository for git operations when `repo` is a snapshot without .git
-    (the pre-commit index snapshot)."""
+    (the pre-commit index snapshot).
+    `compare_edited=True` compares a note edited since its stamp with what the stamp covered. For edits
+    that are already committed (a merge that combined two, a commit with --no-verify): no commit is going
+    to stamp those, and as plain `unknown` they let every later change to their code pass."""
     repo = Path(repo)
     git_repo = Path(git_repo) if git_repo else repo
     vault = repo / vault_rel
@@ -94,11 +97,13 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
     if not note_stamps:
         return Report(note, UNKNOWN, ["never-stamped"])
     lock = drift_io.lock(repo)
-    stamp = st.matching(note_stamps, current, lock, doc)
-    if stamp is None:
-        if all(s.note_hash != current for s in note_stamps):
-            return Report(note, UNKNOWN, [EDITED], stamp=st.latest(note_stamps))
-        return Report(note, UNKNOWN, ["stamp-not-in-lock"], stamp=st.latest(note_stamps))
+    ours = [s for s in note_stamps if s.note_hash == current]
+    edited = not ours
+    if edited and not compare_edited:
+        return Report(note, UNKNOWN, [EDITED], stamp=latest)
+    stamp, odd = st.vouched(ours or note_stamps, lock, doc)
+    if edited and not stamp.bindings:
+        return Report(note, UNKNOWN, [EDITED], stamp=latest)
     if not stamp.bindings:
         return Report(note, UNKNOWN, ["unbound"], stamp=stamp)
 
@@ -107,9 +112,9 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
     except drift_io.DriftError as e:
         return Report(note, UNKNOWN, [f"{CHECKER_ERROR}: {e}"], stamp=stamp)
     anchors = drift_io.anchors_for(dj, doc)
-    if anchors is None:
+    if anchors is None and any(d == doc for d, _ in lock):
         return Report(note, UNKNOWN, ["doc-not-in-drift-output"], stamp=stamp)
-    by_target = {a["identity"]: a for a in anchors}
+    by_target = {a["identity"]: a for a in anchors or ()}
 
     state = FRESH
     reasons: list[str] = []
@@ -121,12 +126,15 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
         path = target.split("#", 1)[0]
         if cfg.get("ignore_paths") and config.ignored(git_repo, path, cfg):
             continue  # declared out of scope after this stamp was made: takes effect without re-stamping
-        if a is None:
+        lines = _note_lines(text, stamp.mentions.get(target, []))
+        if edited and not lines:
+            continue  # the edit removed the mention
+        if a is None and (doc, target) in lock:
             state = _worse(state, UNKNOWN)
             reasons.append(f"anchor-not-in-drift-output: {target}")
             continue
+        a = a or _look(repo, target)  # drift.lock lost the binding: look for the code ourselves
         code = (a.get("reason") or {}).get("code")
-        lines = _note_lines(text, stamp.mentions.get(target, []))
         # Only code and config files are read as text: a note may bind an image, which has no text.
         current_text = (repo / path).read_text(encoding="utf-8", errors="replace") \
             if _parsed(path) and (repo / path).is_file() else None
@@ -162,7 +170,7 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
         if binding.members and current_text is not None:
             changed_members = [q for q, h in binding.members.items()
                                if not astdiff.member_matches(h, current_text, q, path=path)]
-        if a["result"] != "fresh" or deco_now != binding.deco or changed_members:
+        if a["result"] != "fresh" or target in odd or deco_now != binding.deco or changed_members:
             if binding.members and not changed_members:
                 refined.append(target)
                 if refine:
@@ -170,7 +178,22 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
             state = _worse(state, CHANGED)
             findings.extend(_findings_for(repo, doc, target, binding, text, stamp, current_text, git_repo))
     warnings = [f"mentions `{d}`, which does not exist in src" for d in stamp.dangling]
-    return Report(note, state, reasons, findings, stamp, warnings, refined)
+    report = Report(note, state, reasons, findings, stamp, warnings, refined)
+    if edited:
+        if state not in (CHANGED, BROKEN) or mechanically_benign(report):
+            return Report(note, UNKNOWN, [EDITED], stamp=latest)
+        report.reasons.insert(0, EDITED)
+    return report
+
+
+def _look(repo: Path, target: str) -> dict:
+    """What `drift check` would say of a target that is missing from drift.lock."""
+    path, _, symbol = target.partition("#")
+    if not (repo / path).is_file():
+        return {"result": "stale", "reason": {"code": "file_not_found"}}
+    src = (repo / path).read_text(encoding="utf-8", errors="replace") if symbol else ""
+    gone = symbol and astdiff.parses(src, path=path) and astdiff.symbol_source(src, symbol, path=path) is None
+    return {"result": "stale", "reason": {"code": "symbol_not_found" if gone else None}}
 
 
 def _parsed(path: str) -> bool:
@@ -213,6 +236,8 @@ MECHANICAL_KINDS = frozenset({astdiff.UNCHANGED, astdiff.COMMENT_ONLY, "moved"})
 
 def _file_finding(target, path, was_src, now_src, lines, base) -> Finding:
     """A whole-file anchor's finding: comment/format-only across the whole TS module is benign."""
+    if was_src is not None and was_src == now_src:
+        return Finding(target, path, "", astdiff.UNCHANGED, None, None, lines, base, "the file is what the stamp covers")
     if ts.is_ts(path) and was_src is not None and now_src is not None:
         a, b = ts.file_hash(path, was_src), ts.file_hash(path, now_src)
         if a is not None and a == b:

@@ -68,7 +68,7 @@ def test_an_old_project_works_without_moving(old_repo, monkeypatch):
 def test_init_moves_an_old_project_and_every_note_keeps_its_state(old_repo, monkeypatch, capsys):
     for n in (NOTE, "Concepts/idea.md", "Sessions/log.md"):
         stp.stamp(old_repo, "vault", n, by="test")
-    (old_repo / "vault/.livedocs/cache").mkdir()
+    (old_repo / "vault/.livedocs/cache").mkdir(exist_ok=True)
     (old_repo / "vault/.livedocs/cache/precommit.jsonl").write_text("{}\n")
     _commit(old_repo, "stamps")
     before = {r.note: r.state for r in af.verify(old_repo, "vault")}

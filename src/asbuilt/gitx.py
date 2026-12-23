@@ -17,6 +17,20 @@ def run(repo: str | Path, *args: str, check: bool = True, timeout: int = 60) -> 
     return p.stdout
 
 
+def paths(repo: str | Path, *args: str) -> list[str]:
+    """The paths a git command lists. `-z`, because git quotes a name with a non-ASCII letter, `"` or `\\`
+    otherwise, and `"na\\303\\257ve.py"` matches no file: such a file passed the gate until 0.2.3."""
+    p = subprocess.run(["git", "-C", str(repo), args[0], "-z", *args[1:]], capture_output=True, timeout=60)
+    if p.returncode != 0:
+        raise GitError(f"git {' '.join(args)}: {p.stderr.decode(errors='replace').strip()}")
+    return [x for x in p.stdout.decode("utf-8", "surrogateescape").split("\0") if x]
+
+
+def unstaged_files(repo: str | Path) -> list[str]:
+    """Files whose text here is not what is staged, so not what a commit would contain."""
+    return paths(repo, "diff", "--name-only", "--no-renames")
+
+
 def head(repo: str | Path) -> str:
     return run(repo, "rev-parse", "HEAD").strip()
 
@@ -48,8 +62,7 @@ def changed_files(repo: str | Path, cached: bool = False, base: str = "HEAD") ->
         base = empty_tree(repo)
     # --no-renames: a rename is a deletion and an addition here. Git's default lists only the new path, so
     # renaming a file that a note names passed the gate and was first caught by `verify` in CI.
-    args = ["diff", "--name-only", "--no-renames"] + (["--cached"] if cached else []) + [base]
-    return [l for l in run(repo, *args).split("\n") if l]
+    return paths(repo, "diff", "--name-only", "--no-renames", *(["--cached"] if cached else []), base)
 
 
 def lock_block(doc: str, target: str, sig: str) -> str:

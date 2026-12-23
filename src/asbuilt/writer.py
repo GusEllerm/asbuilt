@@ -20,16 +20,22 @@ class Writer:
         """The file's text, or None if there is no such file."""
         if path in self._pending:
             return self._pending[path]
-        return path.read_text(encoding="utf-8") if path.exists() else None
+        # bytes, not read_text(): that hides CRLF line endings, and the next write would change them all
+        return path.read_bytes().decode("utf-8") if path.exists() else None
 
     def rel(self, path: Path) -> str:
         p = Path(os.path.realpath(path.parent)) / path.name
         return p.relative_to(self.repo).as_posix() if p.is_relative_to(self.repo) else str(p)
 
     def write(self, path: Path, text: str, *, executable: bool = False) -> bool:
-        """Write the file if its text would change. Returns whether it did."""
+        """Write the file if its text (or its executable bit) would change. Returns whether it did."""
         old = self.read(path)
         if old == text:
+            if executable and path.exists() and not os.access(path, os.X_OK):  # git skips such a hook
+                self.log.append(f"make {self.rel(path)} executable")
+                if not self.dry:
+                    path.chmod(path.stat().st_mode | 0o111)
+                return True
             return False
         rel = self.rel(path)
         if rel not in self._files:
@@ -39,7 +45,7 @@ class Writer:
             self._pending[path] = text
             return True
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_bytes(text.encode("utf-8"))
         if executable:
             path.chmod(path.stat().st_mode | 0o111)
         return True

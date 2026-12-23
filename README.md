@@ -95,7 +95,7 @@ edit code ──► git commit
 | `asbuilt stamp <note> [--ack --reason R]` | bind a note's mentions with drift and record a stamp |
 | `asbuilt check <note> [--json]` | one note's state: `fresh`, `changed`, `broken`, `unknown`, `snapshot` |
 | `asbuilt affected [--cached]` | notes bound to files changed in the working tree (or the index) |
-| `asbuilt verify` | CI: every stamped note against the checked-out tree; exit 1 on changed/broken |
+| `asbuilt verify` | CI: every stamped note against the checked-out tree; exit 1 if one needs a look, 2 if it could not check |
 | `asbuilt coverage` | per-note anchored / dangling mentions, and mentions waiting on files not yet `git add`ed |
 | `asbuilt rebind` | after an upgrade: re-stamp every unedited note under the current binding rules |
 | `asbuilt signatures [--cached \| --rev C] [--json]` | exported API signatures changed, added or removed: staged against HEAD, or commit `C` against its first parent |

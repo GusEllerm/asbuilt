@@ -72,6 +72,7 @@ def hook_text(text: str | None) -> tuple[str | None, str]:
     """(the pre-commit hook to write, or None to leave the file alone; the reason for leaving it)."""
     if text is None or not text.strip():
         return PRE_COMMIT, ""
+    text = text.replace("\r\n", "\n")  # sh can't run a hook with CRLF line endings
     if _START in text and _END in text:
         return text[:text.index(_START)] + _BODY + text[text.index(_END) + len(_END):], ""
     for body in _EARLIER:
