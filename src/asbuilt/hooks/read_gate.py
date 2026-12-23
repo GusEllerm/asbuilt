@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import sys
 
-from . import UNKNOWN_CONTEXT, arm_deadline, emit, in_vault, read_input, repo_root, vault_rel_for
+from . import UNKNOWN_CONTEXT, deadline, emit, in_vault, read_input, repo_root, vault_rel_for
 
 EVENT = "PostToolUse"
 
 
 def main() -> int:
-    arm_deadline(EVENT)
+    with deadline(EVENT):
+        return _main()
+
+
+def _main() -> int:
     try:
         data = read_input()
         path = (data.get("tool_input") or {}).get("file_path")

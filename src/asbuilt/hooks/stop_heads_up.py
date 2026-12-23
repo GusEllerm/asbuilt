@@ -5,13 +5,17 @@ from __future__ import annotations
 
 import sys
 
-from . import UNKNOWN_CONTEXT, arm_deadline, emit, read_input, repo_root, vault_rel_for
+from . import UNKNOWN_CONTEXT, deadline, emit, read_input, repo_root, vault_rel_for
 
 EVENT = "Stop"
 
 
 def main() -> int:
-    arm_deadline(EVENT)
+    with deadline(EVENT):
+        return _main()
+
+
+def _main() -> int:
     try:
         data = read_input()
         if data.get("stop_hook_active"):

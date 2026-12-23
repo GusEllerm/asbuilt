@@ -7,6 +7,7 @@ layer for a missing launcher, import errors and interpreter crashes (see install
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -28,13 +29,19 @@ def emit(event: str, context: str) -> None:
     print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}}))
 
 
-def arm_deadline(event: str) -> None:
+@contextlib.contextmanager
+def deadline(event: str):
+    """Answer `unknown` and end the process if the hook takes longer than DEADLINE_S."""
     def _timeout(signum, frame):
         emit(event, UNKNOWN_CONTEXT.format(why=f"timed out after {DEADLINE_S}s"))
         sys.stdout.flush()
         os._exit(0)
     signal.signal(signal.SIGALRM, _timeout)
     signal.alarm(DEADLINE_S)
+    try:
+        yield
+    finally:
+        signal.alarm(0)  # left armed, it ends whatever process called the hook as a function: a test run
 
 
 def repo_root(cwd: str | None) -> Path:
