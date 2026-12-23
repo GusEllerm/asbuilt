@@ -414,7 +414,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
         if never := stp.unchecked(args.repo, args.vault):
             print(f"  {_never_stamped(never)}: {', '.join(never[:12])}" + (f" and {len(never) - 12} more" if len(never) > 12 else ""))
         if bad:
-            print("Unreconciled notes: this commit changed code they mention without an update or ack (pre-commit skipped?).")
+            print("Code that these notes name changed, and nobody has said whether they are still right. Read each one next to its code, "
+                  "then edit it, or run `asbuilt ack`.")
     # A check that could not run must not pass: drift missing in CI read as success until 0.2.3.
     failed = next((x for r in reports for x in r.reasons if x.startswith(ck.CHECKER_ERROR)), None)
     if failed:

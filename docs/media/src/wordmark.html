@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="sheet.css">
+<style>
+  .sheet { width: 520px; height: 132px; display: grid; place-items: center; }
+  .word { font-size: 78px; line-height: 1; letter-spacing: 1px; margin-top: -16px; position: relative; }
+  .dim { position: absolute; left: 2px; right: 0; bottom: -14px; height: 13px; border: solid #eef4fc; border-width: 0 1.5px; }
+  .dim::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; border-top: 1.5px solid #eef4fc; }
+  .dim i { position: absolute; top: 2.5px; width: 0; height: 0; border: 4.5px solid transparent; }
+  .dim i:first-child { left: 0; border-right: 9px solid #eef4fc; border-left: 0; }
+  .dim i:last-child { right: 0; border-left: 9px solid #eef4fc; border-right: 0; }
+</style>
+<div class="sheet"><div class="word">asbuilt<div class="dim"><i></i><i></i></div></div></div>

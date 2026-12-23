@@ -1,7 +1,7 @@
 [project]
 name = "asbuilt"
 version = "0.5.0"
-description = "Notes that know when the code moved on: hash-anchored live docs with a git commit gate, over Fiberplane drift."
+description = "Notes about your code that stay true to it: a commit that changes code a note names stops until the note is right again."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

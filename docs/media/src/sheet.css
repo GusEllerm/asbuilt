@@ -1,0 +1,10 @@
+/* A drawing sheet: the same blue on GitHub's light and dark pages, so one picture serves both. */
+* { box-sizing: border-box; margin: 0; }
+html, body { background: transparent; }
+body { font-family: "DIN Alternate", "Avenir Next", sans-serif; color: #eef4fc; }
+.sheet {
+  background-color: #1d4f91;
+  background-image: linear-gradient(#ffffff12 1px, transparent 1px), linear-gradient(90deg, #ffffff12 1px, transparent 1px);
+  background-size: 16px 16px; border-radius: 12px; position: relative; overflow: hidden;
+}
+code, pre { font-family: "SF Mono", Menlo, monospace; }

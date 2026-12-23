@@ -1,0 +1,41 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="sheet.css">
+<style>
+  .sheet { width: 1000px; height: 430px; }
+  .card { position: absolute; border-radius: 6px; padding: 14px 18px 16px; }
+  .cap { font-size: 15px; letter-spacing: .4px; margin-bottom: 9px; opacity: .8; }
+  .note { left: 40px; top: 62px; width: 390px; height: 114px; background: #fbf8ef; color: #22303f; font: 18px/1.5 "Avenir Next"; }
+  .code { right: 40px; top: 62px; width: 390px; height: 114px; background: #0f1b2d; }
+  .code pre { font-size: 14.5px; line-height: 1.65; }
+  .note .cap, .code .cap { font: 13px "SF Mono", Menlo, monospace; }
+  mark { background: #ffe08a; color: inherit; font: 15.5px "SF Mono", Menlo, monospace; padding: 1px 4px; border-radius: 3px; }
+  b.hl { color: #ffe08a; font-weight: 600; }
+  svg { position: absolute; inset: 0; }
+  .lab { position: absolute; font-size: 17px; text-align: center; line-height: 1.25; }
+  .step { position: absolute; top: 276px; height: 122px; border: 1.5px solid #ffffffb0; border-radius: 6px; padding: 12px 16px; font: 16px/1.38 "Avenir Next"; background: #1d4f91; }
+  .step h3 { font: 19px "DIN Alternate"; margin-bottom: 5px; }
+  .step code { font-size: 13.5px; }
+  .red { border-color: #ff9d8a; } .red h3 { color: #ffb3a4; }
+  .was { color: #ffb3a4; } .now { color: #a9ecbc; }
+</style>
+<div class="sheet">
+  <svg width="1000" height="430" fill="none" stroke="#eef4fc" stroke-width="1.6">
+    <defs>
+      <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#eef4fc" stroke="none"/></marker>
+    </defs>
+    <path d="M430 125H570" marker-start="url(#a)" marker-end="url(#a)"/>
+    <path d="M765 176V228H165V274" marker-end="url(#a)" stroke-dasharray="6 5"/>
+    <path d="M290 338H358" marker-end="url(#a)"/>
+    <path d="M642 338H710" marker-end="url(#a)"/>
+  </svg>
+  <div class="lab" style="left:40px;top:28px">The note</div>
+  <div class="lab" style="right:40px;top:28px">The code</div>
+  <div class="card note"><div class="cap">docs/vault/Modules/Sessions.md</div><mark>refresh_session</mark> keeps a customer signed in for 15 minutes.</div>
+  <div class="card code"><div class="cap">src/shop/sessions.py</div><pre>def <b class="hl">refresh_session</b>(token, ttl=900):
+    user, _ = SESSIONS[token]</pre></div>
+  <div class="lab" style="left:430px;top:90px;width:140px">bound by</div>
+  <div class="lab" style="left:430px;top:138px;width:140px">a hash of it</div>
+  <div class="lab" style="left:395px;top:200px;width:210px">a commit changes it</div>
+  <div class="step red" style="left:40px;width:250px"><h3>The commit stops</h3><code><span class="was">was: ttl=900</span><br><span class="now">now: ttl=3600</span></code><br>and the lines that say so</div>
+  <div class="step" style="left:360px;width:282px"><h3>You, or your agent, answer</h3>edit the note, or say why it is still right</div>
+  <div class="step" style="left:712px;width:248px"><h3>It goes through</h3>code, note and record in one commit</div>
+</div>
