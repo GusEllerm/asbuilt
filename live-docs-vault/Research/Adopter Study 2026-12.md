@@ -13,6 +13,8 @@ tags: [live-docs, research, adopters]
 
 > **Provenance.** Gathered 2026-12-22 on livedocs 0.2.2 from the stamps files, vaults and git histories of the eleven projects that use livedocs on the user's machine, local Claude Code transcripts, and written answers from agents working in four adopters and in hpc-bridge (which has a vault but not livedocs). Counts were computed from the files. Agents' answers are marked as reports; they were not all checked. This repository is public, so private projects are described, not named. All of the projects belong to the user, so this is one person's way of working.
 
+> **Correction (2026-12-23):** the 987 hand acks below are said to be of nine projects, but a recount gives 990 without gravity-works (the row after it) and 1,704 with it. Over all 1,704, the changed code was a named symbol in at least 633 and a whole file, a neighbour or nothing in most others.
+
 ## Takeaway
 
 1. **The vault is the product people reach for; the gate is what makes it trustworthy.** The user's own account (2026-12-22): the value has been long-term memory, and being able to tell an agent "contextualise yourself using this".

@@ -4,8 +4,8 @@ status: active
 authority: describes
 summary: "Entry point to this vault: what the project is, where it stands, and what to read first."
 created: 2026-09-21
-updated: 2026-12-22
-reviewed: 2026-10-23
+updated: 2026-12-23
+reviewed: 2026-12-23
 tags: [live-docs, index]
 ---
 
@@ -13,13 +13,25 @@ tags: [live-docs, index]
 
 ## What this project is
 
-**live-docs** explores using an Obsidian vault as agent-first *live documentation* for software that agents build. Notes that describe code are bound to fingerprints (hashes) of the code they mention. When an agent reads a note whose code has changed, it gets the current facts instead of acting on out-of-date docs.
+**asbuilt** (called livedocs until 0.3; the folder is still `live-docs`) is a command-line tool that ties the notes in a project's vault to the code they name. A commit that changes such code stops until the note is edited or somebody says why it is still right. Agents use the vault as their memory between sessions, and can trust it because of that check. The user guide is `docs/guide.md`; this vault holds the research, the design and the decisions behind it.
 
-This vault is also the long-term, cross-session memory for the live-docs project itself. Agents working on the project read and write it across sessions.
+This vault is also the long-term memory of the asbuilt project itself. Agents working on it read and write it across sessions.
 
 ## Current status
 
-*As of 2026-12-22.*
+*As of 2026-12-23.*
+
+- **Steps 1–4 of the [[Roadmap]] are built and tested, and nothing is released.** The work is in four local branches, each on top of the one before: `fix/0.2.3`, `rename/asbuilt` (0.3), `gate/0.4`, `brief/0.5`. PyPI still has livedocs 0.2.2, and every adopter still runs it.
+- **What is new:** the stamps file stays small, hashes survive Python 3.15, the name asbuilt with every old name still read, config files bind by key, ambiguous names ask, code that arrives late binds, `asbuilt ack`, `"gate": "branch"`, `asbuilt brief`, claims that expire (*until* and a name), `asbuilt stamp --all`, a new README and guide. How each was built: [[Decision Log#Where the proposals stand (agent summary, 2026-10-23)]].
+- **Next: release it.** The steps, in order, are in [[2026-12-23 Building the Roadmap]]. Publishing, renaming the GitHub repository and moving other projects wait for the user.
+- **Open for the user:** [[Decision Log#Open for the user (2026-12-23)]].
+- **Adopters** (eleven projects) need `asbuilt init` and `asbuilt rebind` once each. In four of them 13 notes had stopped being checked without a word; `verify` names them after the upgrade, so their CI goes red until somebody reads them. One private service asked that changes to its stamps file go to its owners as a proposal first.
+- **Note for agents:** develop in a worktree or on a branch here; the user's global tool is the PyPI release (D20), so neither reaches other projects' gates.
+- **Candidate next steps:** step 5 of the [[Roadmap]] (P50–P52); report drift's gaps upstream (no symbols in `.tsx` with JSX or in `.mjs`, comment-sensitive fingerprints, files over 1 MB, percent-encoded links, file fingerprints blind to lines inside module-level strings); a testbench written by someone else (all so far were built by the user's agents).
+
+*Update this section at the end of every session, and move what is finished to the next one or to a session log.*
+
+## How it got here
 
 - **Research and review are done.** Three critic agents reviewed design v0.1 ([[2026-09-21 Design Review]]); the user then resolved the contested points ([[2026-09-22 Resolving the Review]]).
 - **[[Live Docs Design]] is at v0.3.** The product is a **guarantee**: an agent reading a note about code is told if that code is technically out of date. Scope is documentation of code only; Obsidian is the interface, not a dependency.
@@ -49,21 +61,17 @@ This vault is also the long-term, cross-session memory for the live-docs project
 - **0.2.1 (2026-10-23, D21):** after the website's Phase 0 review, hooks that work under GUI apps such as the Obsidian Git plugin, `ignore_paths`, no binding of vault notes, media or lockfiles by path (P33–P35); and `livedocs signatures` for the Baesian session's API-change gate (P36).
 - **0.2.2 (2026-10-24, D23):** `livedocs coverage` names the files to `git add` when a note mentions code that isn't tracked yet, instead of listing those mentions as dangling.
 - **Doc staleness review (2026-10-24):** the repo has been public since 2026-09-23 (D22, superseding D17's "private"); corrected figures in [[1b Run 1]]; a version line on every results note. See [[2026-10-24 Doc Staleness Review]].
-- **Adopter study and draft roadmap (2026-12-22):** eleven projects use livedocs ([[Adopter Study 2026-12]]); [[Roadmap]] proposes P37–P52. Two problems need fixing first: `stamps.jsonl` grows without limit, and Python hashes differ on 3.15. The user wants the tool and repository renamed; the name is open. See [[2026-12-22 Adopter Study and Roadmap]].
-- **Open for the user:** the new name; the roadmap's order; the run-1 calibration pass (`results/1a-run1/user-calibration.md`); accepting or rejecting P8–P28 and P30–P36; whether gravity-works and scheduler-dojo run `livedocs rebind` (their TS notes bind whole files until then). (PyPI trusted publishing works: 0.1.1–0.1.4 shipped through it.)
-- **Note for agents:** develop livedocs in this checkout or a worktree; since D20 the user's global tool is the PyPI release, so neither reaches other projects' gates.
-- **Candidate next steps:** report the TS gaps upstream to drift (JSX in `.tsx`, `.mjs` and friends, comment-sensitive fingerprints); replay an Astro history once the website has one; note-hygiene guidance (widely mentioned symbols cost per mention); a testbench written by someone else (all three so far were built by the user's agents); report drift's two gaps upstream (percent-encoded links; file fingerprints blind to lines inside module-level strings).
-
-*Update this section at the end of every session.*
+- **Adopter study, roadmap and name (2026-12-22):** eleven projects use the tool ([[Adopter Study 2026-12]]); the user chose the name asbuilt (D24) and accepted the [[Roadmap]] (D25). See [[2026-12-22 Adopter Study and Roadmap]].
+- **Steps 1–4 built (2026-12-23).** See [[2026-12-23 Building the Roadmap]].
 
 ## Reading order for a fresh agent
 
-**Short path** (enough to act on): this note, then [[Live Docs Design#1. Summary]], then [[Live Docs Design#8. Plan]], then the "Accepted" table in [[Decision Log]].
+**Short path** (enough to act on): the status above, then the newest session log, then [[Roadmap]], then the "Accepted" table in [[Decision Log]]. `docs/guide.md` in the repository says what the tool does today.
 
 **Full path:**
 1. This note.
 2. [[Vault Conventions]]: how to read and write here.
-3. [[Live Docs Design]]: the current proposal (v0.3).
+3. [[Live Docs Design]]: the design the tool grew from (v0.3). Its banner names the decisions that override it.
 4. [[Decision Log]]: accepted and proposed decisions.
 5. [[2026-09-21 Design Review]]: why v0.2 differs from v0.1.
 6. The latest session logs (newest first in the Map below). [[2026-09-23 Runs 1 and 2]] holds most of Phase 1.
@@ -77,7 +85,7 @@ Quick triage without opening every note: `grep -rh --include='*.md' '^summary:' 
   - [[Live Docs Design]] (v0.3): summary, components, freshness states, what the agent sees, the Phase 1 experiment, open questions, and the deferred backlog.
   - [[Implementation Plan]] (v0.2): the Phase 1 code — package layout, verified drift facts, components, the 1a replay harness, milestones.
   - [[Judge]] (draft): step C — an LLM judge between the hash and the agent, its placement, stamps, prompt, cost and evaluation.
-  - [[Roadmap]] (draft): what to fix, rename and build next, from the adopter study (P37–P52).
+  - [[Roadmap]]: what was fixed, renamed and built from the adopter study, with measurements (P37–P49), and what is proposed next (P50–P52).
   - [[TypeScript Support]] (draft v0.1): TS/JS/Astro/JSON parsing, binding rules, member hashes, hash schemes (P26–P32).
 - **Results:**
   - [[1a Run 1]]: the first replay run on hpc-bridge — numbers, causes, and the options they leave open.
@@ -95,6 +103,7 @@ Quick triage without opening every note: `grep -rh --include='*.md' '^summary:' 
   - [[Obsidian Platform Constraints]]: what Obsidian can and can't do here.
 - **Decisions:** [[Decision Log]]
 - **Sessions** (newest first):
+  - [[2026-12-23 Building the Roadmap]]
   - [[2026-12-22 Adopter Study and Roadmap]]
   - [[2026-10-24 Doc Staleness Review]]
   - [[2026-10-23 TypeScript Support]]

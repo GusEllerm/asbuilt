@@ -4,8 +4,8 @@ status: active
 authority: specifies
 summary: "Rules for reading and writing this vault: folder layout, frontmatter schema, writing rules, and what to do at the end of a session."
 created: 2026-09-21
-updated: 2026-10-24
-reviewed: 2026-10-24
+updated: 2026-12-23
+reviewed: 2026-12-23
 tags: [live-docs, conventions]
 ---
 
@@ -53,10 +53,11 @@ tags: [live-docs]
 - **`summary`** is for triage. Agents can scan summaries with grep instead of opening every note, so keep it accurate when the content changes.
 - **`updated` and `reviewed` mean different things.** `updated` is when the content last changed. `reviewed` is when someone last confirmed the content is still accurate.
 - **Keep frontmatter flat,** with no nested objects. Obsidian can't display them and rewrites the block when properties are edited. Quote strings that could look like numbers or hashes.
-- **This vault is not checked against code.** livedocs exists (since 2026-09-23) and CI runs `livedocs verify` on this vault as a working example, but no note here is stamped: the notes are design, decisions, results and session logs, about the project rather than descriptions of its code. Where livedocs is used, anchors come from a note's backtick mentions; a `depends_on` field is hashed with the note but adds no anchors.
+- **This vault is not checked against code.** asbuilt (called livedocs until 0.3) exists since 2026-09-23 and CI runs `asbuilt verify` on this vault as a working example, but no note here is stamped: the notes are design, decisions, results and session logs, about the project rather than descriptions of its code. Notes written before 2026-12-23 say `livedocs` and `.livedocs/`; leave them so. Where asbuilt is used, anchors come from a note's backtick mentions; a `depends_on` field is hashed with the note but adds no anchors.
 
 ## Writing rules
 
+- **This repository is public.** Describe private adopters ("a private Python service"); don't name or quote them.
 - **Use absolute dates** (2026-09-21), never "yesterday" or "last week".
 - **Link with wikilinks,** `[[Note Name]]`, and link generously. A link to a note that doesn't exist yet is fine; it marks something worth writing.
 - **Keep what the user decided separate from what an agent proposed.** Record decisions in [[Decision Log]] with who made them. Never present a proposal as agreed.

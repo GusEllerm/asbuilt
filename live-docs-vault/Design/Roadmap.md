@@ -2,7 +2,7 @@
 type: design
 status: active
 authority: specifies
-summary: "Proposed roadmap from the adopter study: fix what breaks at scale, rename and rewrite the README, quieten the gate, then build a briefing for fresh agents. Later: per-claim freshness and anchors beyond this repo's code."
+summary: "Roadmap from the adopter study. Steps 1–4 (fixes, the name asbuilt and a new README, a quieter gate, a briefing for fresh agents) are built as 0.2.3–0.5.0, with what they measured. Step 5 (per-claim freshness, anchors beyond this repo's code) is proposed."
 created: 2026-12-22
 updated: 2026-12-23
 reviewed: 2026-12-22
@@ -12,6 +12,8 @@ tags: [live-docs, design, roadmap]
 # Roadmap
 
 Proposed by an agent from [[Adopter Study 2026-12]]; the user accepted the order on 2026-12-22 and asked for steps 1–4 to be built (D25). Step 5 is still a proposal. The IDs are rows in [[Decision Log]], which also says how each was built.
+
+**Status, 2026-12-23: steps 1–4 are built** as 0.2.3 to 0.5.0, on local branches, not released. What each step measured is in its section.
 
 ## The position
 
@@ -36,7 +38,19 @@ Proposed by an agent from [[Adopter Study 2026-12]]; the user accepted the order
 - **P45: one command to reconcile:** ack several notes with one reason each, and stage the two files.
 - **P46: pull-request mode.** Ask once when a branch is ready, for projects that squash-merge.
 
-Measure: the share of hand acks where no named symbol changed, 36% today.
+Measure: the share of hand acks where no named symbol changed, 36% in the study.
+
+**Measured (2026-12-23), going back over nine adopters' stamps** (1,704 hand acks, 3,674 note edits):
+
+| | Hand acks | Note edits |
+|---|---|---|
+| Not asked any more (P42, P43) | 209 (12%) | 99 (3%) |
+| Still asked: a named symbol or key changed | 499 (29%) | |
+| Still asked: a whole small code file changed (D18's path rule) | 776 (46%) | |
+
+- P42 and P43 remove less than hoped. What is left is mostly the 600-line path rule, which D18 chose for its recall, and gravity-works' whole-file stamps from before 0.2, which `rebind` replaces.
+- **The larger saving is P46.** 65% of hand acks (1,149 of 1,764) repeat a note acked earlier the same day.
+- Verdicts on six real vaults are the same under 0.2.3 and 0.5.0, and checking them takes as long or less.
 
 ## 4. A briefing for a fresh agent (0.5)
 
@@ -44,7 +58,16 @@ Measure: the share of hand acks where no named symbol changed, 36% today.
 - **P48: scaffold what everyone adds:** a Decision Log, a dated status, a reading order, a session protocol, and a warning when `Home.md` grows past what an agent will read.
 - **P49: status claims that expire.** A "not built" line can name the symbol whose arrival makes it false.
 
-Measure: calls and tokens before a fresh agent starts work, 18–23 calls and 50–70k tokens today.
+Measure: calls and tokens before a fresh agent starts work, 18–23 calls and 50–70k tokens in the study.
+
+**Measured (2026-12-23), one run each way on two projects.** The agent was asked to get its bearings, with and without `asbuilt brief`. Tokens are the whole session's:
+
+| | Calls | Tokens | Time |
+|---|---|---|---|
+| Baesian, without → with | 21 → 13 | 129,331 → 76,156 (−41%) | 114 s → 155 s |
+| A private service, without → with | 14 → 10 | 125,861 → 89,626 (−29%) | 84 s → 58 s |
+
+The accounts they gave were about as good. Two runs are a hint, not a result: the time went one way each.
 
 ## 5. Later
 
@@ -57,7 +80,7 @@ Measure: calls and tokens before a fresh agent starts work, 18–23 calls and 50
 - An LLM judge inside the gate (D13 stands). P52 is run on request.
 - Tracking decisions. That is Baesian's job; the scaffold only gives them a place.
 
-## README outline (P41)
+## README outline (P41, built)
 
 From the README research done for Baesian and hpc-bridge (about forty READMEs; Posting, VHS, uv and tldraw the closest models):
 

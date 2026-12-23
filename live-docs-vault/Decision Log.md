@@ -96,16 +96,16 @@ From [[TypeScript Support]], built on 2026-10-23 for the personal-website reques
 | P36 | 2026-10-23 | **`livedocs signatures`**: the exported API a commit changes, adds or removes (staged or `--rev`), as JSON, for gates that treat API changes as decisions. Built at the Baesian session's request, which relayed the user's approval (Baesian's D56; not confirmed in this session). Adjacent to livedocs' scope (it reuses the parsers, not the notes). | [[2026-10-23 TypeScript Support]] |
 | P32 | 2026-10-23 | **Member hashes carry their scheme** (`py2:`, `ts1:`, `json1:`; bare = 0.1 Python), each compared with the function that made it. `py2` is stable across CPython minors (0.1's was not: CI on 3.12 failed stamps made on 3.13). *(Not on 3.15 until 0.2.3: P38.)* The TS grammar is pinned exactly; upgrading it is a new scheme. | §2 |
 
-## Proposed: roadmap (awaiting user review)
+## Roadmap (P37–P49 accepted as D25, built; P50–P52 proposed)
 
-From [[Adopter Study 2026-12]]; the case for each is in [[Roadmap]].
+From [[Adopter Study 2026-12]]; the case for each is in [[Roadmap]], and how each was built is [[#Where the proposals stand (agent summary, 2026-10-23)|below]].
 
 | ID | Date | Proposal | Ref |
 |---|---|---|---|
 | P37 | 2026-12-22 | Bound `stamps.jsonl`: keep only the stamps still needed; `merge=union` | [[Roadmap]] §1 |
 | P38 | 2026-12-22 | Member hashes that survive Python 3.15 (corrects P32's "stable across CPython minors") | [[Roadmap]] §1 |
 | P39 | 2026-12-22 | Small fixes: no-op `rebind`, parse cache, Stop heads-up, `--version`, note paths, no overwriting of hooks | [[Roadmap]] §1 |
-| P40 | 2026-12-22 | Rename the tool, package and repository together, still reading the old names. (That a rename is needed is the user's; the name is open.) | [[Roadmap]] §2 |
+| P40 | 2026-12-22 | Rename the tool, package and repository together, still reading the old names. (The name is the user's: D24.) | [[Roadmap]] §2 |
 | P41 | 2026-12-22 | A new README: a short front page, with the detail in a guide | [[Roadmap]] §2 |
 | P42 | 2026-12-22 | Config files bind by key, never whole by default | [[Roadmap]] §3 |
 | P43 | 2026-12-22 | Ambiguous names ask to be qualified | [[Roadmap]] §3 |
@@ -146,6 +146,45 @@ Agent-written, checked against the code at 0.1.4. **Nothing here changes a propo
 | P37 | Built for 0.2.3. One stamp per note; the time in the stamp, not its place in the file, decides which is newest, so a union merge can't bring an old one back. `livedocs compact` trims an existing file: 52.4 MB to 0.4 MB and 24.0 MB to 0.7 MB on copies of two adopters, with no existing note's state changed and 0.2.2 still able to read it. The merge rule sits in `<vault>/.livedocs/.gitattributes`. | D25 |
 | P38 | Built for 0.2.3, and better than proposed: hashes made on 3.15 by 0.2.0–0.2.2 are still recognised, so nothing needs re-stamping. 1,268 symbols from six projects hash alike on 3.12–3.15; CI runs all four. | D25 |
 | P39 | Built for 0.2.3, all of it. Also found and fixed: renaming a file that a note names passed the gate; `verify` passed when drift was missing; stamps of deleted and renamed notes were kept for ever. | D25 |
+| P40 | Built for 0.3.0. The package, command, folders (`.asbuilt/`), frontmatter key, git settings and environment variables are `asbuilt`; every old name is still read, the `livedocs` command stays, and `init` moves a project over. The repository on GitHub is not renamed yet: that is the user's to do. | D24, D25 |
+| P41 | Built for 0.5.0: a 1,000-word front page with a recording and one figure, and `docs/guide.md`. Both quick starts were run as written from a built package. The front page corrects a claim the old one made: "22 of 23" is run 1, which flagged more than the shipped gate; the rules that ship are run 2's (26 of 32). | D25 |
+| P42 | Built for 0.4.0. JSON and TOML files bind by key; the bare path says only that the file exists; `path#*` asks about every change, for any file. | D25 |
+| P43 | Built for 0.4.0. A name that several files define binds none of them, and the commit says what to write. A note's own module, the files it names and what it was bound to before settle most of them first. | D25 |
+| P44 | Built for 0.4.0. The commit that adds the code binds the notes that already name it and says so. `verify` lists what a merge brought together, and `ack` binds it. | D25 |
+| P45 | Built for 0.4.0: `asbuilt ack <note> … -m "<why>"`, any number of groups; the records are staged. Without notes it settles what can't matter and lists the rest. | D25 |
+| P46 | Built for 0.4.0 as a setting, `"gate": "branch"`. The default is still every commit: see [[#Open for the user (2026-12-23)]]. | D25 |
+| P47 | Built for 0.5.0: `asbuilt brief`, 1,150–2,000 tokens on five vaults; `asbuilt brief <words or paths>` for a task. | D25 |
+| P48 | Built for 0.5.0 in `new-vault`: Decision Log, dated status, reading order, session protocol. `brief` warns when the home note passes 2,000 words. | D25 |
+| P49 | Built for 0.5.0: "no export yet, until `run_export()`" is asked about by the commit that adds the name. Only the word *until* followed by a name does this. | D25 |
+
+## Agent decisions while building 0.2.3–0.5.0 (2026-12-22 and 23)
+
+Made by agents under D25, within the roadmap. The user can overrule any of them.
+
+| Topic | What was decided, and why |
+|---|---|
+| Stamps stay in one file | Not one file per note, which P37 left open. Each stamp is followed by a blank line, which lets git merge neighbouring notes without a conflict; GitHub's merge button ignores `merge=union` ([discussion 9288](https://github.com/orgs/community/discussions/9288)). |
+| After a merge | A note can have several stamps. The ones that fit `drift.lock` speak for it, together; a real change on one branch stays a change. |
+| *was* comes from checked commits | The commit used as "what it was" must have the code whose fingerprint the stamp holds. After a squash or in a shallow clone the first candidate often doesn't, and a real change read as none. |
+| `verify` passes what can't matter | A comment-only change no longer fails CI; the next commit records it. Exit 2 means "could not check". |
+| An unedited note keeps what it binds | An ack or a comment-only commit never drops or moves a binding because a rule changed or another file now has the name. `rebind` is where new rules and settings take effect. |
+| `rebind` vouches for nothing | A note whose code changed since its stamp is listed, not re-stamped. |
+| `stamp --all` vouches for nothing | It binds the notes that were there before asbuilt and records that nobody checked them; `brief` says so. Found on 2026-12-23: a vault committed before `init` was never bound, and `verify` passed on it. |
+| Plain words don't bind late | `result` in an old note doesn't bind when some later commit defines a `result`. Names with a dot, an underscore, a capital or brackets do. |
+| Every definition counts | A Python name defined more than once (overloads, `if`/`else`) hashes all of them: scheme `py3:`. |
+| Paths that start with a dot bind | `.github/workflows/ci.yml` in a note was ignored. At most about 52 more questions over about 2,300 commits in nine adopters. |
+| A blocked commit writes nothing | The commit that passes makes the stamps. |
+| Acks are counted | A note acked five times or more since its last edit is named in `brief`: its general claims may have worn away one ack at a time. |
+| Machine paths stay out of git | `init` git-ignores `.claude/settings.local.json`, which holds the path of the user's home. |
+
+## Open for the user (2026-12-23)
+
+1. **Release and publish** 0.2.3 (as `livedocs`) and 0.5.0 (as `asbuilt`), rename the GitHub repository, and set up PyPI's trusted publisher for the new name. Steps in [[2026-12-23 Building the Roadmap]].
+2. **Should `"gate": "branch"` be the default,** or recommended for projects that merge through pull requests? 65% of hand acks repeat a note acked the same day. The agent kept every commit as the default, because without a required CI job the branch mode checks nothing.
+3. **Should `init` add a Claude Code SessionStart hook that runs `brief`?** Now `AGENTS.md` asks the agent to run it.
+4. **Should this vault be gated by its own tool?** It isn't stamped today.
+5. **Accept, change or reject** P8–P28 and P30–P36 (built, never formally accepted), and P50–P52.
+6. The run-1 calibration pass, `results/1a-run1/user-calibration.md`.
 
 ## Contested: resolved
 

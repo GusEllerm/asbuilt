@@ -12,6 +12,7 @@ tags: [live-docs, design, typescript]
 # TypeScript Support
 
 > **Status: draft v0.1, 2026-10-23; released in 0.2.0, extended in 0.2.1.** Requested by the user through the personal-website session (the user's new Astro site will use livedocs as its development framework). Everything here is built. 0.2.1 added, after the website's Phase 0 review: hooks that work under GUI apps such as the Obsidian Git plugin, `ignore_paths`, no binding of vault notes, media or lockfiles by path (P33–P35), and `livedocs signatures` for API-change gates (P36). The design choices are agent proposals P26–P31 in [[Decision Log]] until the user accepts them; measurements are in [[TS Run 1]].
+> **Since 0.4.0 (2026-12-23), where this note differs:** a path to a JSON or TOML file binds nothing but its existence (TOML has key anchors too, and `path#*` binds a whole file); a name that several files define binds none of them until the note says which (P42, P43 in [[Decision Log]]). The tool is called asbuilt since 0.3.
 > **Provenance:** drift facts were probed by the agent on 2026-10-23 with drift v0.10.1 (scratch repo, results below). Testbench facts come from detached clones of the user's gravity-works and scheduler-dojo repositories (`testbench/`, gitignored).
 
 ## 1. Why livedocs has to parse TypeScript itself
