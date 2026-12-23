@@ -24,6 +24,33 @@ def add_command(repo: Path, vault_rel: str) -> str:
     return "git add " + " ".join(shlex.quote(top + r) for r in records(repo, vault_rel))
 
 
+def heal(repo: Path, vault_rel: str, staged: list[str]) -> list[str]:
+    """`git commit <path>` runs the gate on an index of its own: the records it stages there reach the
+    commit, but the real index keeps the old ones, and the next commit would put those back, dropping the
+    stamps just made. Records staged differently from both HEAD and the files here are such leftovers when
+    the files here are what HEAD has. Returns what is staged without them."""
+    if not gitx.has_head(repo):
+        return staged
+    stale = [r for r in records(repo, vault_rel)
+             if r in staged and (repo / r).exists() and not gitx.paths(repo, "diff", "--name-only", "HEAD", "--", r)]
+    for r in stale:
+        gitx.run(repo, "add", "--", r)
+    return [p for p in staged if p not in stale]
+
+
+def left_out(repo: Path, vault_rel: str) -> list[str]:
+    """Records whose text here is not what is staged."""
+    rs = records(repo, vault_rel)
+    return sorted(set(rs) & {*gitx.unstaged_files(repo), *gitx.paths(repo, "ls-files", "--others", "--exclude-standard", "--", *rs)})
+
+
+def half_moved(repo: Path, vault_rel: str) -> bool:
+    """Whether the stamps file moved to the vault's other folder here but not in what is staged."""
+    vault = repo / vault_rel
+    other = names.OLD_FOLDER if names.folder(vault).name == names.FOLDER else names.FOLDER
+    return not (vault / other / "stamps.jsonl").exists() and bool(gitx.paths(repo, "ls-files", "--", f"{vault_rel}/{other}/stamps.jsonl"))
+
+
 @contextlib.contextmanager
 def tree(repo: Path):
     """A copy of the index, removed afterwards."""

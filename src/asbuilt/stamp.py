@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import functools
 import os
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple
 
@@ -125,6 +126,21 @@ def forget(repo: str | Path, vault_rel: str, note: str) -> None:
         st.forget(repo / vault_rel, note)
 
 
+def renamed(repo: str | Path, vault_rel: str, old: str, new: str) -> None:
+    """Give a renamed note its records under its new name. A rename vouches for nothing: stamped as a new
+    note, one whose code had changed came out verified."""
+    repo = Path(repo)
+    vault = repo / vault_rel
+    line = lambda note: f'doc = "{vault_rel}/{note}"\n'
+    with st.writing(vault):
+        lock = repo / "drift.lock"
+        if lock.exists():
+            lock.write_text(lock.read_text(encoding="utf-8").replace(line(old), line(new)), encoding="utf-8")
+        s = st.load(vault).latest(old)
+        st.forget(vault, old)
+        st.put(vault, replace(s, note=new))
+
+
 def compact(repo: str | Path, vault_rel: str) -> tuple[int, int]:
     """Drop superseded stamps, and the stamps and bindings of notes that are gone."""
     repo = Path(repo)
@@ -134,7 +150,13 @@ def compact(repo: str | Path, vault_rel: str) -> tuple[int, int]:
             for d, t in drift_io.lock(repo):
                 if d == prefix + note:
                     drift_io.unlink(repo, d, t)
-    return st.compact(vault, drift_io.lock(repo), vault_rel)
+    from .check import _fits
+    out = st.compact(vault, drift_io.lock(repo), vault_rel, functools.partial(_fits, repo))
+    kept = st.load(vault)
+    for d, t in drift_io.lock(repo):  # versions before 0.1.3 left bindings to code a note no longer names
+        if d.startswith(prefix) and (s := kept.latest(d[len(prefix):])) and t not in s.bindings:
+            drift_io.unlink(repo, d, t)
+    return out
 
 
 def _says_the_same(a: st.Stamp, b: st.Stamp) -> bool:
@@ -157,7 +179,7 @@ def _refuse(previous: st.Stamp | None, current: str, verdict: str | None, reason
             raise StampError("note body changed since the last stamp: that is an update, not an ack")
         if not reason:
             raise StampError("--ack requires --reason")
-    elif verdict in (None, st.UPDATE) and previous is not None and previous.note_hash == current:
+    elif verdict in (None, st.UPDATE) and previous is not None and previous.note_hash == current and not previous.snapshot:
         raise StampError("note body unchanged since the last stamp: use --ack --reason to re-verify without edits")
 
 
@@ -338,6 +360,9 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
         text_hash = st.note_hash(p.read_text(encoding="utf-8"))
         latest = _previous(vault, note, text_hash)
         if latest is None or latest.snapshot:
+            continue
+        if any(x.startswith("parse-error") for x in reports[note].reasons):
+            out.changed.append(note)  # a file that doesn't parse defines nothing, so its bindings would go
             continue
         if latest.note_hash != text_hash:
             out.edited.append(note)

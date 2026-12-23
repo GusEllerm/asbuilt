@@ -13,7 +13,9 @@ wait instead of blocking (P46): the branch is asked once, by `asbuilt ack` or by
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import os
 import sys
 from pathlib import Path
 
@@ -21,33 +23,42 @@ from .. import names
 from . import repo_root, vault_rel_for
 
 
-def _stamp_staged_notes(repo: Path, snap: Path, vault_rel: str, staged: list[str], index) -> tuple[list, bool]:
-    """Stamp every staged vault note whose staged text no stamp covers. Returns what was stamped, and
-    whether the records changed (dropping a deleted note's changes them too)."""
-    from .. import stamp as stp, stamps as st
+def _stamp_staged_notes(repo: Path, snap: Path, vault_rel: str, staged: list[str], index) -> tuple[list, bool, list[str]]:
+    """Stamp every staged vault note whose staged text no stamp covers. Returns what was stamped, whether
+    the records changed (dropping a deleted note's changes them too), and the staged notes that have a stamp
+    already: an earlier text put back, or `stamp` run by hand, so the check has to compare them."""
+    from .. import config, stamp as stp, stamps as st
     prefix = f"{vault_rel}/"
     notes = [p[len(prefix):] for p in staged if p.startswith(prefix) and p.endswith(".md")
              and not p[len(prefix):].startswith(names.HIDDEN)]
     if not notes:
-        return [], False
+        return [], False, []
     all_stamps = st.load(snap / vault_rel)
     done: list[stp.StampResult] = []
-    gone = 0  # deleted or renamed notes whose stamps and bindings were dropped
+    known: list[str] = []
+    gone = {n: s for n in notes if not (snap / vault_rel / n).exists() and (s := all_stamps.latest(n))}
+    changed = bool(gone)
     for note in notes:
         p = snap / vault_rel / note
-        if not p.exists():  # deleted, or renamed: the new name is stamped as its own note
-            if all_stamps.for_note(note):
-                stp.forget(snap, vault_rel, note)
-                gone += 1
+        if not p.exists():
             continue
-        text_hash = st.note_hash(p.read_text(encoding="utf-8"))
-        if any(s.note_hash == text_hash for s in all_stamps.for_note(note)):
+        text = p.read_text(encoding="utf-8")
+        text_hash, record = st.note_hash(text), config.is_snapshot(snap, note, text)
+        if any(s.note_hash == text_hash and s.snapshot == record for s in all_stamps.for_note(note)):
+            known.append(note)
+            continue
+        was = next((n for n, s in gone.items() if s.note_hash == text_hash and s.snapshot == record), None)
+        if was and not all_stamps.for_note(note):
+            stp.renamed(snap, vault_rel, was, note)
+            del gone[was]
             continue
         try:
             done.append(stp.stamp(snap, vault_rel, note, by="pre-commit", idx=index()))
         except stp.StampError:
             continue
-    return done, bool(done or gone)
+    for note in gone:
+        stp.forget(snap, vault_rel, note)
+    return done, changed or bool(done), known
 
 
 def _audit(repo: Path, vault_rel: str, staged: list[str], reports) -> None:
@@ -69,17 +80,21 @@ def main() -> int:
     try:
         repo = repo_root(None)
         vault_rel = vault_rel_for(repo)
-        return _gate(repo, vault_rel) if vault_rel else 0
+        if not vault_rel:
+            if (repo / "drift.lock").exists():
+                print("asbuilt: there is no .asbuilt/config.json, so this commit was not checked (run `asbuilt init`)")
+            return 0
+        with contextlib.ExitStack() as held:
+            return _gate(repo, vault_rel, held)
     except Exception as e:
         # Fail closed at commit time too, but say so plainly.
         print(f"asbuilt: pre-commit check could not run ({type(e).__name__}: {e}). Commit blocked; use --no-verify to override.")
         return 1
 
 
-def _gate(repo: Path, vault_rel: str) -> int:
-    from .. import affected as af, arrivals, config, drift_io, gitx, stamps as st
-    from ..staged import add_command, records, tree
-    changed = gitx.changed_files(repo, cached=True)
+def _gate(repo: Path, vault_rel: str, held: contextlib.ExitStack) -> int:
+    from .. import affected as af, arrivals, config, drift_io, gitx, staged as sg, stamps as st
+    changed = sg.heal(repo, vault_rel, gitx.changed_files(repo, cached=True))
     # Fast path: no staged note, no staged file any note is bound to and no new name a note was waiting for
     # (site content, an asset) means nothing to stamp or check, so nothing to run, drift included.
     cfg = config.load(repo)
@@ -89,32 +104,37 @@ def _gate(repo: Path, vault_rel: str) -> int:
                     and not p[len(prefix):].startswith(names.HIDDEN)]
     lock_text = gitx.blob_at(repo, "", "drift.lock")  # the staged one, which this commit contains
     lock = drift_io.parse_lock(lock_text) if lock_text is not None else None
-    load = functools.cache(lambda: st.load(repo / vault_rel))
-    if lock is None and (why := af.records_missing(None, load(), vault_rel)):
+    all_stamps = st.load(repo / vault_rel)
+    if lock is None and not (repo / "drift.lock").exists() and (why := af.records_missing(None, all_stamps, vault_rel)):
         print(f"asbuilt: commit blocked: {why}: git checkout HEAD -- drift.lock")
         return 1
     bound = {t.split("#", 1)[0] for (_d, t) in [*(lock or ()), *drift_io.lock(repo)]}
-    waiting = arrivals.notes(repo, relevant, load)
-    if not staged_notes and not set(relevant) & bound and not waiting:
+    bound = bound.union(*(all_stamps.latest(n).paths() for n in all_stamps.notes()))
+    waiting = arrivals.notes(repo, relevant, lambda: all_stamps)
+    nothing = not staged_notes and not set(relevant) & bound and not waiting
+    if nothing and not set(sg.records(repo, vault_rel)) & set(changed):
         return 0
-    with st.writing(repo / vault_rel):
-        # An ack that isn't staged would not be in the commit, and the copy back at the end would undo it.
-        left_out = sorted(set(records(repo, vault_rel)) & set(gitx.unstaged_files(repo)))
-        if left_out:
-            print(f"asbuilt: commit blocked: {' and '.join(left_out)} changed since {'they were' if len(left_out) > 1 else 'it was'} "
-                  f"staged, so this commit would leave that out. Run: {add_command(repo, vault_rel)}\n"
-                  "(or discard the change with git checkout), and commit again.")
-            return 1
-        try:
-            drift_io.binary()
-        except drift_io.DriftMissing as e:
-            print(f"asbuilt: commit blocked: {e}. (Or commit with --no-verify; CI's asbuilt verify still checks.)")
-            return 1
-        with tree(repo) as snap:
-            if names.folder(snap / vault_rel).name != names.folder(repo / vault_rel).name:
-                print(f"asbuilt: the move from {names.OLD_FOLDER}/ to {names.FOLDER}/ is not staged; `git add -A` both, then commit again.")
-                return 1
-            return _check(repo, snap, vault_rel, changed, waiting, _asks_later(repo, cfg))
+    held.enter_context(st.writing(repo / vault_rel))  # an ack made while this runs waits, or the copy back would undo it
+    if sg.half_moved(repo, vault_rel):
+        print(f"asbuilt: commit blocked: the move from {names.OLD_FOLDER}/ to {names.FOLDER}/ is not staged; `git add -A` both, then commit again.")
+        return 1
+    # An ack that isn't staged would not be in the commit, and the copy back at the end would undo it.
+    if left_out := sg.left_out(repo, vault_rel):
+        print(f"asbuilt: commit blocked: {' and '.join(left_out)} changed since {'they were' if len(left_out) > 1 else 'it was'} "
+              "staged, so this commit would leave that out. "
+              + (f"`git commit <path>` commits only what it names: name {' and '.join(sg.records(repo, vault_rel))} too, or `git add` "
+                 "everything and commit without a path." if "next-index" in os.environ.get("GIT_INDEX_FILE", "") else
+                 f"Run: {sg.add_command(repo, vault_rel)}\n(or discard the change with git checkout), and commit again."))
+        return 1
+    if nothing:
+        return 0
+    try:
+        drift_io.binary()
+    except drift_io.DriftMissing as e:
+        print(f"asbuilt: commit blocked: {e}. (Or commit with --no-verify; CI's asbuilt verify still checks.)")
+        return 1
+    with sg.tree(repo) as snap:
+        return _check(repo, snap, vault_rel, changed, waiting, _asks_later(repo, cfg))
 
 
 def _asks_later(repo: Path, cfg: dict) -> bool:
@@ -134,9 +154,9 @@ def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: 
     index = functools.cache(lambda: sy.index(snap, "WORKTREE"))  # of the staged tree, for every stamp here
     # Notes being committed are vouched for at this commit: stamp any staged note whose text differs from
     # its last stamp (new notes included), in the snapshot, so it binds exactly the staged content.
-    stamped, wrote = _stamp_staged_notes(repo, snap, vault_rel, changed, index)
+    stamped, wrote, known = _stamp_staged_notes(repo, snap, vault_rel, changed, index)
     mine = {r.stamp.note for r in stamped}
-    touched = af.affected_notes(snap, vault_rel, changed)
+    touched = {*af.affected_notes(snap, vault_rel, changed), *known}
     late = {n: raws for n, raws in waiting.items() if n not in mine and (snap / vault_rel / n).exists()}
     reports = af.reports(repo, vault_rel, sorted({*touched, *late}), snapshot=snap)
     _audit(repo, vault_rel, changed, reports)
@@ -163,6 +183,15 @@ def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: 
         elif not later:  # a branch that is asked once acks once, too
             ack_it(r.note, ck.mechanical_reason(r))
             acked.append(r.note)
+    if blocking and not later:  # and nothing is written: the commit that passes makes these stamps again
+        print("asbuilt: commit blocked — these notes mention code this commit changes and have not been reconciled:\n")
+        for r in blocking:
+            print(render.render(r, max_chars=1200, show_warnings=False))
+            print()
+        print("Edit each note that is now wrong and `git add` it: the commit stamps it. For those still right, say why:\n"
+              f"  {ack.command([r.note for r in blocking])}\n"
+              "(a different reason for some: name those, then their own -m). Then commit again.")
+        return 1
     if wrote or acked:
         copy_records(snap, repo, vault_rel)
         stage_records(repo, vault_rel)
@@ -176,20 +205,12 @@ def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: 
     for r in stamped:
         for line in stp.ambiguous_lines(r.stamp.note, r.news):
             print(f"asbuilt: {line}" if not line.startswith(" ") else line)
-    if not blocking:
-        return 0
-    if later:
+    if skipped := af.unparsed(reports):
+        print(f"asbuilt: {skipped}")
+    if blocking:
         print(f"asbuilt: {len(blocking)} note{'s' if len(blocking) > 1 else ''} to reconcile before this branch merges "
               "(edit, or `asbuilt ack`): " + ", ".join(r.note for r in blocking))
-        return 0
-    print("asbuilt: commit blocked — these notes mention code this commit changes and have not been reconciled:\n")
-    for r in blocking:
-        print(render.render(r, max_chars=1200, show_warnings=False))
-        print()
-    print("Edit each note that is now wrong and `git add` it: the commit stamps it. For those still right, say why:\n"
-          f"  {ack.command([r.note for r in blocking])}\n"
-          "(a different reason for some: name those, then their own -m). Then commit again.")
-    return 1
+    return 0
 
 
 if __name__ == "__main__":
