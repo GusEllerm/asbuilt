@@ -244,8 +244,10 @@ def _own_date(item: str) -> tuple[str, str]:
 
 def _rows(items: list[Item]) -> list[tuple[str, str, Item]]:
     """A log's entries: (its own date, its text, where). A heading is one if it has a date, or is under a
-    heading that is only a date; such a heading dates what is right below it."""
+    heading that is only a date; such a heading dates what is right below it. Among more rows that carry a
+    date, a dated heading is only the title of a section."""
     out = []
+    alone = 0  # rows with a date of their own
     under, depth, below = "", 0, False
     for i in items:
         day, text = _own_date(i.text)
@@ -263,7 +265,9 @@ def _rows(items: list[Item]) -> list[tuple[str, str, Item]]:
             continue
         if text:
             out.append((day, text, i))
-    return out
+            alone += bool(day and not i.text.startswith("#") and _own_date(i.text)[0])
+    rows = [r for r in out if not r[2].text.startswith("#")]
+    return rows if alone > len(out) - len(rows) else out
 
 
 def _words(text: str) -> set[str]:
@@ -478,14 +482,22 @@ class Brief:
 
         lines = log.text.split("\n")
         head = frontmatter_end(lines)
-        waiting = [s for s in find_all(log.text, OPEN) if not _DATE.search(s.title)]
-        made = newest([r for r in _rows(_items(lines[head:], head + 1)) if not any(s.start <= r[2].start <= s.end for s in waiting)])
+        is_open = find_all(log.text, OPEN)
+        inside = lambda some, i: any(s.start <= i.start <= s.end for s in some)
+        waiting = [s for s in is_open if not _DATE.search(s.title)]
+        rows = _rows([i for i in _items(lines[head:], head + 1) if not inside(waiting, i)])
+        entries = {r[2].start for r in rows}  # a dated heading is one of them, or it is a section's
+        waiting = [s for s in is_open if s in waiting or s.start not in entries]
+        made = newest([r for r in rows if not inside(waiting, r[2])])
         out = [f"- {day}: {cut(text, 230)}" for k, (day, text) in enumerate(made[:6]) if k < 3 or self.status_day and day > self.status_day]
-        for s in waiting[:2]:
+        still = []
+        for s in waiting:
             items = [i for i in _items(s.lines, s.start + 1) if _ITEM.match(i.text) and "~~" not in i.text[:30]]  # struck through: settled
             if items:
                 last = newest([(*_own_date(i.text), i) for i in items])[:1]
-                out.append(f"- {s.title}: {len(items)}." + "".join(f" Latest: {day} — {cut(text, 200)}" for day, text in last))
+                still.append((max([*_DATE.findall(s.title), *(day for day, _ in last)], default=""),
+                              f"- {s.title}: {len(items)}." + "".join(f" Latest: {day} — {cut(text, 200)}" for day, text in last)))
+        out += [line for _, line in sorted(still, key=lambda x: x[0], reverse=True)[:2]]
         self.say(f"Newest decisions, from {self.path(log)}" + (f" (~{log.tokens:,} tokens: search it, don't read it through)" if log.tokens > 8000 else ""), out)
 
     def trust(self, reports: list[ck.Report] | str) -> None:

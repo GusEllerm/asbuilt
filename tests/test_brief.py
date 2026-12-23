@@ -318,6 +318,17 @@ def test_the_latest_open_question_and_what_was_decided(repo):
     assert _decisions(repo, log) == ["- 2026-02-01: Open source it", "- Open: 2. Latest: 2026-03-01 — newest question"]
 
 
+def test_a_dated_section_of_a_table_is_no_decision(repo):
+    log = ("## Accepted\n\n| ID | Date | Decision |\n|---|---|---|\n| D1 | 2026-03-01 | Use postgres |\n| D2 | 2026-03-02 | No accounts |\n\n"
+           "## Proposed (awaiting review)\n\n| ID | Date | Plan |\n|---|---|---|\n| P1 | 2026-01-01 | A plan |\n\n"
+           "## Also proposed\n\n| ID | Date | Plan |\n|---|---|---|\n| P2 | 2026-01-02 | Another |\n\n"
+           "## Open for the user (2026-03-05)\n\n1. Which region?\n")
+    said = _decisions(repo, log)
+    assert said[:2] == ["- 2026-03-02: D2: No accounts", "- 2026-03-01: D1: Use postgres"]
+    assert said[2].startswith("- Open for the user (2026-03-05): 1. Latest:") and "Which region?" in said[2]  # the newest section first
+    assert said[3:] == ["- Also proposed: 1. Latest: 2026-01-02 — P2: Another"]
+
+
 def test_the_decision_log_nearest_the_top(repo):
     for folder in (".trash", "Archive"):
         _write(repo, f"{folder}/Decision Log.md", "# Decision Log\n\n- 2026-04-01: dropped\n")

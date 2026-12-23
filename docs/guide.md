@@ -46,7 +46,8 @@ Git doesn't switch on a repository's hooks by itself, so each clone needs `asbui
 `git config core.hooksPath .githooks`). [CI](#ci) covers the clones that don't.
 
 `init` replaces only text it wrote. A hook of your own, other tools' lines and an existing hooks folder stay as they are, and
-it says so when that leaves the gate inactive, with the line to add.
+it says so when that leaves the gate inactive, with the line to add and the file it goes in. That includes husky, pre-commit
+and lefthook, which each keep their hooks in a file of their own.
 
 ### Obsidian and other apps that commit
 
@@ -300,8 +301,7 @@ asbuilt rebind              # binds unedited notes by the new rules
 git add -A && git commit
 ```
 
-`rebind` leaves alone a note whose code changed since somebody last checked it, and lists it. If the stamps file is over a
-megabyte, `asbuilt compact` drops what is no longer used; git keeps the history.
+`rebind` leaves alone a note whose code changed since somebody last checked it, and lists it.
 
 ### Coming from livedocs
 
@@ -313,6 +313,7 @@ cd your-repo
 asbuilt init --dry-run      # what it would do
 asbuilt init
 asbuilt rebind
+asbuilt compact             # drops the superseded records that 0.2 kept; git has them
 git add -A && git commit
 ```
 
