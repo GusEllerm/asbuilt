@@ -105,6 +105,25 @@ def test_init_moves_an_old_project_and_every_note_keeps_its_state(old_repo, monk
 
 
 @needs_drift
+def test_moving_asks_about_no_note_that_bound_the_settings_by_mistake(old_repo, monkeypatch, capsys):
+    s = stp.stamp(old_repo, "vault", NOTE, by="test").stamp
+    s.bindings[".livedocs/config.json"] = next(iter(s.bindings.values()))  # what 0.2 took a bare `config.json` for
+    s.mentions[".livedocs/config.json"] = [["config.json", 3]]
+    st.put(old_repo / "vault", s)
+    with (old_repo / "drift.lock").open("a") as f:
+        f.write(f'\n[[bindings]]\ndoc = "vault/{NOTE}"\ntarget = ".livedocs/config.json"\nsig = "b346b2b146c7c63e"\n')
+    code = old_repo / "src/pkg/a.py"
+    code.write_text(code.read_text().replace("return x", "return x + 1"))
+    _commit(old_repo, "the note waits on this")
+    assert [r.state for r in af.verify(old_repo, "vault") if r.note == NOTE] == [ck.CHANGED]
+    assert cli.main(["init", "--vault", "vault", "--repo", str(old_repo)]) == 0
+    _git(old_repo, "add", "-A")
+    monkeypatch.chdir(old_repo)
+    capsys.readouterr()
+    assert pre_commit.main() == 0, capsys.readouterr().out
+
+
+@needs_drift
 def test_the_gate_wants_the_whole_move_staged(old_repo, monkeypatch, capsys):
     stp.stamp(old_repo, "vault", NOTE, by="test")
     _commit(old_repo, "stamps")

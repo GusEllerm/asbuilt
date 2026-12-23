@@ -70,7 +70,13 @@ class Stamp:
 
     def paths(self) -> set[str]:
         """The files it binds."""
-        return {t.split("#", 1)[0] for t in self.bindings}
+        return {t.split("#", 1)[0] for t in self.bindings if not self.strayed(t)}
+
+    def strayed(self, target: str) -> bool:
+        """Whether it binds this tool's own settings, which `init` moves, by mistake: until 0.5 a bare `config.json`
+        could mean them."""
+        return names.in_hidden(target.split("#", 1)[0]) and not any(
+            names.in_hidden(raw.split("#", 1)[0]) for raw, _line in self.mentions.get(target, ()))
 
     def to_json(self) -> str:
         """Since format v2 every fingerprint carries a type tag (`drift:`, `ast:`) and members are

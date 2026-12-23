@@ -16,10 +16,12 @@ def affected_notes(repo: str | Path, vault_rel: str, changed: list[str]) -> list
     notes: set[str] = set()
     prefix = f"{vault_rel}/" if vault_rel else ""
     lock = drift_io.lock(repo)
+    all_stamps = st.load(repo / vault_rel)
     for doc, target in lock:
         if target.split("#", 1)[0] in changed_set and doc.startswith(prefix):
-            notes.add(doc[len(prefix):])
-    all_stamps = st.load(repo / vault_rel)
+            note = doc[len(prefix):]
+            if not ((s := all_stamps.latest(note)) and s.strayed(target)):
+                notes.add(note)
     notes |= {n for n in all_stamps.notes() if n not in notes
               and changed_set & all_stamps.standing(repo / vault_rel, vault_rel, n, lock).paths() and (repo / vault_rel / n).exists()}
     return sorted(notes)

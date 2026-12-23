@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import astdiff, config, configkeys, drift_io, gitx, mentions as mn, names, stamps as st, ts
+from . import astdiff, config, configkeys, drift_io, gitx, mentions as mn, stamps as st, ts
 
 FRESH, CHANGED, BROKEN, UNKNOWN, SNAPSHOT = "fresh", "changed", "broken", "unknown", "snapshot"
 EDITED = "edited-since-stamp"  # UNKNOWN: the note's text is not what its stamp vouched for
@@ -142,8 +142,8 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
         if cfg.get("ignore_paths") and config.ignored(git_repo, path, cfg):
             continue  # declared out of scope after this stamp was made: takes effect without re-stamping
         raws = stamp.mentions.get(target, [])
-        if names.in_hidden(path) and not any(names.in_hidden(raw.split("#", 1)[0]) for raw, _line in raws):
-            continue  # until 0.5 a bare `config.json` could bind this tool's own settings, which `init` moves
+        if stamp.strayed(target):
+            continue
         lines = _note_lines(text, raws)
         if not lines and (edited or raws):
             continue  # an edit removed the mention
@@ -294,7 +294,7 @@ def was_waiting(repo: Path, vault_rel: str, note: str, all_stamps: st.Stamps) ->
         return False
     then = gitx.blobs(repo, [f"HEAD:{p}" for p in s.paths()])
     return any((src := then.get(f"HEAD:{t.split('#', 1)[0]}")) is None or not _is_what_was_checked(src.encode(), t, b)
-               for t, b in s.bindings.items())
+               for t, b in s.bindings.items() if not s.strayed(t))
 
 
 def _look(repo: Path, target: str, sig: str) -> dict:
