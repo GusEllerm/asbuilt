@@ -1,5 +1,8 @@
 # livedocs
 
+> **livedocs is now [asbuilt](https://pypi.org/project/asbuilt/).** 0.2.3 is the last release under this name;
+> `uv tool install asbuilt`, then `asbuilt init` in each project, moves you over and changes no note.
+
 Notes that know when the code moved on.
 
 `livedocs` binds Markdown notes (an Obsidian vault, or any folder of `.md` files inside a repo) to the
@@ -95,7 +98,7 @@ edit code ──► git commit
 | `livedocs stamp <note> [--ack --reason R]` | bind a note's mentions with drift and record a stamp |
 | `livedocs check <note> [--json]` | one note's state: `fresh`, `changed`, `broken`, `unknown`, `snapshot` |
 | `livedocs affected [--cached]` | notes bound to files changed in the working tree (or the index) |
-| `livedocs verify` | CI: every stamped note against the checked-out tree; exit 1 on changed/broken |
+| `livedocs verify` | CI: every stamped note against the checked-out tree; exit 1 if one needs a look, 2 if it could not check |
 | `livedocs coverage` | per-note anchored / dangling mentions, and mentions waiting on files not yet `git add`ed |
 | `livedocs rebind` | after an upgrade: re-stamp every unedited note under the current binding rules |
 | `livedocs signatures [--cached \| --rev C] [--json]` | exported API signatures changed, added or removed: staged against HEAD, or commit `C` against its first parent |
