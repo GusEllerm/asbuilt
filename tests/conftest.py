@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
 import pytest
+
+# Tests run git merge and commit themselves, and a CI runner has no name or email set up for git.
+for _who in ("AUTHOR", "COMMITTER"):
+    os.environ.setdefault(f"GIT_{_who}_NAME", "t")
+    os.environ.setdefault(f"GIT_{_who}_EMAIL", "t@t")
 
 FILES = {
     "src/pkg/__init__.py": "",
