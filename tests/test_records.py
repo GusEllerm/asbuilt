@@ -286,3 +286,11 @@ def test_compact_drops_the_bindings_of_deleted_notes(repo):
 def test_a_later_versions_stamp_field_is_ignored():
     line = st.Stamp("a.md", "h", {}, {}, [], "t", "me", st.INITIAL).to_json()
     assert st.Stamp.from_json(line.replace('"by":', '"new_field":1,"by":')).by == "me"
+
+
+def test_rebind_does_not_vouch_for_a_change_nobody_looked_at(repo, capsys):
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "skipped the gate")
+    assert cli.main(["rebind"]) == 0
+    assert "1 left as they are" in capsys.readouterr().out and _verify() == 1

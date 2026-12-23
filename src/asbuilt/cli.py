@@ -69,12 +69,20 @@ def cmd_stamp(args: argparse.Namespace) -> int:
 
 
 def cmd_rebind(args: argparse.Namespace) -> int:
-    from . import stamp as stp, stamps as st, __version__
-    done, skipped, unchanged = stp.rebind(Path(args.repo), args.vault, reason=args.reason or f"rebind: asbuilt {__version__} binding rules")
-    print(f"rebound {len(done)} notes; {unchanged} already bind what they should"
-          + (f"; {len(skipped)} edited since their stamp, left for their commit: " + ", ".join(skipped) if skipped else ""))
-    if done:
-        print("Then: git add drift.lock", st.stamps_rel(args.repo, args.vault), "&& git commit")
+    from . import stamp as stp, __version__
+    from . import affected as af
+    try:
+        r = stp.rebind(Path(args.repo), args.vault, reason=args.reason or f"rebind: asbuilt {__version__} binding rules")
+    except (stp.StampError, af.CannotVerify) as e:
+        print(f"asbuilt rebind: {e}", file=sys.stderr)
+        return 2
+    print(f"rebound {len(r.done)} notes; {r.unchanged} already bind what they should"
+          + (f"; {len(r.edited)} edited since their stamp, left for their commit: " + ", ".join(r.edited) if r.edited else ""))
+    if r.changed:
+        print(f"{len(r.changed)} left as they are, because code they name changed and nobody has reconciled them "
+              "(`asbuilt check <note>`): " + ", ".join(r.changed))
+    if r.done:
+        print("Then: git add drift.lock", f"{args.vault}/.asbuilt/stamps.jsonl", "&& git commit")
     return 0
 
 
