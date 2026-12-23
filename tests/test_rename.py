@@ -10,6 +10,7 @@ import pytest
 
 from asbuilt import affected as af, check as ck, cli, config, drift_io, githook, install, names, scaffold, stamp as stp, stamps as st
 from asbuilt.hooks import pre_commit
+from test_brief import BLOCK_0_2
 
 needs_drift = pytest.mark.skipif(shutil.which("drift") is None, reason="drift not installed")
 NOTE = "Modules/a.md"
@@ -184,3 +185,92 @@ def test_init_names_the_files_that_install_the_old_package(old_repo, capsys):
     assert cli.main(["init", "--vault", "vault", "--repo", str(old_repo), "--dry-run"]) == 0
     line = next(l for l in capsys.readouterr().out.splitlines() if "install or pin livedocs" in l)
     assert line.endswith(": ci.yml, pyproject.toml, requirements-dev.lock")
+
+
+@pytest.mark.parametrize("heading", ["", "\n# Other\n", "\n## Mine\n"])
+def test_an_upgrade_changes_the_block_and_nothing_this_project_wrote_after_it(tmp_path, heading):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    own = heading + "\nWe pinned livedocs once, in `livedocs-notes.md`; see `docs/vault/Tools.md`.\n"
+    p = tmp_path / "AGENTS.md"
+    p.write_text("# Rules\n\n" + BLOCK_0_2 + own)
+    install.install_agents_block(tmp_path, "docs/vault")
+    assert p.read_text() == "# Rules\n" + install.AGENTS_BLOCK.format(vault="docs/vault") + "\n" + own.lstrip("\n")
+
+
+def test_an_edited_block_keeps_its_words_and_gets_the_new_commands(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    p = tmp_path / "AGENTS.md"
+    p.write_text("## Live documentation (livedocs)\n\nOur livedocs setup: run `livedocs stamp <note> --ack`, or read `livedocs.md`.\n")
+    install.install_agents_block(tmp_path, "vault", w=(w := install.Writer(tmp_path)))
+    assert p.read_text() == "## Live documentation (asbuilt)\n\nOur livedocs setup: run `asbuilt stamp <note> --ack`, or read `livedocs.md`.\n"
+    assert "asbuilt brief" in w.log[-1]
+
+
+@needs_drift
+def test_an_old_branch_merged_after_the_move_leaves_no_stamps_behind(old_repo, monkeypatch, capsys):
+    stp.stamp(old_repo, "vault", NOTE, by="test")
+    _commit(old_repo, "stamps")
+    main = _git(old_repo, "branch", "--show-current").strip()
+    _git(old_repo, "checkout", "-qb", "old")
+    stp.stamp(old_repo, "vault", "Concepts/idea.md", by="test")
+    _commit(old_repo, "another note")
+    theirs = (old_repo / "vault/.livedocs/stamps.jsonl").read_text()
+    _git(old_repo, "checkout", "-q", main)
+    assert cli.main(["init", "--vault", "vault", "--repo", str(old_repo)]) == 0
+    _commit(old_repo, "move")
+    monkeypatch.chdir(old_repo)
+    # what git leaves when it doesn't see the rename: the other branch's file beside the new folder
+    (old_repo / "vault/.livedocs").mkdir(exist_ok=True)
+    (old_repo / "vault/.livedocs/stamps.jsonl").write_text(theirs)
+    (old_repo / "drift.lock").write_text(_git(old_repo, "show", "old:drift.lock"))
+    _git(old_repo, "add", "-A")
+    capsys.readouterr()
+    assert pre_commit.main() == 1 and "asbuilt init --vault vault" in capsys.readouterr().out
+    assert cli.main(["verify", "--repo", str(old_repo)]) == 2 and "asbuilt init" in capsys.readouterr().err
+    assert cli.main(["init", "--vault", "vault", "--repo", str(old_repo)]) == 0
+    assert not (old_repo / "vault/.livedocs").exists()
+    _git(old_repo, "add", "-A")
+    assert pre_commit.main() == 0
+    assert {r.note: r.state for r in af.verify(old_repo, "vault")} == {NOTE: ck.FRESH, "Concepts/idea.md": ck.FRESH}
+
+
+@needs_drift
+def test_an_old_vault_that_git_does_not_track_yet_is_no_half_move(old_repo, monkeypatch, capsys):
+    assert "vault/.livedocs" not in _git(old_repo, "ls-files")
+    note = old_repo / "vault" / NOTE
+    note.write_text(note.read_text() + "More.\n")
+    _git(old_repo, "add", "vault/" + NOTE)
+    monkeypatch.chdir(old_repo)
+    assert pre_commit.main() == 0, capsys.readouterr().out
+    assert "vault/.livedocs/stamps.jsonl" in _git(old_repo, "diff", "--cached", "--name-only")
+
+
+def _claude(repo, name):
+    p = repo / ".claude" / name
+    return sorted(install._ours(json.loads(p.read_text()))) if p.exists() else None
+
+
+def test_init_keeps_the_claude_hooks_a_project_chose(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    install.install_claude(tmp_path, shared=True)
+    install.install_claude(tmp_path)  # a plain re-run, as after an upgrade
+    assert _claude(tmp_path, "settings.json") == ["stop"] and _claude(tmp_path, "settings.local.json") is None
+    install.install_claude(tmp_path, read_gate=True, bypass_log=True)  # for this machine only
+    install.install_claude(tmp_path)
+    assert _claude(tmp_path, "settings.json") == ["stop"] and _claude(tmp_path, "settings.local.json") == ["bypass-log", "read-gate"]
+    install.install_claude(tmp_path, shared=True)
+    assert _claude(tmp_path, "settings.json") == ["bypass-log", "read-gate", "stop"] and _claude(tmp_path, "settings.local.json") == []
+
+
+@pytest.mark.parametrize("hook, runs", [
+    ('livedocs hook pre-commit\n', True),
+    ('uv run asbuilt hook pre-commit || exit $?\n', True),
+    ('A=$(command -v asbuilt)\nexec "$A" hook pre-commit\n', True),
+    ('exec "${ASBUILT:-asbuilt}" hook pre-commit\n', True),
+    ('# after livedocs\nB=$(command -v baesian)\n"$B" hook pre-commit\n', False),
+    ('echo "livedocs is next door"\nB=other\n"$B" hook pre-commit\n', False),
+    ('# livedocs hook pre-commit\nmake lint\n', False),
+])
+def test_a_hook_that_only_mentions_asbuilt_does_not_run_it(hook, runs):
+    text, why = githook.hook_text("#!/bin/sh\n" + hook)
+    assert text is None and ("already runs asbuilt" in why) == runs and ("NOT ACTIVE" in why) != runs

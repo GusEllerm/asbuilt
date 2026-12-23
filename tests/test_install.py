@@ -28,7 +28,7 @@ def _run(cmd: str, home: Path) -> str:
 
 
 def _stop(pinned: str | None = None) -> str:
-    return install.claude_hooks(read_gate=True, bypass_log=True, pinned=pinned)["Stop"][0]["hooks"][0]["command"]
+    return install.claude_hooks(set(install.HOOKS), pinned=pinned)["Stop"][0]["hooks"][0]["command"]
 
 
 def test_pinned_launcher_found_off_path(tmp_path):
@@ -56,7 +56,7 @@ def test_stop_crash_is_a_user_message(tmp_path):
 
 
 def test_read_gate_fallback_stays_context(tmp_path):
-    hooks = install.claude_hooks(read_gate=True, bypass_log=True)
+    hooks = install.claude_hooks(set(install.HOOKS))
     cmd = hooks["PostToolUse"][0]["hooks"][0]["command"]
     out = json.loads(_run(cmd, tmp_path / "home"))
     ctx = out["hookSpecificOutput"]["additionalContext"]
@@ -64,7 +64,7 @@ def test_read_gate_fallback_stays_context(tmp_path):
 
 
 def test_bypass_log_silent_when_missing(tmp_path):
-    cmd = install.claude_hooks(read_gate=False, bypass_log=True)["PostToolUse"][0]["hooks"][0]["command"]
+    cmd = install.claude_hooks({"bypass-log"})["PostToolUse"][0]["hooks"][0]["command"]
     assert _run(cmd, tmp_path / "home") == ""
 
 

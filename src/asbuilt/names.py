@@ -17,7 +17,7 @@ HIDDEN = (FOLDER, OLD_FOLDER, ".obsidian")  # folders in a vault that hold no no
 
 # Git tracks these, so they say which folder a checkout uses. A folder alone doesn't: the untracked cache
 # stays behind when its folder is moved, or when an older branch is checked out.
-_TRACKED = ("config.json", "stamps.jsonl", ".gitignore", ".gitattributes")
+TRACKED = ("config.json", "stamps.jsonl", ".gitignore", ".gitattributes")
 
 
 def folder(root: str | Path) -> Path:
@@ -25,9 +25,16 @@ def folder(root: str | Path) -> Path:
     a repository (its settings) or a vault (its stamps)."""
     new, old = Path(root) / FOLDER, Path(root) / OLD_FOLDER
     for d in (new, old):
-        if any((d / f).exists() for f in _TRACKED):
+        if any((d / f).exists() for f in TRACKED):
             return d
-    return new
+    return old if old.is_dir() and not new.is_dir() else new
+
+
+def leftover(root: str | Path) -> Path | None:
+    """The old folder's stamps file, when the new folder has one too: a branch from before the move was
+    merged after it, and half of the vault's stamps are where nothing reads them."""
+    old, new = (Path(root) / d / "stamps.jsonl" for d in (OLD_FOLDER, FOLDER))
+    return old if old.exists() and new.exists() else None
 
 
 def in_hidden(path: str | Path) -> bool:

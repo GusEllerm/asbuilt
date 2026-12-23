@@ -64,7 +64,7 @@ def run(repo: Path, vault_rel: str, asked: list[tuple[list[str], str]], *, by: s
         # the note is checked against; with none staged, it is the files as they are here.
         bound = {t.split("#", 1)[0] for _, t in drift_io.lock(repo)}
         if set(gitx.changed_files(repo, cached=True)) & bound:
-            with staged.tree(repo) as root:
+            with staged.tree(repo, vault_rel) as root:
                 staged.copy_records(repo, root, vault_rel)  # acks made here that nobody staged
                 rc = _ack(root, repo, vault_rel, named, by)
                 staged.copy_records(root, repo, vault_rel)

@@ -94,6 +94,9 @@ def main() -> int:
 
 def _gate(repo: Path, vault_rel: str, held: contextlib.ExitStack) -> int:
     from .. import affected as af, arrivals, config, drift_io, gitx, staged as sg, stamps as st
+    if why := af.two_folders(repo / vault_rel, vault_rel):
+        print(f"asbuilt: commit blocked: {why}. Then `git add -A` and commit again.")
+        return 1
     changed = sg.heal(repo, vault_rel, gitx.changed_files(repo, cached=True))
     # Fast path: no staged note, no staged file any note is bound to and no new name a note was waiting for
     # (site content, an asset) means nothing to stamp or check, so nothing to run, drift included.
@@ -133,7 +136,7 @@ def _gate(repo: Path, vault_rel: str, held: contextlib.ExitStack) -> int:
     except drift_io.DriftMissing as e:
         print(f"asbuilt: commit blocked: {e}. (Or commit with --no-verify; CI's asbuilt verify still checks.)")
         return 1
-    with sg.tree(repo) as snap:
+    with sg.tree(repo, vault_rel) as snap:
         return _check(repo, snap, vault_rel, changed, waiting, _asks_later(repo, cfg))
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 from pathlib import Path
 
-from . import check as ck, drift_io, gitx, stamps as st
+from . import check as ck, drift_io, gitx, names, stamps as st
 
 
 def affected_notes(repo: str | Path, vault_rel: str, changed: list[str]) -> list[str]:
@@ -73,6 +73,13 @@ def check_failed(rs: list[ck.Report]) -> str | None:
     return next((x.removeprefix(ck.CHECKER_ERROR + ": ") for r in rs for x in r.reasons if x.startswith(ck.CHECKER_ERROR)), None)
 
 
+def two_folders(vault: Path, vault_rel: str) -> str | None:
+    if names.leftover(vault) is None:
+        return None
+    return (f"{vault_rel} has stamps in both {names.OLD_FOLDER}/ and {names.FOLDER}/, because a branch from before the move was merged. "
+            f"`asbuilt init --vault {vault_rel}` puts them together")
+
+
 def verify(repo: str | Path, vault_rel: str, *, refine: bool = False, git_repo: str | Path | None = None) -> list[ck.Report]:
     """CI check: every stamped, non-snapshot note against the tree as checked out. Catches commits
     made with --no-verify, merges and rebases, which pre-commit never sees. `git_repo` as in `check`."""
@@ -80,6 +87,8 @@ def verify(repo: str | Path, vault_rel: str, *, refine: bool = False, git_repo: 
     vault = repo / vault_rel
     if not vault.is_dir():
         raise CannotVerify(f"there is no vault at {vault_rel}")
+    if why := two_folders(vault, vault_rel):
+        raise CannotVerify(why)
     all_stamps = st.load(vault)
     lock = drift_io.lock(repo)
     if why := records_missing(lock if (repo / "drift.lock").exists() else None, all_stamps, vault_rel):

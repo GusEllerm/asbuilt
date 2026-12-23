@@ -61,15 +61,17 @@ def _cmd(name: str, event: str | None = None, *, pinned: str | None = None) -> s
             f'else "$L" hook {name} || printf \'%s\' \'{_fallback(event, CRASHED)}\'; fi')
 
 
-def claude_hooks(*, read_gate: bool, bypass_log: bool, timeout: int = 30, pinned: str | None = None) -> dict:
-    hooks: dict = {"Stop": [{"hooks": [{"type": "command", "command": _cmd("stop", "Stop", pinned=pinned), "timeout": timeout}]}]}
-    post = []
-    if read_gate:
-        post.append({"matcher": "Read", "hooks": [{"type": "command", "command": _cmd("read-gate", "PostToolUse", pinned=pinned), "timeout": timeout}]})
-    if bypass_log:
-        post.append({"matcher": "Grep|Bash", "hooks": [{"type": "command", "command": _cmd("bypass-log", pinned=pinned), "timeout": 10}]})
-    if post:
-        hooks["PostToolUse"] = post
+HOOKS = {"stop": ("Stop", None, 30), "read-gate": ("PostToolUse", "Read", 30), "bypass-log": ("PostToolUse", "Grep|Bash", 10)}
+
+
+def claude_hooks(which: set[str], *, pinned: str | None = None) -> dict:
+    """Claude Code's settings for the named hooks: event → groups."""
+    hooks: dict = {}
+    for name, (event, matcher, timeout) in HOOKS.items():
+        if name in which:
+            command = _cmd(name, None if name == "bypass-log" else event, pinned=pinned)
+            hooks.setdefault(event, []).append({**({"matcher": matcher} if matcher else {}),
+                                                "hooks": [{"type": "command", "command": command, "timeout": timeout}]})
     return hooks
 
 
@@ -80,27 +82,43 @@ def _wrote(command: str) -> bool:
             or re.fullmatch(r"livedocs hook [a-z-]+( \|\| true)?", command) is not None)
 
 
+def _ours(cfg: dict) -> set[str]:
+    """Which of the hooks `init` writes these settings have."""
+    commands = [h.get("command", "") for groups in cfg.get("hooks", {}).values() for g in groups for h in g.get("hooks", ())]
+    return {n for c in commands if _wrote(c) for n in HOOKS if re.search(rf" hook {n}\b", c)}
+
+
 def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False, bypass_log: bool = False,
                    w: Writer | None = None) -> Path:
+    """The Stop heads-up, and the hooks asked for, here or in an earlier `init`. Each one stays in the
+    settings file it is in, the project's or this machine's; `shared` puts them in the project's."""
     w = w or Writer(repo)
-    p = repo / ".claude" / ("settings.json" if shared else "settings.local.json")
-    cfg = json.loads(w.read(p) or "{}")
-    hooks = cfg.setdefault("hooks", {})
-    # Drop the commands an earlier `init` wrote, one by one: a group may hold someone else's as well.
-    for event, groups in list(hooks.items()):
-        kept = [{**g, "hooks": [h for h in g.get("hooks", ()) if not _wrote(h.get("command", ""))]} for g in groups]
-        hooks[event] = [g for g in kept if g["hooks"]]
-        if not hooks[event]:
-            del hooks[event]
-    # a shared (committed) settings.json must not carry this machine's paths
-    pinned = None if shared else _launcher()
-    for event, entries in claude_hooks(read_gate=read_gate, bypass_log=bypass_log, pinned=pinned).items():
-        if event == "Stop" and re.search(r"(asbuilt|livedocs)\S* hook stop", json.dumps(hooks.get(event, []))):
-            w.say(f"keep the Stop hook in {w.rel(p)}: it is this project's own, and it already runs asbuilt")
+    files = {True: repo / ".claude/settings.json", False: repo / ".claude/settings.local.json"}
+    cfgs = {k: json.loads(w.read(p) or "{}") for k, p in files.items()}
+    had = {k: _ours(c) for k, c in cfgs.items()}
+    want = {"stop", *(["read-gate"] if read_gate else []), *(["bypass-log"] if bypass_log else []), *had[True], *had[False]}
+    project = {n for n in want if shared or n in had[True]}
+    for is_shared, cfg in cfgs.items():
+        mine = project if is_shared else want - project
+        if not mine and not had[is_shared]:
             continue
-        hooks.setdefault(event, []).extend(entries)
-    w.write(p, json.dumps(cfg, indent=2) + "\n")
-    return p
+        hooks = cfg.setdefault("hooks", {})
+        # Drop the commands an earlier `init` wrote, one by one: a group may hold someone else's as well.
+        for event, groups in list(hooks.items()):
+            kept = [{**g, "hooks": [h for h in g.get("hooks", ()) if not _wrote(h.get("command", ""))]} for g in groups]
+            hooks[event] = [g for g in kept if g["hooks"]]
+            if not hooks[event]:
+                del hooks[event]
+        # a shared (committed) settings.json must not carry this machine's paths
+        for event, entries in claude_hooks(mine, pinned=None if is_shared else _launcher()).items():
+            if event == "Stop" and re.search(r"(asbuilt|livedocs)\S* hook stop", json.dumps(hooks.get(event, []))):
+                w.say(f"keep the Stop hook in {w.rel(files[is_shared])}: it is this project's own, and it already runs asbuilt")
+                continue
+            hooks.setdefault(event, []).extend(entries)
+        if not hooks:
+            del cfg["hooks"]
+        w.write(files[is_shared], json.dumps(cfg, indent=2) + "\n")
+    return files["stop" in project]
 
 
 def install_git(repo: Path, w: Writer | None = None) -> Path:
@@ -167,10 +185,31 @@ def install_attributes(folder: Path, w: Writer) -> None:
 _INSTALLS_OLD = (r"^[^#]*((install|uvx|pipx|--from|--with|add)[ =][^#]*livedocs|(^|[^A-Za-z0-9_./-])livedocs *(==|~=|[<>!]=?|@ ))")
 
 
+def _join_folders(repo: Path, vault_rel: str, w: Writer) -> bool:
+    """A branch from before the move, merged after it, can bring the old folder back beside the new one.
+    Its stamps go with the others: the check knows how to read a note's stamps from two branches."""
+    found = False
+    for root in (repo, repo / vault_rel):
+        for f in names.TRACKED:
+            old, new = root / names.OLD_FOLDER / f, root / names.FOLDER / f
+            theirs, ours = w.read(old), w.read(new)
+            if theirs is None or ours is None:
+                continue
+            found = True
+            if f == "stamps.jsonl":
+                lines = dict.fromkeys(l for text in (ours, theirs) for l in text.split("\n") if l.strip())
+                w.write(new, "\n".join(l + "\n" for l in lines))
+            elif f == "config.json" and json.loads(theirs) != json.loads(ours):
+                w.say(f"CHECK {w.rel(old)}: it says something else than {w.rel(new)}, which counts. Copy over what you need and delete it")
+                continue
+            w.remove(old)
+    return found
+
+
 def move_old_folders(repo: Path, vault_rel: str, w: Writer) -> None:
     """A project set up when the tool was called livedocs: move its two folders, and name the files that
     still point into them. Nothing else has to change; the old command, notes and settings keep working."""
-    moved = False
+    moved = _join_folders(repo, vault_rel, w)
     for root in (repo, repo / vault_rel):
         old = names.folder(root)
         if old.name == names.OLD_FOLDER:
@@ -242,23 +281,27 @@ _EARLIER_BLOCKS = {"b8066c22f14fcde2": 61, "a293c89401709f3b": 91, "2a267805718b
 
 
 def _update_block(text: str, vault_rel: str) -> tuple[str, bool]:
-    """The file with its block brought up to date, and whether the block was still as `init` wrote it."""
+    """The file with its block brought up to date, and whether the block was still as `init` wrote it. What
+    this project wrote below it stays as it is; in a block that was edited, only the commands get the new name."""
     m = _BLOCK_HEADING.search(text)
-    end = text.find("\n## ", m.end())
-    end = len(text) if end < 0 else end + 1
+    after = re.compile(r"^#{1,2} ", re.M).search(text, m.end())
+    end = after.start() if after else len(text)
     body = text[m.end():end]
     now = AGENTS_BLOCK.format(vault=vault_rel).split("\n", 2)[2]
     if now.strip() in body:
         return text, True
-    generic = body.replace("livedocs", "asbuilt").replace(f"`{vault_rel}/", "`{vault}/")
-    ours = False
+    generic = lambda s: s.replace("livedocs", "asbuilt").replace(f"`{vault_rel}/", "`{vault}/")
+    all_words, ours = generic(body).split(), False
     for digest, n in sorted(_EARLIER_BLOCKS.items(), key=lambda x: -x[1]):  # the shorter ones start the longer
-        words = list(re.finditer(r"\S+", generic))[:n]
-        if len(words) == n and hashlib.sha256(" ".join(w[0] for w in words).encode()).hexdigest()[:16] == digest:
-            rest = generic[words[-1].end():].replace("`{vault}/", f"`{vault_rel}/").strip("\n")
-            body, ours = now.rstrip("\n") + "\n" + (f"\n{rest.lstrip(' ')}\n" if rest.strip() else "") + ("\n" if end < len(text) else ""), True
+        words = all_words[:n]
+        if len(words) == n and hashlib.sha256(" ".join(words).encode()).hexdigest()[:16] == digest:
+            upto = next(w.end() for w in re.finditer(r"\S+", body) if generic(body[:w.end()]).split() == words)
+            rest = body[upto:].strip("\n")
+            body, ours = now.rstrip("\n") + "\n" + (f"\n{rest.lstrip(' ')}\n" if rest.strip() else "") + ("\n" if after else ""), True
             break
-    return text[:m.start()] + "## Live documentation (asbuilt)\n" + body.replace("livedocs", "asbuilt") + text[end:], ours
+    else:
+        body = re.sub(r"`livedocs(?= [a-z])", "`asbuilt", body)
+    return text[:m.start()] + "## Live documentation (asbuilt)\n" + body + text[end:], ours
 
 
 _NEW_COMMANDS = ("New since 0.4: `asbuilt brief` at the start of a session, and `asbuilt ack <note> ... -m \"<why>\"` for a note "

@@ -52,7 +52,7 @@ def half_moved(repo: Path, vault_rel: str) -> bool:
 
 
 @contextlib.contextmanager
-def tree(repo: Path):
+def tree(repo: Path, vault_rel: str):
     """A copy of the index, removed afterwards."""
     tmp = Path(tempfile.mkdtemp(prefix="asbuilt-index-"))
     try:
@@ -67,6 +67,8 @@ def tree(repo: Path):
         if not (tmp / config).exists() and (repo / config).exists():  # a clone that keeps it out of git
             (tmp / config).parent.mkdir(exist_ok=True)
             shutil.copy(repo / config, tmp / config)
+        if (tmp / vault_rel).is_dir():  # its stamps go in the folder this checkout uses, tracked yet or not
+            (tmp / vault_rel / names.folder(repo / vault_rel).name).mkdir(exist_ok=True)
         yield tmp
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

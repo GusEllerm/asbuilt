@@ -50,6 +50,17 @@ class Writer:
             path.chmod(path.stat().st_mode | 0o111)
         return True
 
+    def remove(self, path: Path) -> None:
+        """Delete a file, in git's index too where git tracks it."""
+        self.log.append(f"remove {self.rel(path)}")
+        if self.dry:
+            return
+        gone = subprocess.run(["git", "-C", str(self.repo), "rm", "-qf", "--", str(path)], capture_output=True)
+        if gone.returncode != 0:  # not tracked
+            path.unlink()
+        if path.parent.is_dir() and not any(path.parent.iterdir()):
+            path.parent.rmdir()
+
     def move(self, src: Path, dst: Path) -> None:
         """Move a folder's files, in git's index too where git tracks them. A file already at the
         destination stays, and so does the source's copy of it."""

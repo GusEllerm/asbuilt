@@ -65,7 +65,14 @@ exec livedocs hook pre-commit
 """)
 
 HOOK_LINE = "asbuilt hook pre-commit || exit $?"
-_RUNS_GATE = re.compile(r"(asbuilt|livedocs)\S* hook pre-commit|(asbuilt|livedocs)[\s\S]*\" hook pre-commit")
+_CALL = re.compile(r"""(?:(?<![\w.])(?<!\w-)(?:asbuilt|livedocs)|\$\{?(\w+))[}"']* +hook +pre-commit""")
+
+
+def runs_gate(text: str) -> bool:
+    """Whether a hook calls the gate: by name, or through a variable it set to asbuilt's launcher. One that
+    only mentions asbuilt, or runs another tool's `hook pre-commit`, doesn't."""
+    code = "\n".join(l for l in text.split("\n") if not l.lstrip().startswith("#"))
+    return any(m[1] is None or re.search(rf"\b{m[1]}=[^\n]*(asbuilt|livedocs)", code) for m in _CALL.finditer(code))
 
 
 def hook_text(text: str | None) -> tuple[str | None, str]:
@@ -78,7 +85,7 @@ def hook_text(text: str | None) -> tuple[str | None, str]:
     for body in _EARLIER:
         if body in text:
             return text.replace(body, _BODY), ""
-    if _RUNS_GATE.search(text):
+    if runs_gate(text):
         return None, "it is this project's own hook, and it already runs asbuilt"
     return None, f"asbuilt didn't write it, so the gate is NOT ACTIVE yet. Add this line to it: {HOOK_LINE}"
 
@@ -108,7 +115,8 @@ def _activate(repo: Path, w: Writer) -> None:
         if d.resolve() == (repo / ".githooks").resolve():
             return
         other = d / "pre-commit"
-        runs = other.is_file() and re.search(r"asbuilt|livedocs|\.githooks", other.read_text(encoding="utf-8", errors="replace"))
+        text = other.read_text(encoding="utf-8", errors="replace") if other.is_file() else ""
+        runs = runs_gate(text) or re.search(r"^[^#\n]*\.githooks/", text, re.M)
         w.say(f"keep git config core.hooksPath = {now}" + (", whose pre-commit hook leads to asbuilt" if runs else
               f". Something else set it, so the gate is NOT ACTIVE yet. Add this line to {now}/pre-commit: {HOOK_LINE}"))
         return
