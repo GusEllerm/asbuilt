@@ -1,4 +1,4 @@
-"""`livedocs coverage`: the coverage signal (D13) — which of a vault's code claims are anchored.
+"""`asbuilt coverage`: the coverage signal (D13) — which of a vault's code claims are anchored.
 
 Per note: anchored mentions (bound to a symbol or file), dangling mentions (code-like names that
 resolve to nothing: stale names), other unresolved mentions, and whether the note is stamped.
@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config, mentions as mn, stamp as stp, stamps as st, symbols as sy
+from . import config, mentions as mn, names, stamp as stp, stamps as st, symbols as sy
 
 
 @dataclass
@@ -42,7 +42,7 @@ def coverage(repo: str | Path, vault_rel: str) -> list[NoteCoverage]:
     all_stamps = st.load(vault)
     out: list[NoteCoverage] = []
     for p in sorted(vault.rglob("*.md")):
-        if ".obsidian" in p.parts or ".livedocs" in p.parts:
+        if names.in_hidden(p.relative_to(vault)):
             continue
         note = str(p.relative_to(vault))
         text = p.read_text(encoding="utf-8")

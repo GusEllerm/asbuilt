@@ -120,7 +120,6 @@ def run(repo: str | Path, vault_rel: str, start: str, end: str, out_dir: str | P
         shutil.rmtree(wt, ignore_errors=True)
     gitx.run(repo, "worktree", "add", "-q", "-b", branch, str(wt), commits[0])
     vault = wt / vault_rel
-    stamps_rel = f"{vault_rel}/{st.STAMPS_REL}"
 
     rows_f = (out_dir / "rows.jsonl").open("w")
     gate_f = (out_dir / "gate.jsonl").open("w") if gate else None
@@ -130,12 +129,13 @@ def run(repo: str | Path, vault_rel: str, start: str, end: str, out_dir: str | P
 
     for seq, c in enumerate(commits):
         short = c[:8]
-        # 1. tree of c, plus carried livedocs state
+        # 1. tree of c, plus carried asbuilt state
         _git(wt, "read-tree", "-u", "--reset", c)
-        # The replay owns the livedocs state: a repository that already uses livedocs has its own
+        # The replay owns the asbuilt state: a repository that already uses asbuilt has its own
         # drift.lock and stamps in the tree, which must not leak into the replay.
-        for rel, carried in ((LOCK, carried_lock), (f"{vault_rel}/{st.STAMPS_REL}", carried_stamps)):
-            f = wt / rel
+        for d in (names.FOLDER, names.OLD_FOLDER):
+            (vault / d / "stamps.jsonl").unlink(missing_ok=True)
+        for f, carried in ((wt / LOCK, carried_lock), (st.stamps_path(vault), carried_stamps)):
             if carried is not None:
                 f.parent.mkdir(parents=True, exist_ok=True)
                 f.write_bytes(carried)
@@ -233,7 +233,7 @@ def run(repo: str | Path, vault_rel: str, start: str, end: str, out_dir: str | P
         _git(wt, "add", "-A")
         _git(wt, "commit", "-q", "--allow-empty", "-m", f"replay {short} (seq {seq})")
         carried_lock = (wt / LOCK).read_bytes() if (wt / LOCK).exists() else None
-        carried_stamps = (vault / st.STAMPS_REL).read_bytes() if (vault / st.STAMPS_REL).exists() else None
+        carried_stamps = st.stamps_path(vault).read_bytes() if st.stamps_path(vault).exists() else None
         summ.commits += 1
         log(f"[{seq:3}/{len(commits)}] {short} stamped={len(stamped_notes):3} rows={summ.rows} states={summ.states} pre_edit={summ.pre_edit_states}"
             + (f" gate auto={summ.gate_auto} hand={summ.gate_hand}" if gate else ""))

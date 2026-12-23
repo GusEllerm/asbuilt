@@ -50,7 +50,7 @@ class Qux:
     "vault/Concepts/idea.md": "# An idea\n\nUses `baz`, `Qux`, `nothing_here`, `visible_to: public`, `$HOME`, `id`.\n",
     "vault/Reference/Review 2026-01-01.md": "# Review 2026-01-01\n\nAt this date `baz` returned x and `Foo.bar` had one arg.\n",
     "vault/Sessions/log.md": "---\nlivedocs: snapshot\n---\n# Log\n\nWe changed `baz` today.\n",
-    ".livedocs/config.json": '{"vault": "vault", "snapshot_globs": ["Reference/Review *"]}\n',
+    ".asbuilt/config.json": '{"vault": "vault", "snapshot_globs": ["Reference/Review *"]}\n',
 }
 
 
@@ -132,7 +132,7 @@ const { title } = Astro.props;
     "vault/Modules/util.md": "# src/lib/util.ts\n\n`add(a, b)` sums; `mul` multiplies. `Box.area()` squares `Box.w`. `siteConfig.theme.color` is red; `Props.title` is required.\n",
     "vault/Modules/components.md": "# components\n\n`<Header />` renders the title; `@/components/Footer` is a footer; `<ProjectCard />` wraps a `Header`.\n",
     "vault/Concepts/deploy.md": "# Deploy\n\nAssets come from `wrangler.jsonc#assets.directory`; the site URL is `site` in `astro.config.mjs`; `projectSchema.title` is a string.\n",
-    ".livedocs/config.json": '{"vault": "vault"}\n',
+    ".asbuilt/config.json": '{"vault": "vault"}\n',
 }
 
 

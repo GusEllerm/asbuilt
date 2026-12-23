@@ -7,6 +7,7 @@ import re
 import sys
 import time
 
+from .. import names
 from . import read_input, repo_root, vault_rel_for
 
 
@@ -23,7 +24,7 @@ def main() -> int:
         hits = sorted(set(re.findall(re.escape(vault_rel) + r"/[^\s\"']+\.md", text)))
         if not hits:
             return 0
-        log = repo / vault_rel / ".livedocs" / "cache" / "bypass.jsonl"
+        log = names.folder(repo / vault_rel) / "cache" / "bypass.jsonl"
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open("a") as f:
             f.write(json.dumps({"ts": int(time.time()), "session": data.get("session_id"), "tool": tool, "paths": hits}) + "\n")

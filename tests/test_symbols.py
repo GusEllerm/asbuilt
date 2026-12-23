@@ -1,5 +1,5 @@
-from livedocs import mentions as mn
-from livedocs import symbols as sy
+from asbuilt import mentions as mn
+from asbuilt import symbols as sy
 
 
 def _res(idx, text, note="vault/Modules/a.md", body="# a.py\n"):

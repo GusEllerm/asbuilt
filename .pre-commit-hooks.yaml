@@ -1,9 +1,16 @@
 # For repositories using the pre-commit framework (https://pre-commit.com).
-# Requires `livedocs` and `drift` on PATH (see README). The hook itself is the same gate as
-# `livedocs init` installs through .githooks.
+# Requires `asbuilt` and `drift` on PATH (see the README). The hook is the same gate as
+# `asbuilt init` installs through .githooks.
+- id: asbuilt-gate
+  name: asbuilt gate (notes reconciled with the code they mention)
+  entry: asbuilt hook pre-commit
+  language: system
+  pass_filenames: false
+  always_run: true
+# The id until 0.3, for configurations that still name it.
 - id: livedocs-gate
-  name: livedocs gate (notes reconciled with the code they mention)
-  entry: livedocs hook pre-commit
+  name: asbuilt gate (notes reconciled with the code they mention)
+  entry: asbuilt hook pre-commit
   language: system
   pass_filenames: false
   always_run: true

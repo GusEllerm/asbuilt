@@ -1,7 +1,7 @@
 """Claude Code hook entry points and the git pre-commit gate.
 
 Every hook fails closed: any exception or timeout inside produces an explicit `unknown` line for
-the agent instead of silence. The shell wrapper installed by `livedocs install-hooks` adds a second
+the agent instead of silence. The shell wrapper installed by `asbuilt install-hooks` adds a second
 layer for a missing launcher, import errors and interpreter crashes (see install._cmd).
 """
 
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 DEADLINE_S = 15
-UNKNOWN_CONTEXT = "LIVE-DOCS: freshness check failed to run ({why}). Treat any vault note you read as UNVERIFIED."
+UNKNOWN_CONTEXT = "asbuilt: freshness check failed to run ({why}). Treat any vault note you read as UNVERIFIED."
 
 
 def read_input() -> dict:
@@ -44,17 +44,9 @@ def repo_root(cwd: str | None) -> Path:
 
 
 def vault_rel_for(repo: Path) -> str | None:
-    """The vault path, from LIVEDOCS_VAULT or a .livedocs/config.json at the repo root."""
-    env = os.environ.get("LIVEDOCS_VAULT")
-    if env:
-        return env.strip("/")
-    cfg = repo / ".livedocs" / "config.json"
-    if cfg.exists():
-        try:
-            return json.loads(cfg.read_text()).get("vault", "").strip("/") or None
-        except json.JSONDecodeError:
-            return None
-    return None
+    """The vault path, from ASBUILT_VAULT or the repository's config.json."""
+    from .. import config, names
+    return (names.env("VAULT") or config.load(repo).get("vault") or "").strip("/") or None
 
 
 def in_vault(path: str, repo: Path, vault_rel: str) -> str | None:
@@ -64,6 +56,7 @@ def in_vault(path: str, repo: Path, vault_rel: str) -> str | None:
     except (ValueError, OSError):
         return None
     s = str(rel)
-    if not s.endswith(".md") or s.startswith(".livedocs") or s.startswith(".obsidian"):
+    from .. import names
+    if not s.endswith(".md") or names.in_hidden(s):
         return None
     return s

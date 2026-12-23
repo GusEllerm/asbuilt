@@ -63,8 +63,9 @@ def _mention_lines(repo: Path, rc: str, vault_rel: str, stamp_id: str | None, pa
     """Note lines whose mentions are bound to `paths`, from the stamp the row was checked against."""
     if not stamp_id:
         return []
-    from . import stamps as st
-    blob = gitx.blob_at(repo, rc, f"{vault_rel}/{st.STAMPS_REL}") or ""
+    from . import names
+    blob = next((b for d in (names.FOLDER, names.OLD_FOLDER)
+                 if (b := gitx.blob_at(repo, rc, f"{vault_rel}/{d}/stamps.jsonl"))), "")
     stamped, _, h12 = stamp_id.partition("|")
     for line in blob.splitlines():
         if stamped in line and h12 in line:

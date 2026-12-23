@@ -1,4 +1,4 @@
-from livedocs import astdiff
+from asbuilt import astdiff
 
 SRC = '''\
 import x
@@ -59,7 +59,7 @@ def test_member_hashes_are_tagged_and_python_version_stable():
 
 
 def test_stamp_round_trip_keeps_hash_schemes():
-    from livedocs import stamps as st
+    from asbuilt import stamps as st
     b = st.Binding(sig="abcd", members={"f": "py2:0011", "g": "ts1:2233", "h": "4455"})
     s = st.Stamp(note="n.md", note_hash="sha256:x", bindings={"a.py#f": b}, mentions={}, unresolved=[],
                  stamped="2026-10-23T00:00:00Z", by="t", verdict="initial")

@@ -1,10 +1,10 @@
-"""Member hashes are the same on every Python livedocs supports (P32, P38). CI runs this file on each."""
+"""Member hashes are the same on every Python asbuilt supports (P32, P38). CI runs this file on each."""
 
 import ast
 
 import pytest
 
-from livedocs import astdiff
+from asbuilt import astdiff
 
 SOURCE = '''
 import os

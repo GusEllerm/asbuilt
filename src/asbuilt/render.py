@@ -16,12 +16,12 @@ def render(r: Report, max_chars: int = 1500, show_warnings: bool = True, max_war
         more = f"\n(+{len(r.warnings) - max_warnings} more possibly stale names)" if len(r.warnings) > max_warnings else ""
         warn = "\n" + "\n".join(f"Warning: {w}." for w in shown) + more
     if r.state == "snapshot":
-        return f'LIVE-DOCS: "{name}" is a dated SNAPSHOT: it describes the code as it was when written, and is not checked against the current code.'
+        return f'asbuilt: "{name}" is a dated SNAPSHOT: it describes the code as it was when written, and is not checked against the current code.'
     if r.state == FRESH:
-        return f'LIVE-DOCS: "{name}" is FRESH (verified {r.stamp.stamped[:10] if r.stamp else "?"}).' + warn
+        return f'asbuilt: "{name}" is FRESH (verified {r.stamp.stamped[:10] if r.stamp else "?"}).' + warn
     if r.state == UNKNOWN:
-        return f'LIVE-DOCS: "{name}" is UNVERIFIED ({"; ".join(r.reasons)}). Treat it as possibly out of date.' + warn
-    head = f'LIVE-DOCS: "{name}" is {r.state.upper()} since last verified ({r.stamp.stamped[:10] if r.stamp else "?"}).\n{RULE}'
+        return f'asbuilt: "{name}" is UNVERIFIED ({"; ".join(r.reasons)}). Treat it as possibly out of date.' + warn
+    head = f'asbuilt: "{name}" is {r.state.upper()} since last verified ({r.stamp.stamped[:10] if r.stamp else "?"}).\n{RULE}'
     body: list[str] = []
     findings = r.findings
     if any(f.kind != astdiff.UNCHANGED for f in findings):

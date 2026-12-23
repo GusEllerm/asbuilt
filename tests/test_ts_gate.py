@@ -6,8 +6,8 @@ import subprocess
 
 import pytest
 
-from livedocs import check as ck, stamp as stp, stamps as st
-from livedocs.hooks import pre_commit
+from asbuilt import check as ck, stamp as stp, stamps as st
+from asbuilt.hooks import pre_commit
 
 pytestmark = pytest.mark.skipif(shutil.which("drift") is None, reason="drift not installed")
 V = "vault"
@@ -62,7 +62,7 @@ def test_module_paths_bind_small_files_whole(ts_repo):
     # a 5-line limit: util.ts (30 lines) binds nothing by path, the one-line Footer.tsx still binds whole;
     # "default-export": only the default export binds by path
     for mode, footer in (('5', {"default", ""}), ('"default-export"', {"default"})):
-        (ts_repo / ".livedocs/config.json").write_text('{"vault": "vault", "path_anchors": %s}\n' % mode)
+        (ts_repo / ".asbuilt/config.json").write_text('{"vault": "vault", "path_anchors": %s}\n' % mode)
         b = stp.stamp(ts_repo, V, "Concepts/paths.md", by="test", verdict=st.ACK, reason="mode").stamp.bindings
         assert "src/lib/util.ts" not in b and set(b["src/components/Footer.tsx"].qualnames) == footer, mode
 
@@ -151,14 +151,14 @@ def test_pre_commit_gate_blocks_real_changes_and_acks_benign_ones(ts_repo, monke
     assert "auto-acked" in capsys.readouterr().out
     acks = [s for s in st.load(ts_repo / V) if s.by == "pre-commit" and s.verdict == st.ACK]
     assert [s.note for s in acks] == ["Modules/util.md"] and acks[0].reason.startswith("mechanical")
-    assert "vault/.livedocs/stamps.jsonl" in _git(ts_repo, "diff", "--cached", "--name-only")
+    assert "vault/.asbuilt/stamps.jsonl" in _git(ts_repo, "diff", "--cached", "--name-only")
 
 
 def test_first_commit_of_a_new_repo_passes_the_gate(tmp_path, monkeypatch):
     run = lambda *a: subprocess.run(["git", "-C", str(tmp_path), *a], check=True, capture_output=True)
     run("init", "-q", "-b", "main")
-    (tmp_path / ".livedocs").mkdir()
-    (tmp_path / ".livedocs" / "config.json").write_text('{"vault": "vault"}\n')
+    (tmp_path / ".asbuilt").mkdir()
+    (tmp_path / ".asbuilt" / "config.json").write_text('{"vault": "vault"}\n')
     (tmp_path / "vault").mkdir()
     (tmp_path / "vault" / "Home.md").write_text("# Home\n")
     run("add", "-A")
@@ -191,7 +191,7 @@ def test_paths_to_notes_media_and_lockfiles_never_bind(ts_repo):
     b = stp.stamp(ts_repo, V, "Concepts/site.md", by="test").stamp.bindings
     # config and a Markdown file outside the vault bind; an image, a lockfile and another note don't
     assert set(b) == {"wrangler.jsonc", "content/Site.md"}
-    (ts_repo / ".livedocs/config.json").write_text('{"vault": "vault", "ignore_paths": ["content/**"]}\n')
+    (ts_repo / ".asbuilt/config.json").write_text('{"vault": "vault", "ignore_paths": ["content/**"]}\n')
     b = stp.stamp(ts_repo, V, "Concepts/site.md", by="test", verdict=st.ACK, reason="content is out of scope").stamp.bindings
     assert set(b) == {"wrangler.jsonc"}  # site content, declared out of scope
 
@@ -205,17 +205,17 @@ def test_ignore_paths_apply_to_existing_stamps(ts_repo):
     _git(ts_repo, "add", "-A"); _git(ts_repo, "commit", "-qm", "stamp")
     (ts_repo / "content/Site.md").write_text("Hello there.\n")
     assert ck.check(ts_repo, V, "Concepts/site.md").state == ck.CHANGED
-    (ts_repo / ".livedocs/config.json").write_text('{"vault": "vault", "ignore_paths": ["content/**"]}\n')
+    (ts_repo / ".asbuilt/config.json").write_text('{"vault": "vault", "ignore_paths": ["content/**"]}\n')
     assert ck.check(ts_repo, V, "Concepts/site.md").state == ck.FRESH  # no re-stamp needed (CI verify too)
 
 
 def test_ignore_paths_and_the_gates_fast_path(ts_repo, monkeypatch, capsys):
-    from livedocs import drift_io
+    from asbuilt import drift_io
     _stamp_all(ts_repo)
-    (ts_repo / ".livedocs/config.json").write_text('{"vault": "vault", "ignore_paths": ["src/lib/**"]}\n')
-    from livedocs import symbols as sy
+    (ts_repo / ".asbuilt/config.json").write_text('{"vault": "vault", "ignore_paths": ["src/lib/**"]}\n')
+    from asbuilt import symbols as sy
     assert "src/lib/util.ts" not in sy.index(ts_repo, "WORKTREE").files  # out of scope: never indexed
-    (ts_repo / ".livedocs/config.json").write_text('{"vault": "vault"}\n')  # as committed
+    (ts_repo / ".asbuilt/config.json").write_text('{"vault": "vault"}\n')  # as committed
     monkeypatch.chdir(ts_repo)
     # A commit touching nothing any note is bound to passes without drift (Obsidian committing content).
     (ts_repo / "README.md").write_text("# site\n")
@@ -224,7 +224,7 @@ def test_ignore_paths_and_the_gates_fast_path(ts_repo, monkeypatch, capsys):
     monkeypatch.setenv("PATH", "/usr/bin:/bin"); monkeypatch.setenv("HOME", "/nonexistent")
     monkeypatch.setattr(drift_io, "_DIRS", ())
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-    _git(ts_repo, "config", "--unset-all", "livedocs.drift") if "livedocs.drift" in _git(ts_repo, "config", "--list") else None
+    _git(ts_repo, "config", "--unset-all", "asbuilt.drift") if "asbuilt.drift" in _git(ts_repo, "config", "--list") else None
     assert pre_commit.main() == 0
     # The same missing drift with bound code staged: blocked, saying why (never a silently unbound stamp).
     _edit(ts_repo, "src/lib/util.ts", "return a + b", "return a - b")
@@ -235,8 +235,8 @@ def test_ignore_paths_and_the_gates_fast_path(ts_repo, monkeypatch, capsys):
 
 
 def test_rebind_replaces_whole_file_anchors_and_drops_orphans(ts_repo):
-    from livedocs import drift_io
-    cfg = ts_repo / ".livedocs/config.json"
+    from asbuilt import drift_io
+    cfg = ts_repo / ".asbuilt/config.json"
     (ts_repo / "vault/Modules/util.md").write_text((ts_repo / "vault/Modules/util.md").read_text() + "See `src/lib/util.ts`.\n")
     cfg.write_text('{"vault": "vault", "file_anchors": true}\n')  # binds the file whole
     stp.stamp(ts_repo, V, "Modules/util.md", by="test")
@@ -267,7 +267,7 @@ def test_a_move_is_benign_unless_the_note_names_the_old_file(ts_repo):
 
 
 def test_keys_and_accessors_do_not_bind_bare_words(ts_repo):
-    from livedocs import mentions as mn, symbols as sy
+    from asbuilt import mentions as mn, symbols as sy
     (ts_repo / "package.json").write_text('{"name": "site", "version": "1.0.0"}\n')
     (ts_repo / "src/lib/clock.ts").write_text("export class Clock { get time() { return 1 } }\n")
     _git(ts_repo, "add", "-A"); _git(ts_repo, "commit", "-qm", "pkg")

@@ -27,8 +27,8 @@ def main() -> int:
         if not lines:
             return 0
         body = "\n".join(lines[:20]) + ("\n…" if len(lines) > 20 else "")
-        emit(EVENT, "LIVE-DOCS heads-up: your code changes touch these notes; the pre-commit gate will "
-                    "require each to be updated or acked (livedocs stamp <note> [--ack --reason …]):\n" + body)
+        emit(EVENT, "asbuilt heads-up: your code changes touch these notes; the pre-commit gate will "
+                    "require each to be updated or acked (asbuilt stamp <note> [--ack --reason …]):\n" + body)
         return 0
     except Exception as e:
         emit(EVENT, UNKNOWN_CONTEXT.format(why=f"{type(e).__name__}: {e}"[:200]))

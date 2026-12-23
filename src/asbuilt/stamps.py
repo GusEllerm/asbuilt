@@ -16,9 +16,9 @@ from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import names
 from .mentions import frontmatter_end
 
-STAMPS_REL = ".livedocs/stamps.jsonl"
 INITIAL, UPDATE, ACK = "initial", "update", "ack"
 
 
@@ -109,7 +109,12 @@ def note_hash(text: str) -> str:
 
 
 def stamps_path(vault: str | Path) -> Path:
-    return Path(vault) / STAMPS_REL
+    return names.folder(vault) / "stamps.jsonl"
+
+
+def stamps_rel(repo: str | Path, vault_rel: str) -> str:
+    """The stamps file's path from the repository root, as git writes it."""
+    return stamps_path(Path(repo) / vault_rel).relative_to(repo).as_posix()
 
 
 _NOTE_FIELD = re.compile(rb'^\{(?:"v":\d+,)?"note":("(?:[^"\\]|\\.)*")')

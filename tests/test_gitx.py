@@ -1,6 +1,6 @@
 import subprocess
 
-from livedocs import gitx
+from asbuilt import gitx
 
 
 def _commit_lock(repo, content, msg):

@@ -2,7 +2,7 @@
 
 import subprocess
 
-from livedocs import mentions as mn, symbols as sy
+from asbuilt import mentions as mn, symbols as sy
 
 
 def _repo(tmp_path, files):
@@ -40,7 +40,7 @@ def test_code_roots_config_overrides_discovery(tmp_path):
     repo = _repo(tmp_path, {
         "lib/a.py": "def f():\n    pass\n",
         "other/b.py": "def g():\n    pass\n",
-        ".livedocs/config.json": '{"vault": "vault", "code_roots": ["lib"]}\n',
+        ".asbuilt/config.json": '{"vault": "vault", "code_roots": ["lib"]}\n',
     })
     idx = sy.index(repo)
     assert idx.files == {"lib/a.py"}

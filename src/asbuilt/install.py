@@ -1,13 +1,13 @@
-"""`livedocs init` / `install-hooks`: the git gate (D14), the Claude Code adapter, and the vault config.
+"""`asbuilt init` / `install-hooks`: the git gate (D14), the Claude Code adapter, and the vault config.
 
 The guarantee is a mechanism of the development framework, not a capability of the agent:
   - Tier 0 (always): a versioned pre-commit hook in .githooks/ activated with `core.hooksPath`, plus the
-    same check in CI. Works for any agent or human; only needs git and `livedocs` on PATH.
+    same check in CI. Works for any agent or human; only needs git and `asbuilt` on PATH.
   - Tier 1 (recommended): the Claude Code Stop heads-up, in the user's settings.local.json by default
     (--shared writes the project settings.json). Non-blocking; injects note names and states only.
   - Tier 2 (opt-in, --read-gate): the read-time gate.
   - Tier 3 (measurement, --bypass-log): telemetry for experiments, never a default.
-Hook commands resolve `livedocs` on PATH first, never via an interpreter path. Sessions that are resumed
+Hook commands resolve `asbuilt` on PATH first, never via an interpreter path. Sessions that are resumed
 or launched from a GUI often lack ~/.local/bin on PATH, so the command then tries the launcher found at
 init time (local settings only) and $HOME/.local/bin. The Stop fallback is a systemMessage (shown to the
 user): additionalContext on Stop starts a new turn, so a failing hook would loop.
@@ -19,16 +19,17 @@ import json
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
-from . import githook
+from . import githook, names
 from .githook import PRE_COMMIT  # noqa: F401  (part of this module's surface)
 from .writer import Writer
 
-NOT_FOUND = ("LIVE-DOCS: `livedocs` was not found (not on PATH or in ~/.local/bin), so the freshness check did not run. "
-             "Install it (uv tool install livedocs) or re-run `livedocs init`.")
-CRASHED = "LIVE-DOCS: freshness check crashed before it could run."
+NOT_FOUND = ("asbuilt: `asbuilt` was not found (not on PATH or in ~/.local/bin), so the freshness check did not run. "
+             "Install it (uv tool install asbuilt) or re-run `asbuilt init`.")
+CRASHED = "asbuilt: freshness check crashed before it could run."
 UNVERIFIED = " Treat any vault note you read as UNVERIFIED."
 
 
@@ -40,18 +41,18 @@ def _fallback(event: str, msg: str) -> str:
 
 
 def _launcher() -> str | None:
-    """The `livedocs` launcher running now: PATH's, else argv[0] if it is one. Not resolved through
+    """The `asbuilt` launcher running now: PATH's, else argv[0] if it is one. Not resolved through
     symlinks, so a uv/pipx shim stays a shim and survives upgrades."""
-    found = shutil.which("livedocs")
+    found = shutil.which("asbuilt")
     if found:
         return str(Path(found).absolute())
     argv0 = Path(sys.argv[0])
-    return str(argv0.absolute()) if argv0.name == "livedocs" and argv0.exists() else None
+    return str(argv0.absolute()) if argv0.name == "asbuilt" and argv0.exists() else None
 
 
 def _cmd(name: str, event: str | None = None, *, pinned: str | None = None) -> str:
-    """Fail closed: if livedocs is missing or crashes, the agent (or on Stop, the user) gets an explicit line."""
-    cands = ["livedocs"] + ([shlex.quote(pinned)] if pinned else []) + ['"$HOME/.local/bin/livedocs"']
+    """Fail closed: if asbuilt is missing or crashes, the agent (or on Stop, the user) gets an explicit line."""
+    cands = ["asbuilt"] + ([shlex.quote(pinned)] if pinned else []) + ['"$HOME/.local/bin/asbuilt"']
     find = "L=$(" + " || ".join(f"command -v {c}" for c in cands) + ")"
     if event is None:
         return f'{find}; [ -z "$L" ] || "$L" hook {name} || true'
@@ -73,8 +74,8 @@ def claude_hooks(*, read_gate: bool, bypass_log: bool, timeout: int = 30, pinned
 
 def _wrote(command: str) -> bool:
     """Whether a Claude Code hook command is one `init` wrote, now or in an earlier version. A project's
-    own command that happens to run livedocs is not ours to replace."""
-    return ("LIVE-DOCS" in command or command.startswith("L=$(command -v livedocs")
+    own command that happens to run asbuilt is not ours to replace."""
+    return ("LIVE-DOCS" in command or command.startswith(("L=$(command -v asbuilt", "L=$(command -v livedocs"))
             or re.fullmatch(r"livedocs hook [a-z-]+( \|\| true)?", command) is not None)
 
 
@@ -93,8 +94,8 @@ def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False,
     # a shared (committed) settings.json must not carry this machine's paths
     pinned = None if shared else _launcher()
     for event, entries in claude_hooks(read_gate=read_gate, bypass_log=bypass_log, pinned=pinned).items():
-        if event == "Stop" and re.search(r"livedocs\S* hook stop", json.dumps(hooks.get(event, []))):
-            w.say(f"keep the Stop hook in {w.rel(p)}: it is this project's own, and it already runs livedocs")
+        if event == "Stop" and re.search(r"(asbuilt|livedocs)\S* hook stop", json.dumps(hooks.get(event, []))):
+            w.say(f"keep the Stop hook in {w.rel(p)}: it is this project's own, and it already runs asbuilt")
             continue
         hooks.setdefault(event, []).extend(entries)
     w.write(p, json.dumps(cfg, indent=2) + "\n")
@@ -105,18 +106,18 @@ def install_git(repo: Path, w: Writer | None = None) -> Path:
     return githook.install(repo, _launcher(), w or Writer(repo))
 
 
-SCANNER_PATHS = ("drift.lock", "**/.livedocs/stamps.jsonl")
-_GG_COMMENT = ("# livedocs: drift.lock and stamps.jsonl hold fingerprints (hashes) of this repository's own code.\n"
+SCANNER_PATHS = ("drift.lock", "**/.asbuilt/stamps.jsonl")
+_GG_COMMENT = ("# asbuilt: drift.lock and stamps.jsonl hold fingerprints (hashes) of this repository's own code.\n"
                "# They grant access to nothing; secret scanners misread them as high-entropy secrets.\n")
 
 
 def install_gitguardian(repo: Path, vault_rel: str, extra: tuple[str, ...] = (),
                         w: Writer | None = None) -> tuple[Path, bool]:
-    """Add livedocs' fingerprint files to .gitguardian.yaml's secret.ignored_paths (read by ggshield:
+    """Add asbuilt's fingerprint files to .gitguardian.yaml's secret.ignored_paths (read by ggshield:
     hooks and CI). Creates the file, or inserts into an existing one without a YAML dependency.
     Returns (path, changed)."""
     w = w or Writer(repo)
-    paths = [*SCANNER_PATHS, f"{vault_rel}/.livedocs/stamps.jsonl", *extra]
+    paths = [*SCANNER_PATHS, f"{vault_rel}/.asbuilt/stamps.jsonl", *extra]
     p = repo / ".gitguardian.yaml"
     text = w.read(p)
     if text is None:
@@ -141,7 +142,7 @@ def install_gitguardian(repo: Path, vault_rel: str, extra: tuple[str, ...] = (),
             if lines and not lines[-1].endswith("\n"):
                 lines[-1] += "\n"
             lines += ["secret:\n"] + block
-    return p, w.write(p, ("" if "livedocs:" in text else _GG_COMMENT) + "".join(lines))
+    return p, w.write(p, ("" if re.search(r"(asbuilt|livedocs):", text) else _GG_COMMENT) + "".join(lines))
 
 
 ATTRIBUTES = """# One line per note. When two branches stamped notes, keep both sides: the newer stamp of a note counts.
@@ -149,47 +150,69 @@ stamps.jsonl merge=union
 """
 
 
-def install_attributes(repo: Path, vault_rel: str, w: Writer | None = None) -> None:
+def install_attributes(folder: Path, w: Writer) -> None:
     """The merge rule for the stamps file, beside it, so the project's own .gitattributes stays untouched."""
-    w = w or Writer(repo)
-    p = repo / vault_rel / ".livedocs" / ".gitattributes"
+    p = folder / ".gitattributes"
     text = w.read(p) or ""
     if "stamps.jsonl" not in text:
         w.write(p, text + ATTRIBUTES)
 
 
+def move_old_folders(repo: Path, vault_rel: str, w: Writer) -> None:
+    """A project set up when the tool was called livedocs: move its two folders, and name the files that
+    still point into them. Nothing else has to change; the old command, notes and settings keep working."""
+    moved = False
+    for root in (repo, repo / vault_rel):
+        old = names.folder(root)
+        if old.name == names.OLD_FOLDER:
+            w.move(old, root / names.FOLDER)
+            moved = True
+    if not moved:
+        return
+    hits = subprocess.run(["git", "-C", str(repo), "grep", "-lF", names.OLD_FOLDER + "/", "--", ".", f":!{vault_rel}/*.md",
+                           ":!.gitguardian.yaml", ":!drift.lock", f":!{names.OLD_FOLDER}", f":!{names.FOLDER}",
+                           f":!{vault_rel}/{names.OLD_FOLDER}", f":!{vault_rel}/{names.FOLDER}"],
+                          capture_output=True, text=True).stdout.split("\n")
+    if any(hits):
+        w.say(f"CHECK these files: they mention {names.OLD_FOLDER}/, which is now {names.FOLDER}/: " + ", ".join(filter(None, hits)))
+
+
 def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] = (), w: Writer | None = None) -> Path:
     w = w or Writer(repo)
-    p = repo / ".livedocs" / "config.json"
+    move_old_folders(repo, vault_rel, w)
+    p = repo / names.FOLDER / "config.json"
     cfg = json.loads(w.read(p) or "{}")
     cfg["vault"] = vault_rel
-    # P25: dated records bind nothing. Add vault-relative globs here (or `livedocs: snapshot` in a
+    # P25: dated records bind nothing. Add vault-relative globs here (or `asbuilt: snapshot` in a
     # note's frontmatter); e.g. ["Reference/Review *", "Sessions/*"].
     globs = cfg.get("snapshot_globs", [])
     cfg["snapshot_globs"] = sorted({*globs, *snapshot_globs}) if snapshot_globs else globs
     w.write(p, json.dumps(cfg, indent=2) + "\n")
     # The vault's cache (audit and bypass logs, symbol caches) is per-machine noise; keep it out of git
     # so agents never see it as an unexplained modified file (a 1b finding).
-    gi = repo / vault_rel / ".livedocs" / ".gitignore"
+    gi = repo / vault_rel / names.FOLDER / ".gitignore"
     text = w.read(gi) or ""
     if "cache/" not in text:
         w.write(gi, text + "cache/\n")
-    install_attributes(repo, vault_rel, w)
+    install_attributes(repo / vault_rel / names.FOLDER, w)
     return p
 
 
 AGENTS_BLOCK = """
-## Live documentation (livedocs)
+## Live documentation (asbuilt)
 
 Notes under `{vault}/` are bound to the code they mention (names in backticks). A pre-commit gate blocks
 any commit that changes code a note mentions until the note is reconciled: edit the note and commit
 again (the commit stamps it), or if the note is still correct run
-`livedocs stamp <note> --ack --reason "<why>"`, `git add -A`, and commit. New and edited notes are stamped
-by the commit that contains them; nothing else to run. `livedocs affected` lists the notes your
-uncommitted changes touch; `livedocs coverage` shows which claims are anchored. In notes, name symbols
+`asbuilt stamp <note> --ack --reason "<why>"`, `git add -A`, and commit. New and edited notes are stamped
+by the commit that contains them; nothing else to run. `asbuilt affected` lists the notes your
+uncommitted changes touch; `asbuilt coverage` shows which claims are anchored. In notes, name symbols
 (`getProjects()`, `Box.area`, `<ProjectCard />`): a path to a large module (over 600 lines) binds only
 its default export, and a path to a small one binds the whole file, so every change to it asks again.
 """
+
+
+_OLD_HEADING = "## Live documentation (livedocs)"
 
 
 def install_agents_block(repo: Path, vault_rel: str, extra: str = "", w: Writer | None = None) -> Path | None:
@@ -199,7 +222,12 @@ def install_agents_block(repo: Path, vault_rel: str, extra: str = "", w: Writer 
         p = repo / name
         text = w.read(p)
         if text is not None:
-            if "livedocs" not in text:
+            if _OLD_HEADING in text:  # this block, written under the old name: same text, new name
+                start = text.index(_OLD_HEADING)
+                end = text.find("\n## ", start + 1)
+                end = len(text) if end < 0 else end
+                w.write(p, text[:start] + text[start:end].replace("livedocs", "asbuilt") + text[end:])
+            elif "asbuilt" not in text and "livedocs" not in text:
                 w.write(p, text.rstrip("\n") + "\n" + AGENTS_BLOCK.format(vault=vault_rel) + extra)
             return p
     return None
@@ -223,5 +251,5 @@ def check_languages(repo: Path) -> str | None:
         return None
     if any(ts.is_ts(f) for f in files) and not ts.available():
         return ("warning: this repository has TypeScript/JavaScript/Astro files but the tree-sitter parser "
-                "could not load; reinstall livedocs (its tree-sitter and tree-sitter-typescript dependencies)")
+                "could not load; reinstall asbuilt (its tree-sitter and tree-sitter-typescript dependencies)")
     return None

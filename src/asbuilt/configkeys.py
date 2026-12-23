@@ -1,6 +1,6 @@
 """Key-level anchors in JSON config files: `wrangler.jsonc#assets.directory`, `compilerOptions.paths`.
 
-The P24 pattern applied to configuration: drift binds the whole file and livedocs hashes the value at
+The P24 pattern applied to configuration: drift binds the whole file and asbuilt hashes the value at
 the key path, so a note that names one key is not flagged when another key changes. Only config files
 are indexed (by name, `*.config.json`, any `.jsonc`): data files and lock files are not configuration.
 """

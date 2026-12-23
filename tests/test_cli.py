@@ -6,8 +6,8 @@ import subprocess
 
 import pytest
 
-from livedocs import affected as af, cli, drift_io, stamp as stp
-from livedocs.hooks import pre_commit, stop_heads_up
+from asbuilt import affected as af, cli, drift_io, stamp as stp
+from asbuilt.hooks import pre_commit, stop_heads_up
 
 needs_drift = pytest.mark.skipif(shutil.which("drift") is None, reason="drift not installed")
 
@@ -19,7 +19,7 @@ def _git(repo, *a):
 def test_version(capsys):
     with pytest.raises(SystemExit) as e:
         cli.main(["--version"])
-    assert e.value.code == 0 and capsys.readouterr().out.startswith("livedocs ")
+    assert e.value.code == 0 and capsys.readouterr().out.startswith("asbuilt ")
 
 
 def test_a_note_can_be_named_from_the_vault_the_root_or_here(mini_repo, monkeypatch):
@@ -61,7 +61,7 @@ def test_the_gate_sees_a_renamed_file(ts_repo, monkeypatch, capsys):
     monkeypatch.chdir(ts_repo)
     assert pre_commit.main() == 1  # the note names `@/components/Footer`, which is gone
     out = capsys.readouterr().out
-    assert "livedocs stamp Modules/components.md --ack" in out  # a command that works as printed
+    assert "asbuilt stamp Modules/components.md --ack" in out  # a command that works as printed
 
 
 @needs_drift

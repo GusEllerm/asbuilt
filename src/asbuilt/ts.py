@@ -2,7 +2,7 @@
 
 drift v0.10.1 fingerprints top-level symbols in `.ts` and `.js` files only: nothing in a `.tsx` file that
 contains JSX, nothing in `.jsx`/`.mjs`/`.cjs`/`.mts`, `.astro` only as a whole file, never methods, keys
-or `default`. So for these languages livedocs parses the code itself. Every mentioned member carries a
+or `default`. So for these languages asbuilt parses the code itself. Every mentioned member carries a
 comment- and formatting-insensitive hash; drift is the trigger where it can fingerprint the symbol and
 binds the whole file where it can't (the P24 constant pattern, `symbols.Symbol.drift_target`).
 

@@ -1,6 +1,6 @@
 [project]
-name = "livedocs"
-version = "0.2.3"
+name = "asbuilt"
+version = "0.3.0"
 description = "Notes that know when the code moved on: hash-anchored live docs with a git commit gate, over Fiberplane drift."
 readme = "README.md"
 license = "MIT"
@@ -26,10 +26,11 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/GusEllerm/vault-drift"
+Repository = "https://github.com/GusEllerm/asbuilt"
 
 [project.scripts]
-livedocs = "livedocs.cli:main"
+asbuilt = "asbuilt.cli:main"
+livedocs = "asbuilt.cli:main_livedocs"  # the name until 0.3; scripts and hooks still call it
 
 [dependency-groups]
 dev = [
@@ -42,7 +43,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/livedocs"]
+packages = ["src/asbuilt"]
 
 [tool.hatch.build.targets.sdist]
 # The package is the tool; the vault, results and testbench stay in the repository.

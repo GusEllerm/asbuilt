@@ -6,8 +6,8 @@ import subprocess
 
 import pytest
 
-from livedocs import affected as af, check as ck, drift_io, install, stamp as stp, stamps as st
-from livedocs.hooks import pre_commit
+from asbuilt import affected as af, check as ck, drift_io, install, stamp as stp, stamps as st
+from asbuilt.hooks import pre_commit
 
 needs_drift = pytest.mark.skipif(shutil.which("drift") is None, reason="drift not installed")
 
@@ -47,7 +47,7 @@ def test_two_branches_that_stamp_neighbouring_notes_merge_without_conflict(tmp_p
     _git(tmp_path, "init", "-q", "-b", "main")
     _git(tmp_path, "config", "user.email", "t@t"); _git(tmp_path, "config", "user.name", "t")
     vault = tmp_path / "vault"
-    install.install_attributes(tmp_path, "vault")
+    install.install_attributes(vault / ".asbuilt", install.Writer(tmp_path))
     for n in ("a.md", "b.md"):
         st.put(vault, _s(n, "1", "2026-01-01T00:00:00Z"))
     _git(tmp_path, "add", "-A"); _git(tmp_path, "commit", "-qm", "base")

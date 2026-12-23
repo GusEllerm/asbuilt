@@ -1,4 +1,4 @@
-"""livedocs command line. M1: `survey` only."""
+"""The asbuilt command line."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import mentions as mn
+from . import names
 from . import symbols as sy
 
 
@@ -22,7 +23,7 @@ def cmd_survey(args: argparse.Namespace) -> int:
         idx = sy.index(repo, "WORKTREE", untracked=True)
     else:
         idx = sy.index(repo, args.ref)
-    notes = sorted(p for p in vault.rglob("*.md") if ".obsidian" not in p.parts and ".livedocs" not in p.parts)
+    notes = sorted(p for p in vault.rglob("*.md") if not names.in_hidden(p.relative_to(vault)))
     total = Counter()
     rows = []
     for p in notes:
@@ -68,12 +69,12 @@ def cmd_stamp(args: argparse.Namespace) -> int:
 
 
 def cmd_rebind(args: argparse.Namespace) -> int:
-    from . import stamp as stp, __version__
-    done, skipped, unchanged = stp.rebind(Path(args.repo), args.vault, reason=args.reason or f"rebind: livedocs {__version__} binding rules")
+    from . import stamp as stp, stamps as st, __version__
+    done, skipped, unchanged = stp.rebind(Path(args.repo), args.vault, reason=args.reason or f"rebind: asbuilt {__version__} binding rules")
     print(f"rebound {len(done)} notes; {unchanged} already bind what they should"
           + (f"; {len(skipped)} edited since their stamp, left for their commit: " + ", ".join(skipped) if skipped else ""))
     if done:
-        print("Then: git add drift.lock", f"{args.vault}/.livedocs/stamps.jsonl", "&& git commit")
+        print("Then: git add drift.lock", st.stamps_rel(args.repo, args.vault), "&& git commit")
     return 0
 
 
@@ -83,10 +84,10 @@ def cmd_compact(args: argparse.Namespace) -> int:
     p = st.stamps_path(vault)
     size = p.stat().st_size if p.exists() else 0
     before, kept = st.compact(vault, drift_io.lock(args.repo), args.vault)
-    install.install_attributes(Path(args.repo), args.vault)
+    install.install_attributes(names.folder(vault), install.Writer(Path(args.repo)))
     print(f"kept {kept} of {before} stamps ({size / 1e6:.1f} MB → {(p.stat().st_size if p.exists() else 0) / 1e6:.1f} MB); "
           "the dropped ones are superseded, and stay in git history")
-    print(f"Then: git add {args.vault}/.livedocs && git commit")
+    print(f"Then: git add {Path(st.stamps_rel(args.repo, args.vault)).parent} && git commit")
     return 0
 
 
@@ -95,7 +96,7 @@ def cmd_signatures(args: argparse.Namespace) -> int:
     try:
         cs = signatures.changes(Path(args.repo or _repo_default()), rev=args.rev)
     except Exception as e:  # an error is the only nonzero exit: findings are data, not failure
-        print(f"livedocs signatures: {type(e).__name__}: {e}", file=sys.stderr)
+        print(f"asbuilt signatures: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
     if args.json:
         print(signatures.to_json(cs))
@@ -111,7 +112,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     try:
         args.note = stp.find_note(args.repo, args.vault, args.note)
     except stp.StampError as e:
-        print(f"livedocs check: {e}", file=sys.stderr)
+        print(f"asbuilt check: {e}", file=sys.stderr)
         return 2
     rep = ck.check(Path(args.repo), args.vault, args.note)
     if args.json:
@@ -130,7 +131,7 @@ def _repo_default() -> str:
 def _common(p: argparse.ArgumentParser, vault_required: bool = False) -> None:
     p.add_argument("--repo", default=None, help="repository root (default: the current git repo)")
     p.add_argument("--vault", default=None, required=vault_required,
-                   help="vault path relative to the repo (default: from .livedocs/config.json)")
+                   help="vault path relative to the repo (default: from .asbuilt/config.json)")
 
 
 def _resolve(args: argparse.Namespace) -> None:
@@ -140,13 +141,20 @@ def _resolve(args: argparse.Namespace) -> None:
     if not args.vault:
         args.vault = config.load(args.repo).get("vault")
         if not args.vault:
-            raise SystemExit("livedocs: --vault is required (or run `livedocs init --vault <path>` first)")
+            raise SystemExit("asbuilt: --vault is required (or run `asbuilt init --vault <path>` first)")
+
+
+def main_livedocs() -> int:
+    """The command's old name. Scripts read `signatures` and hooks run `hook`, so those stay quiet."""
+    if len(sys.argv) > 1 and sys.argv[1] not in ("hook", "signatures"):
+        print("note: livedocs is now called asbuilt; this command keeps working under both names.", file=sys.stderr)
+    return main()
 
 
 def main(argv: list[str] | None = None) -> int:
     from . import __version__
-    ap = argparse.ArgumentParser(prog="livedocs")
-    ap.add_argument("--version", action="version", version=f"livedocs {__version__}")
+    ap = argparse.ArgumentParser(prog="asbuilt")
+    ap.add_argument("--version", action="version", version=f"asbuilt {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("survey", help="resolve mentions across a vault and report counts")
@@ -167,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("rebind", help="re-stamp every unedited note under the current binding rules (after an upgrade)")
     _common(s)
-    s.add_argument("--reason", help="recorded on each ack (default: 'rebind: livedocs <version> binding rules')")
+    s.add_argument("--reason", help="recorded on each ack (default: 'rebind: asbuilt <version> binding rules')")
     s.add_argument("--by", default="human")
     s.set_defaults(fn=cmd_rebind)
 
@@ -217,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_coverage)
 
     s = sub.add_parser("init", aliases=["install-hooks"],
-                       help="set up the git gate (.githooks + core.hooksPath), .livedocs/config.json, and the Claude Code Stop heads-up")
+                       help="set up the git gate (.githooks + core.hooksPath), .asbuilt/config.json, and the Claude Code Stop heads-up")
     _common(s, vault_required=True)
     s.add_argument("--no-claude", action="store_true", help="skip the Claude Code adapter")
     s.add_argument("--shared", action="store_true", help="write .claude/settings.json (project) instead of settings.local.json")
@@ -227,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--dry-run", action="store_true", help="list what would be written or set, and change nothing")
     s.set_defaults(fn=cmd_install)
 
-    s = sub.add_parser("new-vault", help="scaffold an Obsidian vault for this project and wire livedocs in (folders, Home, templates, gate, AGENTS.md)")
+    s = sub.add_parser("new-vault", help="scaffold an Obsidian vault for this project and wire asbuilt in (folders, Home, templates, gate, AGENTS.md)")
     s.add_argument("vault", help="vault path relative to the repo, e.g. docs/vault")
     s.add_argument("--repo", default=None)
     s.add_argument("--name", help="vault title (default: '<project> vault')")
@@ -299,7 +307,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         print(json.dumps([r.to_dict() for r in reports], indent=1))
     else:
         counts = Counter(r.state for r in reports)
-        print(f"livedocs verify: {len(reports)} stamped notes — " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+        print(f"asbuilt verify: {len(reports)} stamped notes — " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
         for line in af.summary_lines(bad):
             print("  " + line)
         if bad:
@@ -307,7 +315,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     # A check that could not run must not pass: drift missing in CI read as success until 0.2.3.
     failed = next((x for r in reports for x in r.reasons if x.startswith(ck.CHECKER_ERROR)), None)
     if failed:
-        print(f"livedocs verify: nothing was checked ({failed.removeprefix(ck.CHECKER_ERROR + ': ')})", file=sys.stderr)
+        print(f"asbuilt verify: nothing was checked ({failed.removeprefix(ck.CHECKER_ERROR + ': ')})", file=sys.stderr)
         return 2
     return 1 if bad else 0
 
@@ -345,11 +353,11 @@ def cmd_install(args: argparse.Namespace) -> int:
         print(msg)
     p = st.stamps_path(repo / args.vault)
     if p.exists():
-        print("existing stamps found: if livedocs 0.1 made them, run `livedocs rebind` once and commit, "
+        print("existing stamps found: if livedocs 0.1 made them, run `asbuilt rebind` once and commit, "
               "so TypeScript notes bind symbols instead of whole files.")
         if p.stat().st_size > 1_000_000:
-            print(f"{p.relative_to(repo)} is {p.stat().st_size / 1e6:.0f} MB, mostly superseded stamps: `livedocs compact` drops them.")
-    print("done. CI: run `livedocs verify` in a job to catch --no-verify commits, merges and rebases.")
+            print(f"{p.relative_to(repo)} is {p.stat().st_size / 1e6:.0f} MB, mostly superseded stamps: `asbuilt compact` drops them.")
+    print("done. CI: run `asbuilt verify` in a job to catch --no-verify commits, merges and rebases.")
     return 0
 
 
@@ -371,7 +379,7 @@ def cmd_new_vault(args: argparse.Namespace) -> int:
 def cmd_hook(args: argparse.Namespace) -> int:
     mod = {"pre-commit": "pre_commit", "stop": "stop_heads_up", "read-gate": "read_gate", "bypass-log": "bypass_log"}[args.name]
     import importlib
-    return importlib.import_module(f"livedocs.hooks.{mod}").main()
+    return importlib.import_module(f"asbuilt.hooks.{mod}").main()
 
 
 if __name__ == "__main__":

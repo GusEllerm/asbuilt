@@ -19,7 +19,27 @@ from .writer import Writer
 TOOL_DIRS = "$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"  # uv/pipx/drift's installer, Homebrew
 
 _SHEBANG = "#!/bin/sh\n"
-_BODY = """# livedocs: block the commit while a staged code change leaves a vault note unreconciled (D11/D14).
+_START, _END = "# >>> asbuilt >>>\n", "# <<< asbuilt <<<\n"
+_BODY = _START + """# Blocks the commit while a staged code change leaves a vault note unreconciled. Managed by `asbuilt init`:
+# edit outside the markers. Skipping it with --no-verify is caught by `asbuilt verify` in CI.
+# Each clone switches it on with `git config core.hooksPath .githooks` (`asbuilt init` does this).
+# GUI apps (the Obsidian Git plugin, IDEs) run hooks with a minimal PATH, so after PATH this tries the
+# launcher this clone recorded at init (git config asbuilt.launcher, never versioned) and the usual
+# install directories, which also lets asbuilt find drift.
+L=$(command -v asbuilt 2>/dev/null)
+[ -n "$L" ] || {{ L=$(git config --get asbuilt.launcher 2>/dev/null); [ -x "$L" ] || L=""; }}
+PATH="$PATH:{dirs}"; export PATH
+[ -n "$L" ] || L=$(command -v asbuilt 2>/dev/null)
+if [ -z "$L" ]; then
+  echo "asbuilt: not found (PATH, git config asbuilt.launcher, ~/.local/bin); install it (uv tool install asbuilt) and run asbuilt init, or commit with --no-verify." >&2
+  exit 1
+fi
+"$L" hook pre-commit || exit $?
+""".format(dirs=TOOL_DIRS) + _END
+PRE_COMMIT = _SHEBANG + _BODY
+
+# The texts `init` wrote when the tool was called livedocs (0.2, then 0.1), to recognise and replace.
+_EARLIER = ("""# livedocs: block the commit while a staged code change leaves a vault note unreconciled (D11/D14).
 # Versioned in .githooks/; activated per clone with `git config core.hooksPath .githooks`
 # (livedocs init does this). Skipping with --no-verify is caught by the same check in CI.
 # GUI apps (the Obsidian Git plugin, IDEs) run hooks with a minimal PATH, so after PATH this tries the
@@ -34,11 +54,7 @@ if [ -z "$L" ]; then
   exit 1
 fi
 exec "$L" hook pre-commit
-""".format(dirs=TOOL_DIRS)
-PRE_COMMIT = _SHEBANG + _BODY
-
-# Every earlier text `init` wrote, so an upgrade can recognise and replace it.
-_EARLIER = ("""# livedocs: block the commit while a staged code change leaves a vault note unreconciled (D11/D14).
+""".format(dirs=TOOL_DIRS), """# livedocs: block the commit while a staged code change leaves a vault note unreconciled (D11/D14).
 # Versioned in .githooks/; activated per clone with `git config core.hooksPath .githooks`
 # (livedocs init does this). Skipping with --no-verify is caught by the same check in CI.
 if ! command -v livedocs >/dev/null 2>&1; then
@@ -46,22 +62,24 @@ if ! command -v livedocs >/dev/null 2>&1; then
   exit 1
 fi
 exec livedocs hook pre-commit
-""",)
+""")
 
-HOOK_LINE = "livedocs hook pre-commit || exit $?"
-_RUNS_GATE = re.compile(r"hook pre-commit")
+HOOK_LINE = "asbuilt hook pre-commit || exit $?"
+_RUNS_GATE = re.compile(r"(asbuilt|livedocs)\S* hook pre-commit|(asbuilt|livedocs)[\s\S]*\" hook pre-commit")
 
 
 def hook_text(text: str | None) -> tuple[str | None, str]:
     """(the pre-commit hook to write, or None to leave the file alone; the reason for leaving it)."""
     if text is None or not text.strip():
         return PRE_COMMIT, ""
-    for body in (_BODY, *_EARLIER):
+    if _START in text and _END in text:
+        return text[:text.index(_START)] + _BODY + text[text.index(_END) + len(_END):], ""
+    for body in _EARLIER:
         if body in text:
             return text.replace(body, _BODY), ""
-    if "livedocs" in text and _RUNS_GATE.search(text):
-        return None, "it is this project's own hook, and it already runs livedocs"
-    return None, f"livedocs didn't write it, so the gate is NOT ACTIVE yet. Add this line to it: {HOOK_LINE}"
+    if _RUNS_GATE.search(text):
+        return None, "it is this project's own hook, and it already runs asbuilt"
+    return None, f"asbuilt didn't write it, so the gate is NOT ACTIVE yet. Add this line to it: {HOOK_LINE}"
 
 
 def install(repo: Path, launcher: str | None, w: Writer) -> Path:
@@ -89,8 +107,8 @@ def _activate(repo: Path, w: Writer) -> None:
         if d.resolve() == (repo / ".githooks").resolve():
             return
         other = d / "pre-commit"
-        runs = other.is_file() and re.search(r"livedocs|\.githooks", other.read_text(encoding="utf-8", errors="replace"))
-        w.say(f"keep git config core.hooksPath = {now}" + (", whose pre-commit hook leads to livedocs" if runs else
+        runs = other.is_file() and re.search(r"asbuilt|livedocs|\.githooks", other.read_text(encoding="utf-8", errors="replace"))
+        w.say(f"keep git config core.hooksPath = {now}" + (", whose pre-commit hook leads to asbuilt" if runs else
               f". Something else set it, so the gate is NOT ACTIVE yet. Add this line to {now}/pre-commit: {HOOK_LINE}"))
         return
     folder = subprocess.run(["git", "-C", str(repo), "rev-parse", "--git-path", "hooks"],
@@ -108,7 +126,7 @@ def _activate(repo: Path, w: Writer) -> None:
 
 def _record_tools(repo: Path, launcher: str | None, w: Writer) -> None:
     """This machine's tools, for hooks run with a minimal PATH (per clone, in .git/config, never versioned)."""
-    for key, path in (("livedocs.launcher", launcher), ("livedocs.drift", shutil.which("drift"))):
+    for key, path in (("asbuilt.launcher", launcher), ("asbuilt.drift", shutil.which("drift"))):
         if not path:
             continue
         path, now = str(Path(path).absolute()), config(repo, key)

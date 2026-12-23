@@ -131,7 +131,7 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
         current_text = (repo / path).read_text(encoding="utf-8", errors="replace") \
             if _parsed(path) and (repo / path).is_file() else None
         # drift reports a TS symbol missing when it can no longer parse the file (JSX added to a .js
-        # file); if livedocs still finds it there, it is a change to compare, not a broken anchor.
+        # file); if asbuilt still finds it there, it is a change to compare, not a broken anchor.
         lost_by_drift = (code == "symbol_not_found" and "#" in target and ts.is_ts(path)
                          and astdiff.symbol_source(current_text, target.split("#", 1)[1], path=path) is not None)
         if a["result"] != "fresh" and code in drift_io.BROKEN_CODES and not lost_by_drift:

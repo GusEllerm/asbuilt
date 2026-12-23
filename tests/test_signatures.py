@@ -1,9 +1,9 @@
-"""`livedocs signatures`: exported API changes between two versions, and staged / per-commit over git."""
+"""`asbuilt signatures`: exported API changes between two versions, and staged / per-commit over git."""
 
 import json
 import subprocess
 
-from livedocs import cli, signatures as sg
+from asbuilt import cli, signatures as sg
 
 TS = '''\
 // Store API.

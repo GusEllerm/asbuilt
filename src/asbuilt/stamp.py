@@ -1,4 +1,4 @@
-"""`livedocs stamp`: derive anchors from a note's mentions, bind them with drift, record a stamp."""
+"""`asbuilt stamp`: derive anchors from a note's mentions, bind them with drift, record a stamp."""
 
 from __future__ import annotations
 

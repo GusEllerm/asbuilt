@@ -1,8 +1,8 @@
-"""`livedocs new-vault`: scaffold an Obsidian vault for a project and wire livedocs into the repo.
+"""`asbuilt new-vault`: scaffold an Obsidian vault for a project and wire asbuilt into the repo.
 
 Creates the vault (folders, Home, templates, minimal .obsidian/ so Obsidian opens it as a vault),
-.livedocs/config.json with sensible snapshot globs, the git ignore entries Obsidian needs, the gate
-and harness adapter (same as `livedocs init`), and an AGENTS.md block — creating AGENTS.md if the
+.asbuilt/config.json with sensible snapshot globs, the git ignore entries Obsidian needs, the gate
+and harness adapter (same as `asbuilt init`), and an AGENTS.md block — creating AGENTS.md if the
 project has none. With --scaffold-modules it also seeds one empty note per source module, without
 code mentions, so nothing binds until someone writes a claim.
 """
@@ -10,6 +10,7 @@ code mentions, so nothing binds until someone writes a claim.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from . import install
@@ -18,7 +19,7 @@ HOME = """\
 # {name}
 
 This vault is the long-term memory for **{project}**. Agents and people write it as the code takes shape;
-`livedocs` keeps the notes honest: every note that names code in backticks is bound to that code, and a
+`asbuilt` keeps the notes honest: every note that names code in backticks is bound to that code, and a
 commit that changes the code is blocked until the note is updated or acknowledged.
 
 ## Where things go
@@ -33,7 +34,7 @@ commit that changes the code is blocked until the note is updated or acknowledge
 
 ## How to write a note that stays true
 
-- Name code in backticks, by symbol. Those are the claims livedocs checks, and each binds only what it
+- Name code in backticks, by symbol. Those are the claims asbuilt checks, and each binds only what it
   names; prose that names no code is not checked (and is reported as such). In backticks, write:
 
   ```text
@@ -47,7 +48,7 @@ commit that changes the code is blocked until the note is updated or acknowledge
   (over 600 lines) binds only its default export, so name the functions and types you describe.
 - Commit the note; the commit stamps it. There is nothing else to run.
 - When a commit is blocked, the message shows *was / now* for the code that changed and the note lines
-  that mention it. Edit the note and commit again, or `livedocs stamp <note> --ack --reason "…"` if the
+  that mention it. Edit the note and commit again, or `asbuilt stamp <note> --ack --reason "…"` if the
   note is still right.
 - Dated records go in `Sessions/` or are named `Reference/Review …`; they are snapshots and never block.
 
@@ -74,7 +75,7 @@ tags: [module]
 
 SESSION_TEMPLATE = """\
 ---
-livedocs: snapshot
+asbuilt: snapshot
 tags: [session]
 ---
 # {{date}} {{title}}
@@ -102,7 +103,7 @@ tags: [concept]
 FOLDER_NOTE = "# {folder}\n\n{blurb}\n"
 
 FOLDERS = {
-    "Modules": "One note per module or package. Name the code in backticks; livedocs checks it.",
+    "Modules": "One note per module or package. Name the code in backticks; asbuilt checks it.",
     "Concepts": "Ideas that span modules. Name code where you make a claim about it.",
     "Reference": "External facts and dated reviews. Notes named `Review …` are snapshots.",
     "Sessions": "One log per working session. Snapshots: never checked, never block.",
@@ -120,7 +121,7 @@ OBSIDIAN = {
 }
 
 GITIGNORE = """
-# Obsidian per-machine state (livedocs new-vault)
+# Obsidian per-machine state (asbuilt new-vault)
 {vault}/.obsidian/workspace.json
 {vault}/.obsidian/workspace-mobile.json
 {vault}/.trash/
@@ -133,7 +134,7 @@ AGENTS_HEADER = """# Agent instructions
 
 def new_vault(repo: Path, vault_rel: str, *, name: str | None = None, scaffold_modules: bool = False,
               dry: bool = False) -> list[str]:
-    """Create the vault and wire livedocs in. Returns what was written or set (`dry`: what would be)."""
+    """Create the vault and wire asbuilt in. Returns what was written or set (`dry`: what would be)."""
     repo = repo.resolve()
     out = install.Writer(repo, dry)
     vault = repo / vault_rel
@@ -165,7 +166,7 @@ def new_vault(repo: Path, vault_rel: str, *, name: str | None = None, scaffold_m
             if path not in has_symbols and not path.endswith(".py"):
                 continue  # a TS barrel that only re-exports: its symbols are documented where they live
             rel = Path(path)
-            m = __import__("re").search(r"(?:^|/)src/", path)
+            m = re.search(r"(?:^|/)src/", path)
             shown = path[m.end():] if m else path  # drop the leading …/src/ for the note name
             stem = "-".join(Path(shown).with_suffix("").parts)
             # H1 names the file so resolution prefers this module; no backticks, so nothing binds yet.
@@ -175,10 +176,10 @@ def new_vault(repo: Path, vault_rel: str, *, name: str | None = None, scaffold_m
     # .gitignore entries Obsidian needs
     gi = repo / ".gitignore"
     ignored = out.read(gi) or ""
-    if "livedocs new-vault" not in ignored:
+    if not re.search("(asbuilt|livedocs) new-vault", ignored):
         out.write(gi, ignored + ("" if not ignored or ignored.endswith("\n") else "\n") + GITIGNORE.format(vault=vault_rel))
 
-    # livedocs config with the vault's snapshot conventions, then the gate and adapter
+    # asbuilt config with the vault's snapshot conventions, then the gate and adapter
     install.install_config(repo, vault_rel, ("Sessions/*", "Reference/Review *", "Templates/*"), w=out)
     install.install_git(repo, out)
     install.install_gitguardian(repo, vault_rel, w=out)

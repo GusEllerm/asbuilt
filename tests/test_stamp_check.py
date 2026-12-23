@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from livedocs import check as ck, stamp as stp, stamps as st
+from asbuilt import check as ck, stamp as stp, stamps as st
 
 pytestmark = pytest.mark.skipif(shutil.which("drift") is None, reason="drift not installed")
 
@@ -28,7 +28,7 @@ def test_snapshot_notes_bind_nothing_and_never_block(mini_repo):
 
 
 def test_verify_reports_unreconciled_notes(mini_repo):
-    from livedocs import affected as af
+    from asbuilt import affected as af
     repo, vault = mini_repo, "vault"
     stp.stamp(repo, vault, "Modules/a.md", by="test")
     _git(repo, "add", "-A"); _git(repo, "commit", "-qm", "stamps")

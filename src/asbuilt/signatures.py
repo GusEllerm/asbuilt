@@ -1,8 +1,8 @@
-"""`livedocs signatures`: exported API signatures that a commit changes, added or removed.
+"""`asbuilt signatures`: exported API signatures that a commit changes, added or removed.
 
 For a gate that treats a public API change as a decision (Baesian's `api:<qualname>` facts). Compares the
 staged index with HEAD (`--cached`; the empty tree before the first commit) or a commit with its first
-parent (`--rev`). Python and TypeScript/JavaScript/Astro, using the same parsers as the rest of livedocs.
+parent (`--rev`). Python and TypeScript/JavaScript/Astro, using the same parsers as the rest of asbuilt.
 
 Exported:
   Python  names in `__all__` when the module defines it, else names without a leading underscore; public

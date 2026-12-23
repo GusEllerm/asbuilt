@@ -91,7 +91,7 @@ class Symbol:
     @property
     def drift_target(self) -> str:
         # drift binds top-level functions/classes; Python constants can't be fingerprinted by it, so a
-        # constant binds the whole file and livedocs hashes the assignment itself (P24). The same holds
+        # constant binds the whole file and asbuilt hashes the assignment itself (P24). The same holds
         # for everything drift can't fingerprint: TSX/JSX/MJS/Astro, a TS `default`, JSON keys.
         if self.kind == FILE:
             return self.path
@@ -241,7 +241,7 @@ def is_excluded(path: str) -> bool:
 
 
 def code_roots(repo: str | Path) -> tuple[str, ...] | None:
-    """Explicit code roots from .livedocs/config.json (`code_roots`), else None = discover."""
+    """Explicit code roots from .asbuilt/config.json (`code_roots`), else None = discover."""
     roots = config.load(repo).get("code_roots")
     if roots:
         return tuple(r.rstrip("/") + "/" for r in roots)

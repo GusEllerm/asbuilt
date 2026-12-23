@@ -1,4 +1,4 @@
-"""The Claude Code hook commands `livedocs init` writes, run under `sh` with a PATH that lacks livedocs
+"""The Claude Code hook commands `asbuilt init` writes, run under `sh` with a PATH that lacks asbuilt
 (resumed and GUI-launched sessions often have no ~/.local/bin)."""
 
 from __future__ import annotations
@@ -7,14 +7,14 @@ import json
 import subprocess
 from pathlib import Path
 
-from livedocs import install
+from asbuilt import install
 
 BARE_PATH = "/usr/bin:/bin"
 
 
 def _fake(d: Path, body: str) -> Path:
     d.mkdir(parents=True, exist_ok=True)
-    p = d / "livedocs"
+    p = d / "asbuilt"
     p.write_text(f"#!/bin/sh\n{body}\n")
     p.chmod(0o755)
     return p
@@ -43,7 +43,7 @@ def test_home_local_bin_found_off_path(tmp_path):
 
 
 def test_stop_not_found_is_a_user_message_not_context(tmp_path):
-    out = json.loads(_run(_stop(str(tmp_path / "gone" / "livedocs")), tmp_path / "home"))
+    out = json.loads(_run(_stop(str(tmp_path / "gone" / "asbuilt")), tmp_path / "home"))
     # additionalContext on Stop starts a new turn; a missing launcher then loops every reply
     assert set(out) == {"systemMessage"}
     assert "not found" in out["systemMessage"]
@@ -76,7 +76,7 @@ def test_shared_settings_carry_no_machine_path(tmp_path):
     if launcher:
         assert launcher in json.dumps(local)
         assert launcher not in json.dumps(shared)
-    assert "$HOME/.local/bin/livedocs" in json.dumps(shared)
+    assert "$HOME/.local/bin/asbuilt" in json.dumps(shared)
 
 
 def _hook_repo(tmp_path: Path) -> Path:
@@ -96,10 +96,10 @@ def _hook(repo: Path, home: Path) -> subprocess.CompletedProcess:
 def test_pre_commit_finds_the_launcher_recorded_in_git_config(tmp_path):
     repo = _hook_repo(tmp_path)
     exe = _fake(tmp_path / "Tools bin", 'echo ran "$@"; echo "PATH=$PATH"')
-    subprocess.run(["git", "-C", str(repo), "config", "livedocs.launcher", str(exe)], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "asbuilt.launcher", str(exe)], check=True)
     r = _hook(repo, tmp_path / "home")
     assert r.returncode == 0 and r.stdout.startswith("ran hook pre-commit")
-    assert "/opt/homebrew/bin" in r.stdout and "/.local/bin" in r.stdout  # so livedocs can find drift too
+    assert "/opt/homebrew/bin" in r.stdout and "/.local/bin" in r.stdout  # so asbuilt can find drift too
 
 
 def test_pre_commit_falls_back_to_home_local_bin(tmp_path):
@@ -110,7 +110,7 @@ def test_pre_commit_falls_back_to_home_local_bin(tmp_path):
 
 def test_pre_commit_says_what_is_missing(tmp_path):
     r = _hook(_hook_repo(tmp_path), tmp_path / "home")
-    assert r.returncode == 1 and "livedocs.launcher" in r.stderr and "--no-verify" in r.stderr
+    assert r.returncode == 1 and "asbuilt.launcher" in r.stderr and "--no-verify" in r.stderr
 
 
 def test_init_records_this_machines_tools(tmp_path):
@@ -119,7 +119,7 @@ def test_init_records_this_machines_tools(tmp_path):
     cfg = subprocess.run(["git", "-C", str(tmp_path), "config", "--list", "--local"], capture_output=True, text=True).stdout
     assert "core.hookspath=.githooks" in cfg
     if install._launcher():
-        assert "livedocs.launcher=" in cfg
+        assert "asbuilt.launcher=" in cfg
 
 
 # --- never overwrite what init didn't write (P39) ---
@@ -142,7 +142,7 @@ def _conf(repo: Path, key: str) -> str:
 
 
 def test_init_updates_its_own_text_inside_a_shared_hook(tmp_path):
-    from livedocs import githook
+    from asbuilt import githook
     repo = _new_repo(tmp_path)
     hook = repo / ".githooks/pre-commit"
     hook.parent.mkdir()
@@ -156,7 +156,7 @@ def test_init_keeps_a_hook_it_did_not_write(tmp_path):
     repo = _new_repo(tmp_path)
     hook = repo / ".githooks/pre-commit"
     hook.parent.mkdir()
-    for text, active in (("#!/bin/sh\nmake lint\n", False), ('#!/bin/sh\nexec .venv/bin/livedocs hook pre-commit\n', True)):
+    for text, active in (("#!/bin/sh\nmake lint\n", False), ('#!/bin/sh\nexec .venv/bin/asbuilt hook pre-commit\n', True)):
         hook.write_text(text)
         log = "\n".join(_init(repo).log)
         assert hook.read_text() == text
@@ -184,7 +184,7 @@ def test_init_keeps_other_claude_hooks_even_in_the_same_group(tmp_path):
     install.install_claude(repo)
     cmds = [h["command"] for g in json.loads(p.read_text())["hooks"]["Stop"] for h in g["hooks"]]
     assert len(cmds) == 2 and "say done" in cmds and sum("hook stop" in c for c in cmds) == 1
-    own = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": ".venv/bin/livedocs hook stop"}]}]}}
+    own = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": ".venv/bin/asbuilt hook stop"}]}]}}
     p.write_text(json.dumps(own))
     install.install_claude(repo)
     assert json.loads(p.read_text()) == own
@@ -197,14 +197,14 @@ def test_a_working_launcher_is_not_repointed_by_another_worktree(tmp_path, monke
     for launcher, expect in ((venv, venv), (tool, tool), (venv, tool)):  # a virtualenv's yields to a real install
         monkeypatch.setattr(install, "_launcher", lambda: str(launcher))
         install.install_git(repo)
-        assert _conf(repo, "livedocs.launcher") == str(expect)
+        assert _conf(repo, "asbuilt.launcher") == str(expect)
     tool.unlink()
     install.install_git(repo)  # a dead one is replaced
-    assert _conf(repo, "livedocs.launcher") == str(venv)
+    assert _conf(repo, "asbuilt.launcher") == str(venv)
 
 
 def test_a_dry_run_lists_what_a_real_run_does_and_changes_nothing(tmp_path):
-    from livedocs import scaffold
+    from asbuilt import scaffold
     repo = _new_repo(tmp_path)
     tree = lambda: {p.relative_to(repo).as_posix(): p.read_bytes() for p in repo.rglob("*") if p.is_file()}
     before = tree()
@@ -217,7 +217,7 @@ def test_a_dry_run_lists_what_a_real_run_does_and_changes_nothing(tmp_path):
 
 
 def test_a_new_vault_has_no_dangling_names(tmp_path):
-    from livedocs import coverage as cov, scaffold
+    from asbuilt import coverage as cov, scaffold
     repo = _new_repo(tmp_path)
     scaffold.new_vault(repo, "docs/vault")
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)

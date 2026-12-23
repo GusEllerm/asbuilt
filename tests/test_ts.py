@@ -2,7 +2,7 @@
 
 import subprocess
 
-from livedocs import astdiff, gitx, mentions as mn, symbols as sy, ts
+from asbuilt import astdiff, gitx, mentions as mn, symbols as sy, ts
 
 
 def _res(idx, text, note="vault/Modules/util.md", body="# src/lib/util.ts\n"):
@@ -71,7 +71,7 @@ def test_resolution_forms(ts_repo):
 
 
 def test_closures_are_members_of_their_function(tmp_path):
-    from livedocs import ts as t
+    from asbuilt import ts as t
     src = "export function boot() {\n  function probeStep() { return 1 }\n  const onTick = () => probeStep();\n  const n = 3;\n}\n"
     m = t.module("src/boot.ts", src)
     assert {q: d.kind for q, d in m.decls.items()} == {"boot": sy.FUNCTION, "boot.probeStep": sy.LOCAL, "boot.onTick": sy.LOCAL}
@@ -200,7 +200,7 @@ def test_class_shell_for_every_class_form():
 
 
 def test_new_vault_scaffolds_ts_modules(ts_repo):
-    from livedocs import scaffold
+    from asbuilt import scaffold
     written = scaffold.new_vault(ts_repo, "docs/vault", scaffold_modules=True)
     home = (ts_repo / "docs/vault/Home.md").read_text()
     assert "{name}" not in home and "{project}" not in home and "binds the whole file" in home  # rendered
@@ -220,7 +220,7 @@ def test_jsx_text_whitespace_follows_jsx():
 
 
 def test_coverage_says_when_mentions_wait_on_untracked_files(ts_repo):
-    from livedocs import coverage as cov
+    from asbuilt import coverage as cov
     (ts_repo / "src/lib/posts.ts").write_text("export function getLatestPost() { return 1 }\n")  # not `git add`ed
     (ts_repo / "vault/Modules/posts.md").write_text("# src/lib/posts.ts\n\n`getLatestPost()` returns the newest post.\n")
     rows = {r.note: r for r in cov.coverage(ts_repo, "vault")}

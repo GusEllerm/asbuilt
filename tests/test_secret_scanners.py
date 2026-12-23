@@ -3,7 +3,7 @@
 import json
 import re
 
-from livedocs import install, stamps as st
+from asbuilt import install, stamps as st
 
 # The exact line GitGuardian flagged (stamp format v1), trimmed to the relevant binding.
 V1_LINE = json.dumps({
@@ -38,7 +38,7 @@ def test_v2_line_has_no_secret_shape_and_round_trips():
 def test_gitguardian_config_created_and_merged(tmp_path):
     p, changed = install.install_gitguardian(tmp_path, "docs/vault")
     text = p.read_text()
-    assert changed and "version: 2" in text and "'drift.lock'" in text and "'**/.livedocs/stamps.jsonl'" in text
+    assert changed and "version: 2" in text and "'drift.lock'" in text and "'**/.asbuilt/stamps.jsonl'" in text
     assert install.install_gitguardian(tmp_path, "docs/vault") == (p, False)  # idempotent
 
     existing = tmp_path / "other"

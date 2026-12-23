@@ -1,6 +1,6 @@
 # Publish to PyPI on a version tag, via PyPI trusted publishing (no token stored anywhere).
-# One-time setup on PyPI: project livedocs → Publishing → add GitHub publisher
-#   owner GusEllerm, repository vault-drift, workflow publish.yml, environment pypi.
+# One-time setup on PyPI: project asbuilt → Publishing → add GitHub publisher
+#   owner GusEllerm, repository asbuilt, workflow publish.yml, environment pypi.
 # Release: bump `version` in pyproject.toml, commit, `git tag v0.1.1 && git push --tags`.
 name: publish
 on:

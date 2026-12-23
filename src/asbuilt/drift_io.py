@@ -11,6 +11,8 @@ import subprocess
 import tomllib
 from pathlib import Path
 
+from . import names
+
 TIMEOUT = 20
 CHECK_TIMEOUT = 180  # a whole vault: 2,300 bindings cost 31 s of CPU, which a two-core CI machine feels
 _SIG = re.compile(r"sig:([0-9a-f]+)")
@@ -29,22 +31,18 @@ _DIRS = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")  # drift's insta
 
 @functools.cache
 def binary() -> str:
-    """The drift executable: $LIVEDOCS_DRIFT, PATH, this clone's `git config livedocs.drift` (written by
+    """The drift executable: $ASBUILT_DRIFT, PATH, this clone's `git config asbuilt.drift` (written by
     init), then the usual install directories. GUI apps (the Obsidian Git plugin) run hooks with
     PATH=/usr/bin:/bin, where a Homebrew drift is invisible."""
-    env = os.environ.get("LIVEDOCS_DRIFT")
+    env = names.env("DRIFT")
     cands = [env] if env else []
     cands.append(shutil.which("drift"))
-    try:
-        cands.append(subprocess.run(["git", "config", "--get", "livedocs.drift"], capture_output=True,
-                                    text=True, timeout=10).stdout.strip())
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    cands.append(names.git_setting("drift"))
     cands += [str(Path(d).expanduser() / "drift") for d in _DIRS]
     for c in cands:
         if c and os.path.isfile(c) and os.access(c, os.X_OK):
             return c
-    raise DriftMissing("drift not found (PATH, LIVEDOCS_DRIFT, git config livedocs.drift, ~/.local/bin, "
+    raise DriftMissing("drift not found (PATH, ASBUILT_DRIFT, git config asbuilt.drift, ~/.local/bin, "
                        "/opt/homebrew/bin, /usr/local/bin); install it: brew install fiberplane/tap/drift")
 
 

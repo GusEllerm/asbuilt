@@ -1,4 +1,4 @@
-from livedocs import astdiff, stamps as st
+from asbuilt import astdiff, stamps as st
 
 
 def test_note_hash_ignores_frontmatter_crlf_and_trailing_ws_but_not_depends_on():

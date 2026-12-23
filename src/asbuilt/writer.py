@@ -44,6 +44,28 @@ class Writer:
             path.chmod(path.stat().st_mode | 0o111)
         return True
 
+    def move(self, src: Path, dst: Path) -> None:
+        """Move a folder's files, in git's index too where git tracks them. A file already at the
+        destination stays, and so does the source's copy of it."""
+        self.log.append(f"move {self.rel(src)}/ to {self.rel(dst)}/")
+        for f in sorted(p for p in src.rglob("*") if p.is_file()):
+            to = dst / f.relative_to(src)
+            if to.exists():
+                continue
+            if self.dry:
+                self._pending[to] = f.read_text(encoding="utf-8", errors="replace")
+                continue
+            to.parent.mkdir(parents=True, exist_ok=True)
+            moved = subprocess.run(["git", "-C", str(self.repo), "mv", str(f), str(to)], capture_output=True)
+            if moved.returncode != 0:  # not tracked
+                f.rename(to)
+        if not self.dry:
+            for d in sorted((p for p in src.rglob("*") if p.is_dir()), reverse=True):
+                if not any(d.iterdir()):
+                    d.rmdir()
+            if src.is_dir() and not any(src.iterdir()):
+                src.rmdir()
+
     def git_config(self, key: str, value: str) -> None:
         self.log.append(f"set git config {key} = {value}")
         if not self.dry:
