@@ -88,6 +88,7 @@ How each proposal was built, and what was decided on the way: [[Decision Log#Whe
 - **A move that arrives by a merge leaves `<vault>/.livedocs/cache/` behind,** and nothing ignores it any more, because the `.gitignore` in it moved: `git add -A` would commit the gate's log. Moved by hand in the nine. `asbuilt` should take the log along the first time it runs in such a checkout.
 - **`init` looks for `.livedocs/` with a slash,** so it missed code that names the folder as `".livedocs"` (an unpublished project's validator).
 - **livedocs 0.2.2's hook passes without checking anything in a moved project.** A clone with an old tool needs to hear about it; nothing in the moved project can make 0.2.2 say so except a hook that calls `asbuilt`, which `init` writes.
+- **Every bump of a pinned action asks about each note that names the workflow file.** On the website one Dependabot PR, changing only `uses:` lines, makes `verify` fail on four notes, and its deploys wait for `verify`. `ack` without notes could count a change of versions alone as one that can't have made a note wrong. It showed only once the move had stamped those notes afresh: on `main` they are `unknown`, and pass.
 - Asked for by the private service's agent: `verify` gives the reason for each `unknown`; `compact` says when it drops the last stamp of a note that is gone; the release notes say that 0.2.2 called notes `unknown`, and passed, when their code had changed.
 
 ## Decisions
