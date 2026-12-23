@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from . import astdiff
-from .check import BROKEN, CHANGED, FRESH, UNKNOWN, Report
+from .check import BROKEN, CHANGED, FRESH, NO_STAMP, UNKNOWN, Report
 
 RULE = "The code decides what the system does; where this note disagrees about that, the code is right."
 
@@ -21,6 +21,10 @@ def render(r: Report, max_chars: int = 1500, show_warnings: bool = True, max_war
         return f'asbuilt: "{name}" is FRESH (verified {r.stamp.stamped[:10] if r.stamp else "?"}).' + warn
     if r.state == UNKNOWN:
         return f'asbuilt: "{name}" is UNVERIFIED ({"; ".join(r.reasons)}). Treat it as possibly out of date.' + warn
+    if NO_STAMP in r.reasons:
+        return (f'asbuilt: "{name}" is bound to code in drift.lock, but its stamp is missing, so nothing says what it was last '
+                "checked against (a merge conflict settled for one side does this). Restore its line in stamps.jsonl from git, "
+                "or read the note against the code and stamp it.")
     head = f'asbuilt: "{name}" is {r.state.upper()} since last verified ({r.stamp.stamped[:10] if r.stamp else "?"}).\n{RULE}'
     body: list[str] = []
     findings = r.findings
@@ -32,7 +36,7 @@ def render(r: Report, max_chars: int = 1500, show_warnings: bool = True, max_war
         if f.kind == "anchor-missing":
             body.append(f"{f.target}: no longer found ({f.detail}). {loc}")
         elif f.kind == "file":
-            body.append(f"{f.path}: file changed since {f.base_commit[:7] if f.base_commit else '?'}. {loc}")
+            body.append(f"{f.path}: file changed since {f.base_commit[:7] if f.base_commit else 'it was stamped'}. {loc}")
         elif f.kind == astdiff.UNCHANGED:
             body.append(f"{f.path}#{f.qualname}: {f.detail or 'unchanged'}. {loc}")
         elif f.kind == "moved":
@@ -46,7 +50,7 @@ def render(r: Report, max_chars: int = 1500, show_warnings: bool = True, max_war
         elif f.kind == "arrived":
             body.append(f"{f.target}: exists now, and the note says something isn't there until {f.detail} does. {loc}")
         elif f.kind == "unknown-base":
-            body.append(f"{f.path}#{f.qualname}: changed (stamp not yet committed, so no 'was' available)\n  now: {astdiff.first_line(f.now)}\n{loc}")
+            body.append(f"{f.path}#{f.qualname}: changed since its stamp (this clone's history doesn't have the code as it was then)\n  now: {astdiff.first_line(f.now)}\n{loc}")
         else:
             was, now = astdiff.first_line(f.was), astdiff.first_line(f.now)
             line = f"{f.path}#{f.qualname}: {f.kind} changed"

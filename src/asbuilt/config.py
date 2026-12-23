@@ -6,6 +6,8 @@ import fnmatch
 import json
 import os
 import re
+import sys
+import unicodedata
 from pathlib import Path
 
 from . import names
@@ -35,7 +37,25 @@ def vault_path(repo: str | Path, vault: str) -> str:
     rel = os.path.relpath(os.path.realpath(path), root) if os.path.isabs(path) else os.path.normpath(path)
     if rel == os.curdir or rel.split(os.sep)[0] == os.pardir:
         raise ConfigError(f"the vault has to be a folder inside the repository, not {vault!r}")
-    return Path(rel).as_posix()
+    return _on_disk(root, Path(rel).parts)
+
+
+def _on_disk(root: str, parts: tuple[str, ...]) -> str:
+    """The path as the folders are really called. macOS finds `docs/Vault` when the folder is `docs/vault`,
+    and `Café` in either Unicode form; git has one spelling, and a link's target rather than the link."""
+    here = os.path.join(root, *parts)
+    if not os.path.isdir(here):
+        return Path(*parts).as_posix()  # not made yet
+    real = os.path.relpath(os.path.realpath(here), root)
+    parts = Path(real).parts if real.split(os.sep)[0] != os.pardir else parts
+    out, at = [], root
+    for part in parts:
+        names = os.listdir(at)
+        if part not in names:
+            part = next((n for n in names if os.path.samefile(os.path.join(at, n), os.path.join(at, part))), part)
+        out.append(unicodedata.normalize("NFC", part) if sys.platform == "darwin" else part)  # as git on macOS
+        at = os.path.join(at, part)
+    return Path(*out).as_posix()
 
 
 def ignored(repo: str | Path, path: str, cfg: dict | None = None) -> bool:

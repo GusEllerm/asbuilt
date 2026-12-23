@@ -15,6 +15,7 @@ from . import astdiff, config, configkeys, drift_io, gitx, stamps as st, ts
 FRESH, CHANGED, BROKEN, UNKNOWN, SNAPSHOT = "fresh", "changed", "broken", "unknown", "snapshot"
 EDITED = "edited-since-stamp"  # UNKNOWN: the note's text is not what its stamp vouched for
 CHECKER_ERROR = "checker-error"  # UNKNOWN: drift is missing or failed, so nothing was checked
+NO_STAMP = "stamp-missing"  # CHANGED: drift.lock binds the note, but nothing says what it was checked against
 
 
 @dataclass
@@ -95,16 +96,19 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
 
     note_stamps = st.for_note(all_stamps if all_stamps is not None else st.load(vault), note)
     latest = st.latest(note_stamps)
-    if config.is_snapshot(git_repo, note, text) or (latest is not None and latest.snapshot):
+    if config.is_snapshot(git_repo, note, text):
         return Report(note, SNAPSHOT, ["dated record; not checked against code"], stamp=latest)
-    if not note_stamps:
-        return Report(note, UNKNOWN, ["never-stamped"])
     lock = drift_io.lock(repo)
-    ours = [s for s in note_stamps if s.note_hash == current]
-    edited = not ours
+    if not note_stamps:
+        if any(d == doc for d, _ in lock):  # a merge conflict settled for one side drops the other's stamps
+            return Report(note, CHANGED, [NO_STAMP])
+        return Report(note, UNKNOWN, ["never-stamped"])
+    if latest.snapshot:
+        return Report(note, UNKNOWN, ["it was a dated record when it was stamped, and no longer is"], stamp=latest)
+    edited = not any(s.note_hash == current for s in note_stamps)
     if edited and not compare_edited:
         return Report(note, UNKNOWN, [EDITED], stamp=latest)
-    stamp, odd = st.vouched(ours or note_stamps, lock, doc)
+    stamp, odd = st.vouched(note_stamps, current, lock, doc, functools.partial(_fits, repo))
     if not callable(idx):
         idx = functools.cache(lambda given=idx: given or _index(repo))
     arrived = _arrived(repo, doc, text, stamp, idx)
@@ -133,13 +137,14 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
         if cfg.get("ignore_paths") and config.ignored(git_repo, path, cfg):
             continue  # declared out of scope after this stamp was made: takes effect without re-stamping
         lines = _note_lines(text, stamp.mentions.get(target, []))
-        if edited and not lines:
-            continue  # the edit removed the mention
+        if not lines and (edited or stamp.mentions.get(target)):
+            continue  # an edit removed the mention
         if a is None and (doc, target) in lock:
             state = _worse(state, UNKNOWN)
             reasons.append(f"anchor-not-in-drift-output: {target}")
             continue
-        a = a or _look(repo, target)  # drift.lock lost the binding: look for the code ourselves
+        if a is None or target in odd:  # drift.lock lost the binding, or has another: compare with the stamp's
+            a = _look(repo, target, binding.sig)
         code = (a.get("reason") or {}).get("code")
         # Only code and config files are read as text: a note may bind an image, which has no text.
         current_text = (repo / path).read_text(encoding="utf-8", errors="replace") \
@@ -182,7 +187,7 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
                                if not astdiff.member_matches(h, current_text, q, path=path)]
         if by_key and not changed_members:
             continue  # another key changed
-        if a["result"] != "fresh" or target in odd or deco_now != binding.deco or changed_members:
+        if a["result"] != "fresh" or deco_now != binding.deco or changed_members:
             if binding.members and not changed_members:
                 refined.append(target)
                 if refine:
@@ -203,11 +208,28 @@ def _index(repo: Path):
     return sy.index(repo, "WORKTREE")
 
 
-def _look(repo: Path, target: str) -> dict:
-    """What `drift check` would say of a target that is missing from drift.lock."""
+def _fits(repo: Path, target: str, b: st.Binding) -> int:
+    """How well the code is what this binding was made from: 2 exactly, 1 in every member the note names,
+    0 not. drift's fingerprint leaves out decorators, so it can't tell alone."""
+    path, _, top = target.partition("#")
+    if not (repo / path).is_file():
+        return 0
+    content = (repo / path).read_bytes()
+    if _parsed(path):
+        src = content.decode("utf-8", "replace")
+        if top and astdiff.decorator_hash(src, top, path=path) != b.deco \
+                or not all(astdiff.member_matches(h, src, q, path=path) for q, h in b.members.items()):
+            return 0
+    return 2 if drift_io.fingerprint(target, content) == b.sig else 1 if b.members else 0
+
+
+def _look(repo: Path, target: str, sig: str) -> dict:
+    """What `drift check` would say of a target if drift.lock had this fingerprint for it."""
     path, _, symbol = target.partition("#")
     if not (repo / path).is_file():
         return {"result": "stale", "reason": {"code": "file_not_found"}}
+    if drift_io.fingerprint(target, (repo / path).read_bytes()) == sig:
+        return {"result": "fresh"}
     src = (repo / path).read_text(encoding="utf-8", errors="replace") if symbol else ""
     gone = symbol and astdiff.parses(src, path=path) and astdiff.symbol_source(src, symbol, path=path) is None
     return {"result": "stale", "reason": {"code": "symbol_not_found" if gone else None}}
@@ -277,8 +299,6 @@ MECHANICAL_KINDS = frozenset({astdiff.UNCHANGED, astdiff.COMMENT_ONLY, "moved"})
 
 def _file_finding(target, path, was_src, now_src, lines, base) -> Finding:
     """A whole-file anchor's finding: comment/format-only across the whole TS module is benign."""
-    if was_src is not None and was_src == now_src:
-        return Finding(target, path, "", astdiff.UNCHANGED, None, None, lines, base, "the file is what the stamp covers")
     if ts.is_ts(path) and was_src is not None and now_src is not None:
         a, b = ts.file_hash(path, was_src), ts.file_hash(path, now_src)
         if a is not None and a == b:
@@ -320,15 +340,30 @@ def _worse(a: str, b: str) -> str:
     return a if order[a] >= order[b] else b
 
 
+def _stamped_source(git_repo: Path, doc: str, target: str, binding: st.Binding) -> tuple[str | None, str | None]:
+    """The file as it was when the binding was made, and the commit that has it; (None, None) if this clone's
+    history doesn't. The commit that brought the binding in is only a candidate: after a merge, a rebase or
+    a squash, and in a shallow clone always, it holds later changes as well, and comparing with those made
+    a real change look like none (until 0.2.3)."""
+    path = target.split("#", 1)[0]
+    try:
+        for base in gitx.diff_bases(git_repo, doc, target, binding.sig):
+            raw = gitx.blob_bytes(git_repo, base, path)
+            if raw is None or drift_io.fingerprint(target, raw) != binding.sig:
+                continue
+            src = raw.decode("utf-8", "replace")
+            if all(astdiff.member_matches(h, src, q, path=path) for q, h in binding.members.items() if ":" in h):
+                return base, src
+    except gitx.GitError:
+        pass
+    return None, None
+
+
 def _findings_for(repo: Path, doc: str, target: str, binding: st.Binding, text: str, stamp: st.Stamp,
                   now_src: str | None, git_repo: Path | None = None) -> list[Finding]:
     git_repo = git_repo or repo
     path = target.split("#", 1)[0]
-    try:
-        base = gitx.diff_base(git_repo, doc, target, binding.sig)
-    except gitx.GitError:
-        base = None
-    was_src = gitx.blob_at(git_repo, base, path) if base else None
+    base, was_src = _stamped_source(git_repo, doc, target, binding)
     lines = _note_lines(text, stamp.mentions.get(target, []))
     quals = binding.qualnames or ([target.split("#", 1)[1]] if "#" in target else [])
     if "#" not in target and _by_key(path, stamp.mentions.get(target, []), config.load(git_repo)):
@@ -352,10 +387,10 @@ def _findings_for(repo: Path, doc: str, target: str, binding: st.Binding, text: 
             ch = astdiff.Change(astdiff.UNCHANGED, sx(was_src, q) if was_src else None, sx(now_src, q))
         elif was_src is not None:
             ch = astdiff.classify(was_src, now_src, q, path=path)
-            if ch.kind == astdiff.UNCHANGED and ":" in binding.members.get(q, ""):
-                # The member hash (current scheme) says this changed; equal source text must not overrule
-                # it, or the gate would ack a real change as benign. 0.1's bare Python hashes, which have
-                # no scheme to say what they cover, are left to the text comparison.
+            if ch.kind in (astdiff.UNCHANGED, astdiff.COMMENT_ONLY) and ":" in binding.members.get(q, ""):
+                # The member hash (current scheme) says this changed; the source text must not overrule it,
+                # or the gate would ack a real change as benign. 0.1's bare Python hashes, which have no
+                # scheme to say what they cover, are left to the text comparison.
                 ch = astdiff.Change(astdiff.BODY, ch.was, ch.now)
         else:
             ch = astdiff.Change("unknown-base", None, sx(now_src, q))
