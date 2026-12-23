@@ -8,6 +8,7 @@ stamps file is re-staged. UNKNOWN never blocks.
 
 from __future__ import annotations
 
+import shlex
 import shutil
 import subprocess
 import sys
@@ -40,10 +41,14 @@ def _stamp_staged_notes(repo: Path, snap: Path, vault_rel: str, staged: list[str
         return []
     all_stamps = st.load(snap / vault_rel)
     done: list[str] = []
+    gone = 0  # deleted or renamed notes whose stamps and bindings were dropped
     idx = None  # one symbol index of the staged tree for every note stamped here
     for note in notes:
         p = snap / vault_rel / note
-        if not p.exists():  # deleted note
+        if not p.exists():  # deleted, or renamed: the new name is stamped as its own note
+            if all_stamps.for_note(note):
+                stp.forget(snap, vault_rel, note)
+                gone += 1
             continue
         latest = st.latest(st.for_note(all_stamps, note))
         if latest is not None and latest.note_hash == st.note_hash(p.read_text(encoding="utf-8")):
@@ -54,7 +59,7 @@ def _stamp_staged_notes(repo: Path, snap: Path, vault_rel: str, staged: list[str
             done.append(note)
         except stp.StampError:
             continue
-    if done:
+    if done or gone:
         for rel in ("drift.lock", f"{vault_rel}/{st.STAMPS_REL}"):
             src = snap / rel
             if src.exists():
@@ -143,10 +148,10 @@ def main() -> int:
             for r in blocking:
                 print(render.render(r, max_chars=1200, show_warnings=False))
                 print()
-            print("Reconcile each, then commit again:")
-            print("  edit the note, then:  livedocs stamp <note>            (update)")
-            print("  or, if it is still right: livedocs stamp <note> --ack --reason '<why>'")
-            print("Then: git add drift.lock", stamps_rel)
+            print("Edit each note that is now wrong and `git add` it: the commit stamps it. For one that is still right:")
+            for r in blocking:
+                print(f"  livedocs stamp {shlex.quote(r.note)} --ack --reason '<why>'")
+            print(f"Then: git add drift.lock {shlex.quote(stamps_rel)}, and commit again.")
             return 1
         finally:
             shutil.rmtree(snap, ignore_errors=True)

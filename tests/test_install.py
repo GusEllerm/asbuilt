@@ -120,3 +120,105 @@ def test_init_records_this_machines_tools(tmp_path):
     assert "core.hookspath=.githooks" in cfg
     if install._launcher():
         assert "livedocs.launcher=" in cfg
+
+
+# --- never overwrite what init didn't write (P39) ---
+
+def _init(repo: Path, **kw) -> install.Writer:
+    w = install.Writer(repo, **kw)
+    install.install_config(repo, "vault", w=w)
+    install.install_git(repo, w)
+    install.install_claude(repo, w=w)
+    return w
+
+
+def _new_repo(tmp_path: Path) -> Path:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    return tmp_path
+
+
+def _conf(repo: Path, key: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), "config", "--local", "--get", key], capture_output=True, text=True).stdout.strip()
+
+
+def test_init_updates_its_own_text_inside_a_shared_hook(tmp_path):
+    from livedocs import githook
+    repo = _new_repo(tmp_path)
+    hook = repo / ".githooks/pre-commit"
+    hook.parent.mkdir()
+    before, after = "#!/bin/sh\n# >>> other >>>\nother-tool check || exit $?\n# <<< other <<<\n", "# the end\n"
+    hook.write_text(before + githook._EARLIER[0] + after)
+    _init(repo)
+    assert hook.read_text() == before + install.PRE_COMMIT.removeprefix("#!/bin/sh\n") + after
+
+
+def test_init_keeps_a_hook_it_did_not_write(tmp_path):
+    repo = _new_repo(tmp_path)
+    hook = repo / ".githooks/pre-commit"
+    hook.parent.mkdir()
+    for text, active in (("#!/bin/sh\nmake lint\n", False), ('#!/bin/sh\nexec .venv/bin/livedocs hook pre-commit\n', True)):
+        hook.write_text(text)
+        log = "\n".join(_init(repo).log)
+        assert hook.read_text() == text
+        assert ("NOT ACTIVE" in log) is not active and "keep .githooks/pre-commit" in log
+
+
+def test_init_leaves_an_active_hooks_folder_in_charge(tmp_path):
+    repo = _new_repo(tmp_path)
+    lfs = repo / ".git/hooks/pre-push"
+    lfs.parent.mkdir(exist_ok=True)
+    lfs.write_text("#!/bin/sh\ngit lfs pre-push\n"); lfs.chmod(0o755)
+    log = "\n".join(_init(repo).log)
+    assert _conf(repo, "core.hooksPath") == "" and "pre-push" in log and "NOT ACTIVE" in log
+    subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", ".husky"], check=True)
+    log = "\n".join(_init(repo).log)
+    assert _conf(repo, "core.hooksPath") == ".husky" and "NOT ACTIVE" in log
+
+
+def test_init_keeps_other_claude_hooks_even_in_the_same_group(tmp_path):
+    repo = _new_repo(tmp_path)
+    p = install.install_claude(repo)
+    cfg = json.loads(p.read_text())
+    cfg["hooks"]["Stop"][0]["hooks"].append({"type": "command", "command": "say done"})
+    p.write_text(json.dumps(cfg))
+    install.install_claude(repo)
+    cmds = [h["command"] for g in json.loads(p.read_text())["hooks"]["Stop"] for h in g["hooks"]]
+    assert len(cmds) == 2 and "say done" in cmds and sum("hook stop" in c for c in cmds) == 1
+    own = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": ".venv/bin/livedocs hook stop"}]}]}}
+    p.write_text(json.dumps(own))
+    install.install_claude(repo)
+    assert json.loads(p.read_text()) == own
+
+
+def test_a_working_launcher_is_not_repointed_by_another_worktree(tmp_path, monkeypatch):
+    repo = _new_repo(tmp_path / "repo")
+    tool = _fake(tmp_path / "tools", "true")
+    venv = _fake(tmp_path / "wt" / ".venv" / "bin", "true")
+    for launcher, expect in ((venv, venv), (tool, tool), (venv, tool)):  # a virtualenv's yields to a real install
+        monkeypatch.setattr(install, "_launcher", lambda: str(launcher))
+        install.install_git(repo)
+        assert _conf(repo, "livedocs.launcher") == str(expect)
+    tool.unlink()
+    install.install_git(repo)  # a dead one is replaced
+    assert _conf(repo, "livedocs.launcher") == str(venv)
+
+
+def test_a_dry_run_lists_what_a_real_run_does_and_changes_nothing(tmp_path):
+    from livedocs import scaffold
+    repo = _new_repo(tmp_path)
+    tree = lambda: {p.relative_to(repo).as_posix(): p.read_bytes() for p in repo.rglob("*") if p.is_file()}
+    before = tree()
+    said = scaffold.new_vault(repo, "docs/vault", dry=True)
+    assert tree() == before
+    assert scaffold.new_vault(repo, "docs/vault") == said
+    made = {l.removeprefix("create ") for l in said if l.startswith("create ")}
+    assert made == {f for f in set(tree()) - set(before) if not f.startswith(".git/")}
+    assert scaffold.new_vault(repo, "docs/vault") == []  # and a second run has nothing to do
+
+
+def test_a_new_vault_has_no_dangling_names(tmp_path):
+    from livedocs import coverage as cov, scaffold
+    repo = _new_repo(tmp_path)
+    scaffold.new_vault(repo, "docs/vault")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    assert [r.note for r in cov.coverage(repo, "docs/vault") if r.dangling] == []

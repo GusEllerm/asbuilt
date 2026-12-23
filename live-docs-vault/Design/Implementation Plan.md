@@ -45,7 +45,7 @@ live-docs/                      (repo GusEllerm/vault-drift)
     mentions.py                 backtick spans → Mention(text, line, kind)
     symbols.py                  ast symbol index at a git ref; resolution rules
     drift_io.py                 drift subprocess wrapper; drift.lock reader
-    stamps.py                   .livedocs/stamps.jsonl (append-only); note hash; freshness rule
+    stamps.py                   .livedocs/stamps.jsonl (one stamp per note since 0.2.3); note hash; freshness rule
     gitx.py                     blobs at refs; diff base; first-parent walk; index snapshot
     astdiff.py                  symbol source at two blobs; signature/decorator/body/comment classification
     check.py                    state machine + findings
@@ -82,7 +82,7 @@ A documented repo gains: `drift.lock` (drift's), `<vault>/.livedocs/stamps.jsonl
 - 20 s timeouts; failures raise `DriftError` → `unknown(checker-error)`.
 
 ### 4.4 `stamps.py`
-- `<vault>/.livedocs/stamps.jsonl`, append-only:
+- `<vault>/.livedocs/stamps.jsonl` (append-only until 0.2.3, one stamp per note since):
   ```json
   {"note":"Modules/server.md","note_hash":"sha256:…","bindings":{"src/hpc_bridge/server.py#_connect_facility":{"sig":"656b9cc0…","deco":"ab12…"}},"mentions":{"src/hpc_bridge/server.py#_connect_facility":["_connect_facility"]},"unresolved":["Executor","Client"],"stamped":"…","by":"history|claude-code:<sid>|human","verdict":"initial|update|ack","reason":""}
   ```

@@ -4,7 +4,7 @@ status: active
 authority: specifies
 summary: "Every project decision, with date, who made it (user or agent), and status (accepted, proposed, contested or superseded)."
 created: 2026-09-21
-updated: 2026-12-22
+updated: 2026-12-23
 reviewed: 2026-10-24
 tags: [live-docs, decisions]
 ---
@@ -94,7 +94,7 @@ From [[TypeScript Support]], built on 2026-10-23 for the personal-website reques
 | P34 | 2026-10-23 | **`ignore_paths` config** (globs): nothing in them is indexed or bound, checks skip existing bindings to them, and a commit touching only such paths passes the gate untouched (site content committed from Obsidian). | [[2026-10-23 TypeScript Support]] |
 | P35 | 2026-10-23 | **The gate runs nothing for a commit that touches no note and no bound file, and blocks with a clear message when drift is genuinely missing** (before, a missing drift silently stamped notes unbound). Hooks find `livedocs` and `drift` under a GUI app's minimal PATH via the clone's git config (`livedocs.launcher`, `livedocs.drift`, recorded by `init`) and the usual install directories. | [[2026-10-23 TypeScript Support]] |
 | P36 | 2026-10-23 | **`livedocs signatures`**: the exported API a commit changes, adds or removes (staged or `--rev`), as JSON, for gates that treat API changes as decisions. Built at the Baesian session's request, which relayed the user's approval (Baesian's D56; not confirmed in this session). Adjacent to livedocs' scope (it reuses the parsers, not the notes). | [[2026-10-23 TypeScript Support]] |
-| P32 | 2026-10-23 | **Member hashes carry their scheme** (`py2:`, `ts1:`, `json1:`; bare = 0.1 Python), each compared with the function that made it. `py2` is stable across CPython minors (0.1's was not: CI on 3.12 failed stamps made on 3.13). The TS grammar is pinned exactly; upgrading it is a new scheme. | §2 |
+| P32 | 2026-10-23 | **Member hashes carry their scheme** (`py2:`, `ts1:`, `json1:`; bare = 0.1 Python), each compared with the function that made it. `py2` is stable across CPython minors (0.1's was not: CI on 3.12 failed stamps made on 3.13). *(Not on 3.15 until 0.2.3: P38.)* The TS grammar is pinned exactly; upgrading it is a new scheme. | §2 |
 
 ## Proposed: roadmap (awaiting user review)
 
@@ -143,6 +143,9 @@ Agent-written, checked against the code at 0.1.4. **Nothing here changes a propo
 | P24 | Yes. | — |
 | P25 | Yes. | — |
 | P26–P32 | Built in 0.2.0 (branch `ts-support`). | — |
+| P37 | Built for 0.2.3. One stamp per note; the time in the stamp, not its place in the file, decides which is newest, so a union merge can't bring an old one back. `livedocs compact` trims an existing file: 52.4 MB to 0.4 MB and 24.0 MB to 0.7 MB on copies of two adopters, with no existing note's state changed and 0.2.2 still able to read it. The merge rule sits in `<vault>/.livedocs/.gitattributes`. | D25 |
+| P38 | Built for 0.2.3, and better than proposed: hashes made on 3.15 by 0.2.0–0.2.2 are still recognised, so nothing needs re-stamping. 1,268 symbols from six projects hash alike on 3.12–3.15; CI runs all four. | D25 |
+| P39 | Built for 0.2.3, all of it. Also found and fixed: renaming a file that a note names passed the gate; `verify` passed when drift was missing; stamps of deleted and renamed notes were kept for ever. | D25 |
 
 ## Contested: resolved
 

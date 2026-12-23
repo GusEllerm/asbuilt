@@ -67,7 +67,7 @@ def test_module_paths_bind_small_files_whole(ts_repo):
         assert "src/lib/util.ts" not in b and set(b["src/components/Footer.tsx"].qualnames) == footer, mode
 
 
-def test_benign_and_real_changes(ts_repo):
+def test_a_benign_change_and_a_real_one(ts_repo):
     _stamp_all(ts_repo)
     for n in ("Modules/util.md", "Modules/components.md", "Concepts/deploy.md"):
         assert ck.check(ts_repo, V, n).state == ck.FRESH, n
@@ -86,16 +86,20 @@ def test_benign_and_real_changes(ts_repo):
     assert rep.state == ck.CHANGED and not ck.mechanically_benign(rep)
     f = next(f for f in rep.findings if f.qualname == "add")
     assert f.kind == "body" and "a + b" in f.was and "a - b" in f.now and f.note_lines == [3]
-    _git(ts_repo, "checkout", "--", ".")
 
+
+def test_a_jsx_comment_is_benign_and_its_text_is_not(ts_repo):
+    _stamp_all(ts_repo)
     # JSX: a comment is benign, a text change is not; the whole-file anchor narrows to the component.
     _edit(ts_repo, "src/components/Header.tsx", "{title} don't", "{title}{/* why */} don't")
     assert ck.mechanically_benign(ck.check(ts_repo, V, "Modules/components.md"))
     _edit(ts_repo, "src/components/Header.tsx", "don't", "do not")
     rep = ck.check(ts_repo, V, "Modules/components.md")
     assert not ck.mechanically_benign(rep) and {(f.qualname, f.kind) for f in rep.findings} >= {("Header", "body")}
-    _git(ts_repo, "checkout", "--", ".")
 
+
+def test_astro_templates_and_props(ts_repo):
+    _stamp_all(ts_repo)
     # Astro: a template comment is benign; a template change is not (it is outside the frontmatter, and
     # once slipped through as "unchanged"); a Props change is a signature change of the component.
     _edit(ts_repo, "src/components/ProjectCard.astro", "<!-- a card -->", "<!-- card -->")
@@ -109,15 +113,16 @@ def test_benign_and_real_changes(ts_repo):
     _edit(ts_repo, "src/components/ProjectCard.astro", "title: string;", "title: string;\n  href: string;")
     rep = ck.check(ts_repo, V, "Modules/components.md")
     assert ("default", "signature") in {(f.qualname, f.kind) for f in rep.findings}
-    _git(ts_repo, "checkout", "--", ".")
 
+
+def test_only_the_named_config_key_counts(ts_repo):
+    _stamp_all(ts_repo)
     # Config keys: a sibling key or a comment is benign; the mentioned key's value is not.
     _edit(ts_repo, "wrangler.jsonc", '"404-page"', '"none"')
     assert ck.mechanically_benign(ck.check(ts_repo, V, "Concepts/deploy.md"))
     _edit(ts_repo, "wrangler.jsonc", "./dist", "./build")
     rep = ck.check(ts_repo, V, "Concepts/deploy.md")
     assert not ck.mechanically_benign(rep) and ("assets.directory", "body") in {(f.qualname, f.kind) for f in rep.findings}
-    _git(ts_repo, "checkout", "--", ".")
 
 
 def test_renamed_component_file_is_a_move(ts_repo):
@@ -238,15 +243,14 @@ def test_rebind_replaces_whole_file_anchors_and_drops_orphans(ts_repo):
     assert ("vault/Modules/util.md", "src/lib/util.ts") in drift_io.lock(ts_repo)
     cfg.write_text('{"vault": "vault", "path_anchors": "default-export"}\n')  # a rule under which it doesn't
     _git(ts_repo, "add", "-A"); _git(ts_repo, "commit", "-qm", "old-style stamps")
-    done, skipped = stp.rebind(ts_repo, V, reason="rebind")
-    assert done == ["Modules/util.md"] and skipped == []
+    assert stp.rebind(ts_repo, V, reason="rebind") == (["Modules/util.md"], [], 0)
     lock = drift_io.lock(ts_repo)
     assert ("vault/Modules/util.md", "src/lib/util.ts") not in lock  # orphan unlinked
     assert ("vault/Modules/util.md", "src/lib/util.ts#add") in lock
     latest = st.latest(st.for_note(st.load(ts_repo / V), "Modules/util.md"))
     assert latest.verdict == st.ACK and latest.reason == "rebind" and "src/lib/util.ts" not in latest.bindings
     (ts_repo / "vault/Modules/util.md").write_text("# src/lib/util.ts\n\nNow only `mul`.\n")  # edited: left for its commit
-    assert stp.rebind(ts_repo, V, reason="rebind") == ([], ["Modules/util.md"])
+    assert stp.rebind(ts_repo, V, reason="rebind") == ([], ["Modules/util.md"], 0)
 
 
 def test_a_move_is_benign_unless_the_note_names_the_old_file(ts_repo):

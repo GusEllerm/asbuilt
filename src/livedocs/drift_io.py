@@ -12,6 +12,7 @@ import tomllib
 from pathlib import Path
 
 TIMEOUT = 20
+CHECK_TIMEOUT = 180  # a whole vault: 2,300 bindings cost 31 s of CPU, which a two-core CI machine feels
 _SIG = re.compile(r"sig:([0-9a-f]+)")
 
 
@@ -47,9 +48,9 @@ def binary() -> str:
                        "/opt/homebrew/bin, /usr/local/bin); install it: brew install fiberplane/tap/drift")
 
 
-def _run(repo: str | Path, *args: str) -> subprocess.CompletedProcess[str]:
+def _run(repo: str | Path, *args: str, timeout: int = TIMEOUT) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run([binary(), *args], cwd=str(repo), capture_output=True, text=True, timeout=TIMEOUT)
+        return subprocess.run([binary(), *args], cwd=str(repo), capture_output=True, text=True, timeout=timeout)
     except FileNotFoundError as e:
         raise DriftMissing("drift binary not found") from e
     except subprocess.TimeoutExpired as e:
@@ -76,7 +77,7 @@ def unlink(repo: str | Path, doc: str, target: str) -> None:
 
 
 def check_json(repo: str | Path) -> dict:
-    p = _run(repo, "check", "--format", "json")
+    p = _run(repo, "check", "--format", "json", timeout=CHECK_TIMEOUT)
     try:
         return json.loads(p.stdout)
     except json.JSONDecodeError as e:

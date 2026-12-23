@@ -38,10 +38,10 @@ def cmd_survey(args: argparse.Namespace) -> int:
         if args.verbose:
             for r in res:
                 print(f"{rel}:{r.mention.line}\t{r.status}\t{r.mention.raw!r}\t{r.rule}\t{','.join(r.targets)}")
-    print(f"{'note':60} {'ment':>5} {'res':>4} {'sup':>4} {'const':>5} {'unres':>5} {'targets':>7}")
+    print(f"{'ment':>5} {'res':>4} {'sup':>4} {'const':>5} {'unres':>5} {'targets':>7}  note")
     for rel, c, _ in rows:
-        print(f"{rel[-60:]:60} {c['mentions']:5} {c[sy.RESOLVED]:4} {c[sy.SUPERSET]:4} {c[sy.CONSTANT_ONLY]:5} {c[sy.UNRESOLVED]:5} {c['targets']:7}")
-    print(f"{'TOTAL':60} {total['mentions']:5} {total[sy.RESOLVED]:4} {total[sy.SUPERSET]:4} {total[sy.CONSTANT_ONLY]:5} {total[sy.UNRESOLVED]:5}")
+        print(f"{c['mentions']:5} {c[sy.RESOLVED]:4} {c[sy.SUPERSET]:4} {c[sy.CONSTANT_ONLY]:5} {c[sy.UNRESOLVED]:5} {c['targets']:7}  {rel}")
+    print(f"{total['mentions']:5} {total[sy.RESOLVED]:4} {total[sy.SUPERSET]:4} {total[sy.CONSTANT_ONLY]:5} {total[sy.UNRESOLVED]:5} {'':7}  TOTAL")
     print(f"symbols indexed: {len(idx.symbols)} in {len(idx.files)} files at {args.ref}")
     if args.json:
         Path(args.json).write_text(json.dumps(
@@ -55,6 +55,7 @@ def cmd_stamp(args: argparse.Namespace) -> int:
     from . import stamp as stp, stamps as st
     verdict = st.ACK if args.ack else None
     try:
+        args.note = stp.find_note(args.repo, args.vault, args.note)
         r = stp.stamp(Path(args.repo), args.vault, args.note, by=args.by, verdict=verdict,
                       reason=args.reason or "", file_anchors=args.file_anchors)
     except stp.StampError as e:
@@ -68,9 +69,24 @@ def cmd_stamp(args: argparse.Namespace) -> int:
 
 def cmd_rebind(args: argparse.Namespace) -> int:
     from . import stamp as stp, __version__
-    done, skipped = stp.rebind(Path(args.repo), args.vault, reason=args.reason or f"rebind: livedocs {__version__} binding rules")
-    print(f"rebound {len(done)} notes" + (f"; {len(skipped)} edited since their stamp, left for their commit: " + ", ".join(skipped) if skipped else ""))
-    print("Then: git add drift.lock", f"{args.vault}/.livedocs/stamps.jsonl", "&& git commit")
+    done, skipped, unchanged = stp.rebind(Path(args.repo), args.vault, reason=args.reason or f"rebind: livedocs {__version__} binding rules")
+    print(f"rebound {len(done)} notes; {unchanged} already bind what they should"
+          + (f"; {len(skipped)} edited since their stamp, left for their commit: " + ", ".join(skipped) if skipped else ""))
+    if done:
+        print("Then: git add drift.lock", f"{args.vault}/.livedocs/stamps.jsonl", "&& git commit")
+    return 0
+
+
+def cmd_compact(args: argparse.Namespace) -> int:
+    from . import drift_io, install, stamps as st
+    vault = Path(args.repo) / args.vault
+    p = st.stamps_path(vault)
+    size = p.stat().st_size if p.exists() else 0
+    before, kept = st.compact(vault, drift_io.lock(args.repo), args.vault)
+    install.install_attributes(Path(args.repo), args.vault)
+    print(f"kept {kept} of {before} stamps ({size / 1e6:.1f} MB → {(p.stat().st_size if p.exists() else 0) / 1e6:.1f} MB); "
+          "the dropped ones are superseded, and stay in git history")
+    print(f"Then: git add {args.vault}/.livedocs && git commit")
     return 0
 
 
@@ -91,7 +107,12 @@ def cmd_signatures(args: argparse.Namespace) -> int:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    from . import check as ck, render
+    from . import check as ck, render, stamp as stp
+    try:
+        args.note = stp.find_note(args.repo, args.vault, args.note)
+    except stp.StampError as e:
+        print(f"livedocs check: {e}", file=sys.stderr)
+        return 2
     rep = ck.check(Path(args.repo), args.vault, args.note)
     if args.json:
         print(json.dumps(rep.to_dict(), indent=1))
@@ -123,7 +144,9 @@ def _resolve(args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from . import __version__
     ap = argparse.ArgumentParser(prog="livedocs")
+    ap.add_argument("--version", action="version", version=f"livedocs {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("survey", help="resolve mentions across a vault and report counts")
@@ -135,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("stamp", help="bind a note's code mentions with drift and record a stamp")
     _common(s)
-    s.add_argument("note", help="note path relative to the vault")
+    s.add_argument("note", help="the note's path, from the vault, the repository root or here")
     s.add_argument("--by", default="human")
     s.add_argument("--ack", action="store_true", help="re-verify without edits (requires --reason)")
     s.add_argument("--reason")
@@ -147,6 +170,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--reason", help="recorded on each ack (default: 'rebind: livedocs <version> binding rules')")
     s.add_argument("--by", default="human")
     s.set_defaults(fn=cmd_rebind)
+
+    s = sub.add_parser("compact", help="keep only the stamps still in use (for a stamps file written before 0.2.3)")
+    _common(s)
+    s.set_defaults(fn=cmd_compact)
 
     s = sub.add_parser("signatures", help="exported API signatures changed, added or removed: staged (--cached) or in a commit (--rev)")
     s.add_argument("--repo", default=None, help="repository root (default: the current git repo)")
@@ -179,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_affected)
 
-    s = sub.add_parser("verify", help="CI: check every stamped note against the checked-out tree; exit 1 on changed/broken")
+    s = sub.add_parser("verify", help="CI: check every stamped note against the checked-out tree; exit 1 on changed/broken, 2 if it could not check")
     _common(s)
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_verify)
@@ -197,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--read-gate", action="store_true", help="also install the read-time gate (Tier 2, opt-in)")
     s.add_argument("--bypass-log", action="store_true", help="also log reads that bypass the gate (measurement only)")
     s.add_argument("--no-agents-block", action="store_true", help="don't append the instruction block to AGENTS.md/CLAUDE.md")
+    s.add_argument("--dry-run", action="store_true", help="list what would be written or set, and change nothing")
     s.set_defaults(fn=cmd_install)
 
     s = sub.add_parser("new-vault", help="scaffold an Obsidian vault for this project and wire livedocs in (folders, Home, templates, gate, AGENTS.md)")
@@ -204,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--repo", default=None)
     s.add_argument("--name", help="vault title (default: '<project> vault')")
     s.add_argument("--scaffold-modules", action="store_true", help="seed one empty note per source module under src/")
+    s.add_argument("--dry-run", action="store_true", help="list what would be written or set, and change nothing")
     s.set_defaults(fn=cmd_new_vault)
 
     s = sub.add_parser("hook", help="hook entry points (called by git and by the harness adapters)")
@@ -275,6 +304,11 @@ def cmd_verify(args: argparse.Namespace) -> int:
             print("  " + line)
         if bad:
             print("Unreconciled notes: this commit changed code they mention without an update or ack (pre-commit skipped?).")
+    # A check that could not run must not pass: drift missing in CI read as success until 0.2.3.
+    failed = next((x for r in reports for x in r.reasons if x.startswith(ck.CHECKER_ERROR)), None)
+    if failed:
+        print(f"livedocs verify: nothing was checked ({failed.removeprefix(ck.CHECKER_ERROR + ': ')})", file=sys.stderr)
+        return 2
     return 1 if bad else 0
 
 
@@ -284,26 +318,37 @@ def cmd_coverage(args: argparse.Namespace) -> int:
     return 0
 
 
+def _report(log: list[str], dry: bool) -> None:
+    for line in log:
+        print(("would " if dry else "") + line)
+    if not log:
+        print("nothing to change: already set up")
+
+
 def cmd_install(args: argparse.Namespace) -> int:
-    from . import install
+    from . import install, stamps as st
     repo = Path(args.repo).resolve()
-    print("wrote", install.install_config(repo, args.vault))
-    print("wrote", install.install_git(repo), "(core.hooksPath = .githooks)")
-    gg, changed = install.install_gitguardian(repo, args.vault)
-    if changed:
-        print("wrote", gg, "(secret scanners: livedocs fingerprints are not secrets)")
+    w = install.Writer(repo, args.dry_run)
+    install.install_config(repo, args.vault, w=w)
+    install.install_git(repo, w)
+    install.install_gitguardian(repo, args.vault, w=w)
     if not args.no_claude:
-        print("wrote", install.install_claude(repo, shared=args.shared, read_gate=args.read_gate, bypass_log=args.bypass_log))
-    if not args.no_agents_block:
-        p = install.install_agents_block(repo, args.vault)
-        print("agents block:", p or "no AGENTS.md/CLAUDE.md found; add the block by hand if you want channel 3")
+        install.install_claude(repo, shared=args.shared, read_gate=args.read_gate, bypass_log=args.bypass_log, w=w)
+    if not args.no_agents_block and install.install_agents_block(repo, args.vault, w=w) is None:
+        w.say("skip the agents block: no AGENTS.md or CLAUDE.md here (add one, then run this again)")
+    _report(w.log, args.dry_run)
+    if args.dry_run:
+        return 0
     if not install.check_drift():
         print("warning: `drift` is not on PATH. Install it: brew install fiberplane/tap/drift  (or curl -fsSL https://drift.fp.dev/install.sh | sh)")
-    if w := install.check_languages(repo):
-        print(w)
-    if (repo / args.vault / ".livedocs" / "stamps.jsonl").exists():
-        print("existing stamps found: if they were made by livedocs 0.1, run `livedocs rebind` once and commit, "
+    if msg := install.check_languages(repo):
+        print(msg)
+    p = st.stamps_path(repo / args.vault)
+    if p.exists():
+        print("existing stamps found: if livedocs 0.1 made them, run `livedocs rebind` once and commit, "
               "so TypeScript notes bind symbols instead of whole files.")
+        if p.stat().st_size > 1_000_000:
+            print(f"{p.relative_to(repo)} is {p.stat().st_size / 1e6:.0f} MB, mostly superseded stamps: `livedocs compact` drops them.")
     print("done. CI: run `livedocs verify` in a job to catch --no-verify commits, merges and rebases.")
     return 0
 
@@ -311,13 +356,14 @@ def cmd_install(args: argparse.Namespace) -> int:
 def cmd_new_vault(args: argparse.Namespace) -> int:
     from . import install, scaffold
     repo = Path(args.repo or _repo_default()).resolve()
-    written = scaffold.new_vault(repo, args.vault.strip("/"), name=args.name, scaffold_modules=args.scaffold_modules)
-    for w in written:
-        print("wrote", w)
+    _report(scaffold.new_vault(repo, args.vault.strip("/"), name=args.name, scaffold_modules=args.scaffold_modules,
+                               dry=args.dry_run), args.dry_run)
+    if args.dry_run:
+        return 0
     if not install.check_drift():
         print("warning: `drift` is not on PATH. Install it: brew install fiberplane/tap/drift")
-    if w := install.check_languages(repo):
-        print(w)
+    if msg := install.check_languages(repo):
+        print(msg)
     print(f"done. Open {repo / args.vault} in Obsidian (Open folder as vault). Commit, then write notes; each commit stamps them.")
     return 0
 

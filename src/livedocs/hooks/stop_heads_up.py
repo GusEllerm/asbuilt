@@ -20,8 +20,9 @@ def main() -> int:
         vault_rel = vault_rel_for(repo)
         if not vault_rel:
             return 0
-        from .. import affected as af
-        reports = af.affected(repo, vault_rel, cached=False)
+        from .. import affected as af, check as ck
+        # A note edited along with the code needs nothing: the commit that contains the edit stamps it.
+        reports = [r for r in af.affected(repo, vault_rel, cached=False) if r.reasons != [ck.EDITED]]
         lines = af.summary_lines(reports)
         if not lines:
             return 0

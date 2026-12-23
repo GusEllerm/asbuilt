@@ -4,7 +4,7 @@ status: draft
 authority: specifies
 summary: "Draft v0.3: a guarantee that an agent reading a note about code is told when that code has changed since the note was verified. Phase 1 measures whether the guarantee holds on a real repo."
 created: 2026-09-21
-updated: 2026-10-23
+updated: 2026-12-23
 reviewed: 2026-09-22
 tags: [live-docs, design]
 ---
@@ -68,7 +68,7 @@ Fiberplane drift does the fingerprinting; a thin wrapper adds the read-time gate
 | Code note | A note that mentions code. Only code notes are checked. |
 | Anchor | A code symbol the note mentions, in drift's syntax, e.g. `src/auth/session.py#SessionManager.refresh`. Derived from the note's code mentions by default (§6.3). |
 | Fingerprint | drift's hash of a symbol's normalized syntax tree (§6.4). |
-| Stamp | An append-only record that a note was verified: the note's own hash plus the fingerprint of each anchor at that moment (§6.3). |
+| Stamp | A record that a note was verified: the note's own hash plus the fingerprint of each anchor at that moment (§6.3). |
 | Diff base | The code as it was when stamped, found through the git history of `drift.lock` (§6.4). |
 | Freshness | `fresh`, `changed`, `broken` or `unknown` (§6.5). |
 
@@ -95,7 +95,7 @@ The short version is below; the research notes have the details.
         ├─ drift.lock                     (drift: anchors + fingerprints)
         └─ vault/
             ├─ notes (.md, flat frontmatter)
-            └─ .livedocs/stamps.jsonl     (append-only: note hash + binding sigs)
+            └─ .livedocs/stamps.jsonl     (one per note: note hash + binding sigs)
 
   livedocs (thin wrapper over drift; checks never write)
     stamp · check · affected
@@ -135,8 +135,8 @@ Everything else is deferred (§11): CI gating, an MCP gateway, reports, Bases vi
 - **Anchor syntax follows drift.** The checker can tell signature changes from body changes itself, so there is no aspect suffix.
 - **Where stamps are stored:**
   - `drift.lock` holds bindings and fingerprints, in drift's format.
-  - livedocs adds `.livedocs/stamps.jsonl`, which Obsidian hides, with one line per stamp.
-  - Stamps are append-only and never edited:
+  - livedocs adds `.livedocs/stamps.jsonl`, which Obsidian hides, with one line per note.
+  - A new stamp takes the place of the note's earlier one, which stays in git history. (Append-only until 0.2.3; P37 in [[Decision Log]].)
 
 ```json
 {"note": "Modules/Auth Session.md", "note_hash": "3b1f…", "bindings": {"src/auth/tokens.py#rotate": "e4f8a2c10b3d7890"}, "stamped": "2026-09-21T14:30:00Z", "by": "claude-code:<session-id>", "verdict": "update", "reason": ""}

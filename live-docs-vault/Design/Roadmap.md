@@ -1,17 +1,17 @@
 ---
 type: design
-status: draft
+status: active
 authority: specifies
 summary: "Proposed roadmap from the adopter study: fix what breaks at scale, rename and rewrite the README, quieten the gate, then build a briefing for fresh agents. Later: per-claim freshness and anchors beyond this repo's code."
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 reviewed: 2026-12-22
 tags: [live-docs, design, roadmap]
 ---
 
 # Roadmap
 
-A proposal by an agent, from [[Adopter Study 2026-12]]. Nothing here is accepted yet; the IDs are rows in [[Decision Log]].
+Proposed by an agent from [[Adopter Study 2026-12]]; the user accepted the order on 2026-12-22 and asked for steps 1–4 to be built (D25). Step 5 is still a proposal. The IDs are rows in [[Decision Log]], which also says how each was built.
 
 ## The position
 
@@ -20,7 +20,7 @@ A proposal by an agent, from [[Adopter Study 2026-12]]. Nothing here is accepted
 ## 1. Fix what breaks (0.2.3)
 
 - **P37: bound the stamps file.** Keep only the stamps still needed (the latest per note, about 1% of the largest file); older ones stay in git history. Write `merge=union` for it. Decide in step 2 whether to move to one small file per note, which would end most merge conflicts.
-- **P38: hashes that survive Python 3.15.** Leave out the new import field when it is unset. Hashes made on 3.12 don't change; a note stamped on 3.15 that names a function with an inner import needs re-stamping. Test on every supported Python.
+- **P38: hashes that survive Python 3.15.** Leave out the new import field when it is unset. Hashes made on 3.12 don't change. (As built, those made on 3.15 are still recognised too.) Test on every supported Python.
 - **P39: small fixes.** Skip `rebind` stamps that change nothing; cache parsed files; no Stop heads-up for a note just edited; `livedocs --version`; accept a note path from the repo root; list what `init` and `new-vault` will write, and never overwrite a hook they didn't write; template examples that don't read as dangling.
 
 ## 2. Name and front page (0.3)

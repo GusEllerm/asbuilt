@@ -9,6 +9,8 @@ config keys to `configkeys`, everything else (and a missing path) is Python, as 
 from __future__ import annotations
 
 import ast
+import copy
+import functools
 import hashlib
 from dataclasses import dataclass
 
@@ -27,19 +29,23 @@ def _lang(path: str | None) -> str:
     return "py"
 
 
+@functools.lru_cache(maxsize=128)
+def _tree(source: str) -> ast.Module | None:
+    """The parsed module, or None if it doesn't parse. Shared between callers, so never modified: checking
+    a vault asks several questions of the same few files (117 notes came to 2,863 parses before this)."""
+    try:
+        return ast.parse(source)
+    except SyntaxError:
+        return None
+
+
 def parses(source: str | None, *, path: str | None = None) -> bool:
     lang = _lang(path)
     if lang == "ts":
         return ts.parses(path, source)
     if lang == "config":
         return configkeys.parses(source)
-    if source is None:
-        return False
-    try:
-        ast.parse(source)
-        return True
-    except SyntaxError:
-        return False
+    return source is not None and _tree(source) is not None
 
 
 def _find(tree: ast.Module, qualname: str) -> ast.AST | None:
@@ -73,11 +79,8 @@ def symbol_source(source: str, qualname: str, *, path: str | None = None) -> str
         return ts.symbol_source(path, source, qualname)
     if lang == "config":
         return configkeys.symbol_source(source, qualname)
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return None
-    node = _find(tree, qualname)
+    tree = _tree(source)
+    node = _find(tree, qualname) if tree else None
     if node is None:
         return None
     seg = ast.get_source_segment(source, node, padded=True)
@@ -99,22 +102,29 @@ def decorator_hash(source: str, top_level_name: str, *, path: str | None = None)
         return ts.decorator_hash(path, source, top_level_name)
     if lang == "config":
         return ""
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return ""
-    node = _find(tree, top_level_name)
+    tree = _tree(source)
+    node = _find(tree, top_level_name) if tree else None
     decos = getattr(node, "decorator_list", ()) if node is not None else ()
     if not decos:
         return ""
     return hashlib.sha256("\n".join(ast.unparse(d) for d in decos).encode()).hexdigest()[:16]
 
 
+def _is_docstring(n) -> bool:
+    return isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)
+
+
+def _code_body(body: list) -> list:
+    """A block without its docstring."""
+    return (body[1:] or [ast.Pass()]) if body and _is_docstring(body[0]) else body
+
+
 def _strip_docstrings(node: ast.AST) -> ast.AST:
+    """A copy without docstrings (parsed trees are shared)."""
+    node = copy.deepcopy(node)
     for n in ast.walk(node):
-        body = getattr(n, "body", None)
-        if isinstance(body, list) and body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant) and isinstance(body[0].value.value, str):
-            n.body = body[1:] or [ast.Pass()]
+        if isinstance(getattr(n, "body", None), list):
+            n.body = _code_body(n.body)
     return node
 
 
@@ -122,15 +132,31 @@ def _dump(node: ast.AST) -> str:
     return ast.dump(node, include_attributes=False)
 
 
-def _stable_dump(node) -> str:
+# Fields newer Pythons added to nodes that Python 3.12 already had. Unset, they say nothing, and printing
+# them would give the same code a different hash on that Python: 3.15's `is_lazy=0` on every import made a
+# function with an import inside it read as changed between 3.12 and 3.15. Set, they are a real difference.
+_ADDED_FIELDS = frozenset({"is_lazy"})
+
+
+def _stable_dump(node, *, code_only: bool = False, lazy_zero: bool = False) -> str:
     """ast.dump without empty fields. ast.dump's own output differs across CPython minors (3.12 prints
     `type_params=[]`, `posonlyargs=[]`; 3.13 omits them), so a member hash stamped on one Python read as
-    changed on another: scheduler-dojo re-stamped "under Python 3.12 so member hashes match CI"."""
+    changed on another: scheduler-dojo re-stamped "under Python 3.12 so member hashes match CI".
+    `code_only` leaves docstrings out. `lazy_zero` writes imports the way livedocs 0.2.0 to 0.2.2 did on
+    Python 3.15 (see member_matches)."""
     if isinstance(node, ast.AST):
-        parts = [f"{k}={_stable_dump(v)}" for k, v in ast.iter_fields(node) if v is not None and v != []]
+        parts = []
+        for k, v in ast.iter_fields(node):
+            if v is None or v == [] or (k in _ADDED_FIELDS and not v):
+                continue
+            if code_only and k == "body" and isinstance(v, list):
+                v = _code_body(v)
+            parts.append(f"{k}={_stable_dump(v, code_only=code_only, lazy_zero=lazy_zero)}")
+        if lazy_zero and isinstance(node, (ast.Import, ast.ImportFrom)) and not getattr(node, "is_lazy", 0):
+            parts.append("is_lazy=0")
         return f"{type(node).__name__}({', '.join(parts)})"
     if isinstance(node, list):
-        return "[" + ", ".join(_stable_dump(x) for x in node) + "]"
+        return "[" + ", ".join(_stable_dump(x, code_only=code_only, lazy_zero=lazy_zero) for x in node) + "]"
     return repr(node)
 
 
@@ -165,7 +191,7 @@ def classify(old_source: str | None, new_source: str | None, qualname: str, *, p
         return Change(REMOVED, old, None)
     if old == new:
         return Change(UNCHANGED, old, new)
-    on, nn = _find(ast.parse(old_source), qualname), _find(ast.parse(new_source), qualname)
+    on, nn = _find(_tree(old_source), qualname), _find(_tree(new_source), qualname)
     if _sig_dump(on) != _sig_dump(nn):
         return Change(SIGNATURE, old, new)
     if [ast.unparse(d) for d in getattr(on, "decorator_list", ())] != [ast.unparse(d) for d in getattr(nn, "decorator_list", ())]:
@@ -215,18 +241,23 @@ def member_hash(source: str | None, qualname: str, *, path: str | None = None) -
     if lang == "config":
         h = configkeys.member_hash(source, qualname)
         return JSON + h if h else None
-    h = _py_member_hash(source, qualname, _stable_dump)
+    h = _py_member_hash(source, qualname)
     return PY + h if h else None
 
 
 def member_matches(stored: str, source: str | None, qualname: str, *, path: str | None = None) -> bool:
     """Whether the member is unchanged since `stored` was taken, using the scheme that took it."""
     if ":" not in stored:  # 0.1 Python hash
-        return _py_member_hash(source, qualname, _dump) == stored
-    return member_hash(source, qualname, path=path) == stored
+        return _py_member_hash(source, qualname, "ast") == stored
+    if member_hash(source, qualname, path=path) == stored:
+        return True
+    # 0.2.0 to 0.2.2 running on Python 3.15 hashed `is_lazy=0` into every import: the same code, spelt
+    # differently. Read those stamps as what they mean instead of asking about each note once.
+    return stored.startswith(PY) and stored == PY + (_py_member_hash(source, qualname, "lazy") or "")
 
 
-def _py_member_hash(source: str | None, qualname: str, dump) -> str | None:
+@functools.lru_cache(maxsize=8192)
+def _py_member_hash(source: str | None, qualname: str, scheme: str = "stable") -> str | None:
     """Content hash of what a note mentions, insensitive to comments, docstrings and formatting.
 
     function/method: the whole node (args, returns, decorators, body) with docstrings stripped.
@@ -234,18 +265,19 @@ def _py_member_hash(source: str | None, qualname: str, dump) -> str | None:
            but not method bodies (a note that mentions the class, not the method, doesn't depend on them).
     attribute/constant: the assignment node.
     None if the source doesn't parse or the symbol isn't there.
+    `scheme` is "stable" (current), "ast" (0.1's) or "lazy" (0.2.0 to 0.2.2 on Python 3.15).
     """
-    if source is None:
-        return None
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return None
-    node = _find(tree, qualname)
+    tree = _tree(source) if source is not None else None
+    node = _find(tree, qualname) if tree else None
     if node is None:
         return None
-    import copy
-    node = copy.deepcopy(node)
+    if scheme not in ("stable", "ast", "lazy"):
+        raise ValueError(f"unknown hash scheme: {scheme!r}")
+    if scheme == "ast":
+        dump, code = _dump, lambda n: _dump(_strip_docstrings(n))
+    else:
+        dump = functools.partial(_stable_dump, lazy_zero=scheme == "lazy")
+        code = functools.partial(dump, code_only=True)
     if isinstance(node, ast.ClassDef):
         parts = [
             "class", node.name,
@@ -261,7 +293,7 @@ def _py_member_hash(source: str | None, qualname: str, dump) -> str | None:
                 parts.append(dump(n))
         payload = "\n".join(parts)
     else:
-        payload = dump(_strip_docstrings(node))
+        payload = code(node)
         decos = getattr(node, "decorator_list", ())
         if decos:
             payload += "\n" + "\n".join(ast.unparse(d) for d in decos)

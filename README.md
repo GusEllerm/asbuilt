@@ -10,7 +10,7 @@ that adds what an agent-written vault needs:
 - **Anchors derived from the note's own backtick mentions** — nothing to declare by hand. Python,
   TypeScript/JavaScript (`.ts .tsx .js .jsx .mjs .cjs .mts .cts`), Astro components, and keys in JSON
   config files ([Languages](#languages)).
-- **A note hash and member-level hashes in append-only stamps**, so "this note was verified against
+- **A note hash and member-level hashes in stamps**, so "this note was verified against
   this code" is a recorded fact, and only changes to what the note actually mentions count.
 - **A git pre-commit gate**: a commit that changes code a note mentions is blocked until the note is
   updated or acked with a reason. Provably benign changes (comment-only edits, pure moves, changes to
@@ -66,7 +66,9 @@ PATH (`/usr/bin:/bin`). `init` records where `livedocs` and `drift` live in the 
 (`livedocs.launcher`, `livedocs.drift`; never versioned), and the hook also looks in `~/.local/bin`,
 `/opt/homebrew/bin` and `/usr/local/bin`. A commit that touches nothing a note is bound to (site content,
 an asset, a new file no note mentions yet) passes without running anything. In a clone set up by an
-older livedocs, run `livedocs init` once more and commit the updated `.githooks/pre-commit`.
+older livedocs, run `livedocs init` once more and commit the updated `.githooks/pre-commit`. `init` replaces
+only the text it wrote: other tools' lines, a hook of your own and an existing hooks folder stay as they are,
+and it says so if that leaves the gate inactive. `--dry-run` lists what it would do.
 `--repo` defaults to the current git repository and `--vault` to the configured one, so inside the repo
 the commands need no arguments.
 

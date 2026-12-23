@@ -1,4 +1,4 @@
-"""`livedocs stamp`: derive anchors from a note's mentions, bind them with drift, append a stamp."""
+"""`livedocs stamp`: derive anchors from a note's mentions, bind them with drift, record a stamp."""
 
 from __future__ import annotations
 
@@ -91,10 +91,40 @@ class StampResult:
     stamp: st.Stamp
     linked: int
     failed: list[str]
+    unchanged: bool = False  # only_if_changed: the note's latest stamp already says this, so nothing was written
+
+
+def find_note(repo: str | Path, vault_rel: str, arg: str) -> str:
+    """The vault-relative path of the note `arg` names. Agents and people write a note's path from the
+    vault, from the repository root (as git prints it) or from the current directory, with or without
+    `.md`; all of them mean the same note."""
+    vault = Path(repo).resolve() / vault_rel
+    for base in (vault, Path(repo).resolve(), Path.cwd()):
+        for name in (arg, arg + ".md"):
+            p = (base / name).resolve()
+            if p.suffix == ".md" and p.is_file() and p.is_relative_to(vault.resolve()):
+                return p.relative_to(vault.resolve()).as_posix()
+    raise StampError(f"no note called {arg!r} in {vault_rel}/")
+
+
+def forget(repo: str | Path, vault_rel: str, note: str) -> None:
+    """Drop a deleted (or renamed) note's stamps and bindings."""
+    repo = Path(repo)
+    doc = f"{vault_rel}/{note}" if vault_rel else note
+    for d, t in drift_io.lock(repo):
+        if d == doc:
+            drift_io.unlink(repo, d, t)
+    st.forget(repo / vault_rel, note)
+
+
+def _says_the_same(a: st.Stamp, b: st.Stamp) -> bool:
+    return (a.note_hash, a.bindings, a.mentions, a.unresolved, a.dangling) == \
+           (b.note_hash, b.bindings, b.mentions, b.unresolved, b.dangling)
 
 
 def stamp(repo: str | Path, vault_rel: str, note: str, *, by: str, verdict: str | None = None,
-          reason: str = "", file_anchors: bool = False, idx: sy.SymbolIndex | None = None) -> StampResult:
+          reason: str = "", file_anchors: bool = False, idx: sy.SymbolIndex | None = None,
+          only_if_changed: bool = False) -> StampResult:
     repo = Path(repo)
     vault = repo / vault_rel
     doc = f"{vault_rel}/{note}" if vault_rel else note
@@ -115,7 +145,7 @@ def stamp(repo: str | Path, vault_rel: str, note: str, *, by: str, verdict: str 
                     pass
         s = st.Stamp(note=note, note_hash=current, bindings={}, mentions={}, unresolved=[],
                      stamped=st.now_iso(), by=by, verdict=verdict, reason=reason or "snapshot", snapshot=True)
-        st.append(vault, s)
+        st.put(vault, s)
         return StampResult(s, 0, [])
     if verdict == st.ACK:
         if previous is None:
@@ -210,21 +240,24 @@ def stamp(repo: str | Path, vault_rel: str, note: str, *, by: str, verdict: str 
                  mentions={t: raws[t] for t in bindings}, unresolved=sorted(unresolved_set),
                  stamped=st.now_iso(), by=by, verdict=verdict, reason=reason,
                  dangling=_dangling(ms, unresolved_set, previous))
-    st.append(vault, s)
+    if only_if_changed and previous is not None and _says_the_same(previous, s):
+        return StampResult(previous, len(bindings), failed, unchanged=True)
+    st.put(vault, s)
     return StampResult(s, len(bindings), failed)
 
 
-def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") -> tuple[list[str], list[str]]:
+def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") -> tuple[list[str], list[str], int]:
     """Re-stamp every note whose text is what its latest stamp vouched for, under the current binding
     rules (an ack: the note is unchanged, only what it binds is). For upgrades that change resolution,
     e.g. 0.2's TypeScript symbols replacing whole-file anchors. Notes edited since their stamp are left
-    for the commit that contains the edit. Returns (rebound, skipped)."""
+    for the commit that contains the edit, and a note that already binds what it would bind gets no new
+    stamp (1,027 of one adopter's 1,043 rebind stamps said nothing new). Returns (rebound, edited, unchanged)."""
     repo = Path(repo)
     vault = repo / vault_rel
     all_stamps = st.load(vault)
     idx = sy.index(repo, "WORKTREE")
-    done, skipped = [], []
-    for note in sorted({s.note for s in all_stamps}):
+    done, skipped, unchanged = [], [], 0
+    for note in all_stamps.notes():
         p = vault / note
         latest = st.latest(st.for_note(all_stamps, note))
         if not p.exists() or latest is None or latest.snapshot:
@@ -232,6 +265,8 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
         if latest.note_hash != st.note_hash(p.read_text(encoding="utf-8")):
             skipped.append(note)
             continue
-        stamp(repo, vault_rel, note, by=by, verdict=st.ACK, reason=reason, idx=idx)
-        done.append(note)
-    return done, skipped
+        if stamp(repo, vault_rel, note, by=by, verdict=st.ACK, reason=reason, idx=idx, only_if_changed=True).unchanged:
+            unchanged += 1
+        else:
+            done.append(note)
+    return done, skipped, unchanged

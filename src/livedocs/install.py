@@ -16,12 +16,15 @@ user): additionalContext on Stop starts a new turn, so a failing hook would loop
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import shutil
-import stat
-import subprocess
 import sys
 from pathlib import Path
+
+from . import githook
+from .githook import PRE_COMMIT  # noqa: F401  (part of this module's surface)
+from .writer import Writer
 
 NOT_FOUND = ("LIVE-DOCS: `livedocs` was not found (not on PATH or in ~/.local/bin), so the freshness check did not run. "
              "Install it (uv tool install livedocs) or re-run `livedocs init`.")
@@ -68,57 +71,38 @@ def claude_hooks(*, read_gate: bool, bypass_log: bool, timeout: int = 30, pinned
     return hooks
 
 
-def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False, bypass_log: bool = False) -> Path:
+def _wrote(command: str) -> bool:
+    """Whether a Claude Code hook command is one `init` wrote, now or in an earlier version. A project's
+    own command that happens to run livedocs is not ours to replace."""
+    return ("LIVE-DOCS" in command or command.startswith("L=$(command -v livedocs")
+            or re.fullmatch(r"livedocs hook [a-z-]+( \|\| true)?", command) is not None)
+
+
+def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False, bypass_log: bool = False,
+                   w: Writer | None = None) -> Path:
+    w = w or Writer(repo)
     p = repo / ".claude" / ("settings.json" if shared else "settings.local.json")
-    p.parent.mkdir(exist_ok=True)
-    cfg = json.loads(p.read_text()) if p.exists() else {}
+    cfg = json.loads(w.read(p) or "{}")
     hooks = cfg.setdefault("hooks", {})
-    # replace any earlier livedocs entries, keep everything else
-    for event in list(hooks):
-        hooks[event] = [e for e in hooks[event] if "livedocs" not in json.dumps(e)]
+    # Drop the commands an earlier `init` wrote, one by one: a group may hold someone else's as well.
+    for event, groups in list(hooks.items()):
+        kept = [{**g, "hooks": [h for h in g.get("hooks", ()) if not _wrote(h.get("command", ""))]} for g in groups]
+        hooks[event] = [g for g in kept if g["hooks"]]
         if not hooks[event]:
             del hooks[event]
     # a shared (committed) settings.json must not carry this machine's paths
     pinned = None if shared else _launcher()
     for event, entries in claude_hooks(read_gate=read_gate, bypass_log=bypass_log, pinned=pinned).items():
+        if event == "Stop" and re.search(r"livedocs\S* hook stop", json.dumps(hooks.get(event, []))):
+            w.say(f"keep the Stop hook in {w.rel(p)}: it is this project's own, and it already runs livedocs")
+            continue
         hooks.setdefault(event, []).extend(entries)
-    p.write_text(json.dumps(cfg, indent=2) + "\n")
+    w.write(p, json.dumps(cfg, indent=2) + "\n")
     return p
 
 
-TOOL_DIRS = "$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"  # uv/pipx/drift's installer, Homebrew
-
-PRE_COMMIT = """#!/bin/sh
-# livedocs: block the commit while a staged code change leaves a vault note unreconciled (D11/D14).
-# Versioned in .githooks/; activated per clone with `git config core.hooksPath .githooks`
-# (livedocs init does this). Skipping with --no-verify is caught by the same check in CI.
-# GUI apps (the Obsidian Git plugin, IDEs) run hooks with a minimal PATH, so after PATH this tries the
-# launcher this clone recorded at init (git config livedocs.launcher, never versioned) and the usual
-# install directories, which also lets livedocs find drift.
-L=$(command -v livedocs 2>/dev/null)
-[ -n "$L" ] || {{ L=$(git config --get livedocs.launcher 2>/dev/null); [ -x "$L" ] || L=""; }}
-PATH="$PATH:{dirs}"; export PATH
-[ -n "$L" ] || L=$(command -v livedocs 2>/dev/null)
-if [ -z "$L" ]; then
-  echo "livedocs: not found (PATH, git config livedocs.launcher, ~/.local/bin); install it (uv tool install livedocs) and run livedocs init, or commit with --no-verify." >&2
-  exit 1
-fi
-exec "$L" hook pre-commit
-""".format(dirs=TOOL_DIRS)
-
-
-def install_git(repo: Path) -> Path:
-    d = repo / ".githooks"
-    d.mkdir(exist_ok=True)
-    hook = d / "pre-commit"
-    hook.write_text(PRE_COMMIT)
-    hook.chmod(hook.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", ".githooks"], check=True)
-    # This machine's tools, for hooks run with a minimal PATH (per clone, in .git/config, never versioned).
-    for key, path in (("livedocs.launcher", _launcher()), ("livedocs.drift", shutil.which("drift"))):
-        if path:
-            subprocess.run(["git", "-C", str(repo), "config", key, str(Path(path).absolute())], check=True)
-    return hook
+def install_git(repo: Path, w: Writer | None = None) -> Path:
+    return githook.install(repo, _launcher(), w or Writer(repo))
 
 
 SCANNER_PATHS = ("drift.lock", "**/.livedocs/stamps.jsonl")
@@ -126,30 +110,30 @@ _GG_COMMENT = ("# livedocs: drift.lock and stamps.jsonl hold fingerprints (hashe
                "# They grant access to nothing; secret scanners misread them as high-entropy secrets.\n")
 
 
-def install_gitguardian(repo: Path, vault_rel: str, extra: tuple[str, ...] = ()) -> tuple[Path, bool]:
+def install_gitguardian(repo: Path, vault_rel: str, extra: tuple[str, ...] = (),
+                        w: Writer | None = None) -> tuple[Path, bool]:
     """Add livedocs' fingerprint files to .gitguardian.yaml's secret.ignored_paths (read by ggshield:
     hooks and CI). Creates the file, or inserts into an existing one without a YAML dependency.
     Returns (path, changed)."""
+    w = w or Writer(repo)
     paths = [*SCANNER_PATHS, f"{vault_rel}/.livedocs/stamps.jsonl", *extra]
     p = repo / ".gitguardian.yaml"
-    if not p.exists():
+    text = w.read(p)
+    if text is None:
         items = "".join(f"    - '{x}'\n" for x in paths)
-        p.write_text(f"{_GG_COMMENT}version: 2\nsecret:\n  ignored_paths:\n{items}")
-        return p, True
-    text = p.read_text()
+        return p, w.write(p, f"{_GG_COMMENT}version: 2\nsecret:\n  ignored_paths:\n{items}")
     missing = [x for x in paths if x not in text]
     if not missing:
         return p, False
     lines = text.splitlines(keepends=True)
-    import re as _re
-    ip = next((i for i, l in enumerate(lines) if _re.match(r"^\s*ignored_paths:\s*$", l)), None)
+    ip = next((i for i, l in enumerate(lines) if re.match(r"^\s*ignored_paths:\s*$", l)), None)
     if ip is not None:
         ind = len(lines[ip]) - len(lines[ip].lstrip())
         # match the indent of the first existing item if any, else two deeper than the key
         item_ind = next((len(l) - len(l.lstrip()) for l in lines[ip + 1:] if l.strip().startswith("-")), ind + 2)
         lines[ip + 1:ip + 1] = [" " * item_ind + f"- '{x}'\n" for x in missing]
     else:
-        sp = next((i for i, l in enumerate(lines) if _re.match(r"^secret:\s*$", l)), None)
+        sp = next((i for i, l in enumerate(lines) if re.match(r"^secret:\s*$", l)), None)
         block = ["  ignored_paths:\n"] + [f"    - '{x}'\n" for x in missing]
         if sp is not None:
             lines[sp + 1:sp + 1] = block
@@ -157,26 +141,40 @@ def install_gitguardian(repo: Path, vault_rel: str, extra: tuple[str, ...] = ())
             if lines and not lines[-1].endswith("\n"):
                 lines[-1] += "\n"
             lines += ["secret:\n"] + block
-    p.write_text(_GG_COMMENT + "".join(lines) if "livedocs:" not in text else "".join(lines))
-    return p, True
+    return p, w.write(p, ("" if "livedocs:" in text else _GG_COMMENT) + "".join(lines))
 
 
-def install_config(repo: Path, vault_rel: str) -> Path:
+ATTRIBUTES = """# One line per note. When two branches stamped notes, keep both sides: the newer stamp of a note counts.
+stamps.jsonl merge=union
+"""
+
+
+def install_attributes(repo: Path, vault_rel: str, w: Writer | None = None) -> None:
+    """The merge rule for the stamps file, beside it, so the project's own .gitattributes stays untouched."""
+    w = w or Writer(repo)
+    p = repo / vault_rel / ".livedocs" / ".gitattributes"
+    text = w.read(p) or ""
+    if "stamps.jsonl" not in text:
+        w.write(p, text + ATTRIBUTES)
+
+
+def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] = (), w: Writer | None = None) -> Path:
+    w = w or Writer(repo)
     p = repo / ".livedocs" / "config.json"
-    p.parent.mkdir(exist_ok=True)
-    cfg = json.loads(p.read_text()) if p.exists() else {}
+    cfg = json.loads(w.read(p) or "{}")
     cfg["vault"] = vault_rel
     # P25: dated records bind nothing. Add vault-relative globs here (or `livedocs: snapshot` in a
     # note's frontmatter); e.g. ["Reference/Review *", "Sessions/*"].
-    cfg.setdefault("snapshot_globs", [])
-    p.write_text(json.dumps(cfg, indent=2) + "\n")
+    globs = cfg.get("snapshot_globs", [])
+    cfg["snapshot_globs"] = sorted({*globs, *snapshot_globs}) if snapshot_globs else globs
+    w.write(p, json.dumps(cfg, indent=2) + "\n")
     # The vault's cache (audit and bypass logs, symbol caches) is per-machine noise; keep it out of git
     # so agents never see it as an unexplained modified file (a 1b finding).
-    vd = repo / vault_rel / ".livedocs"
-    vd.mkdir(parents=True, exist_ok=True)
-    gi = vd / ".gitignore"
-    if not gi.exists() or "cache/" not in gi.read_text():
-        gi.write_text((gi.read_text() if gi.exists() else "") + "cache/\n")
+    gi = repo / vault_rel / ".livedocs" / ".gitignore"
+    text = w.read(gi) or ""
+    if "cache/" not in text:
+        w.write(gi, text + "cache/\n")
+    install_attributes(repo, vault_rel, w)
     return p
 
 
@@ -194,14 +192,15 @@ its default export, and a path to a small one binds the whole file, so every cha
 """
 
 
-def install_agents_block(repo: Path, vault_rel: str) -> Path | None:
+def install_agents_block(repo: Path, vault_rel: str, extra: str = "", w: Writer | None = None) -> Path | None:
     """Append the instruction block to AGENTS.md or CLAUDE.md if one exists and doesn't have it (channel 3)."""
+    w = w or Writer(repo)
     for name in ("AGENTS.md", "CLAUDE.md"):
         p = repo / name
-        if p.exists():
-            text = p.read_text()
+        text = w.read(p)
+        if text is not None:
             if "livedocs" not in text:
-                p.write_text(text.rstrip("\n") + "\n" + AGENTS_BLOCK.format(vault=vault_rel))
+                w.write(p, text.rstrip("\n") + "\n" + AGENTS_BLOCK.format(vault=vault_rel) + extra)
             return p
     return None
 

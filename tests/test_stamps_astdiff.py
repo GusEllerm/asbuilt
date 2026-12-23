@@ -59,11 +59,10 @@ def test_symbol_source_includes_decorators_and_decorator_hash():
 
 def test_stamp_roundtrip(tmp_path):
     s = st.Stamp("a.md", "sha256:x", {"p.py#T": st.Binding("ab", "cd", ["T.m"])}, {"p.py#T": [["T.m()", 3]]}, ["zz"], "t", "me", st.INITIAL)
-    st.append(tmp_path, s)
-    st.append(tmp_path, s)
-    loaded = st.load(tmp_path)
-    assert len(loaded) == 2 and loaded[0] == s
+    st.put(tmp_path, s)
+    loaded = st.load(tmp_path).for_note("a.md")
+    assert loaded == [s]
     lock = {("v/a.md", "p.py#T"): "ab"}
-    assert st.matching(loaded, "sha256:x", lock, "v/a.md") is loaded[1]
+    assert st.matching(loaded, "sha256:x", lock, "v/a.md") is loaded[0]
     assert st.matching(loaded, "sha256:x", {("v/a.md", "p.py#T"): "ZZ"}, "v/a.md") is None
     assert st.matching(loaded, "sha256:other", lock, "v/a.md") is None

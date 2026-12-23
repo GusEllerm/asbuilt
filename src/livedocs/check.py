@@ -11,6 +11,8 @@ from pathlib import Path
 from . import astdiff, config, configkeys, drift_io, gitx, stamps as st, ts
 
 FRESH, CHANGED, BROKEN, UNKNOWN, SNAPSHOT = "fresh", "changed", "broken", "unknown", "snapshot"
+EDITED = "edited-since-stamp"  # UNKNOWN: the note's text is not what its stamp vouched for
+CHECKER_ERROR = "checker-error"  # UNKNOWN: drift is missing or failed, so nothing was checked
 
 
 @dataclass
@@ -65,7 +67,7 @@ def _note_lines(text: str, raws: list[list]) -> list[int]:
 
 
 def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None = None,
-          text: str | None = None, all_stamps: list[st.Stamp] | None = None, idx=None,
+          text: str | None = None, all_stamps: st.Stamps | None = None, idx=None,
           refine: bool = False, git_repo: str | Path | None = None) -> Report:
     """`text` overrides the note's on-disk content (the replay harness passes the pre-edit text
     to ask whether the old note was wrong about the new code).
@@ -95,7 +97,7 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
     stamp = st.matching(note_stamps, current, lock, doc)
     if stamp is None:
         if all(s.note_hash != current for s in note_stamps):
-            return Report(note, UNKNOWN, ["edited-since-stamp"], stamp=st.latest(note_stamps))
+            return Report(note, UNKNOWN, [EDITED], stamp=st.latest(note_stamps))
         return Report(note, UNKNOWN, ["stamp-not-in-lock"], stamp=st.latest(note_stamps))
     if not stamp.bindings:
         return Report(note, UNKNOWN, ["unbound"], stamp=stamp)
@@ -103,7 +105,7 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
     try:
         dj = drift_json if drift_json is not None else drift_io.check_json(repo)
     except drift_io.DriftError as e:
-        return Report(note, UNKNOWN, [f"checker-error: {e}"], stamp=stamp)
+        return Report(note, UNKNOWN, [f"{CHECKER_ERROR}: {e}"], stamp=stamp)
     anchors = drift_io.anchors_for(dj, doc)
     if anchors is None:
         return Report(note, UNKNOWN, ["doc-not-in-drift-output"], stamp=stamp)

@@ -34,7 +34,7 @@ def affected(repo: str | Path, vault_rel: str, *, cached: bool = False, base: st
     try:
         dj = drift_io.check_json(files_root)
     except drift_io.DriftError as e:
-        return [ck.Report(n, ck.UNKNOWN, [f"checker-error: {e}"]) for n in notes]
+        return [ck.Report(n, ck.UNKNOWN, [f"{ck.CHECKER_ERROR}: {e}"]) for n in notes]
     all_stamps = st.load(files_root / vault_rel)
     return [ck.check(files_root, vault_rel, n, drift_json=dj, all_stamps=all_stamps, refine=refine, git_repo=repo) for n in notes]
 
@@ -45,14 +45,20 @@ def verify(repo: str | Path, vault_rel: str, *, refine: bool = False) -> list[ck
     repo = Path(repo)
     vault = repo / vault_rel
     all_stamps = st.load(vault)
-    notes = sorted({s.note for s in all_stamps})
+    notes = all_stamps.notes()
     if not notes:
         return []
     try:
         dj = drift_io.check_json(repo)
     except drift_io.DriftError as e:
-        return [ck.Report(n, ck.UNKNOWN, [f"checker-error: {e}"]) for n in notes]
+        return [ck.Report(n, ck.UNKNOWN, [f"{ck.CHECKER_ERROR}: {e}"]) for n in notes]
     return [ck.check(repo, vault_rel, n, drift_json=dj, all_stamps=all_stamps, refine=refine) for n in notes]
+
+
+def _why(r: ck.Report) -> str:
+    if r.reasons == [ck.EDITED]:
+        return "you edited it; the commit that contains the edit stamps it"
+    return "; ".join(r.reasons)
 
 
 def summary_lines(reports: list[ck.Report]) -> list[str]:
@@ -64,6 +70,6 @@ def summary_lines(reports: list[ck.Report]) -> list[str]:
             extra = " (benign: the members it mentions are unchanged — will be auto-acked at commit)"
         else:
             kinds = sorted({f.kind for f in r.findings} - {"unchanged"})
-            extra = f" ({', '.join(kinds)})" if kinds else (f" ({'; '.join(r.reasons)})" if r.reasons else "")
+            extra = f" ({', '.join(kinds)})" if kinds else (f" ({_why(r)})" if r.reasons else "")
         out.append(f"{r.state.upper():8} {r.note}{extra}")
     return out

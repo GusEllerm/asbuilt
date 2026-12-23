@@ -81,12 +81,12 @@ def _has_untracked_code(repo: Path) -> bool:
 def report(rows: list[NoteCoverage], as_json: bool = False) -> str:
     if as_json:
         return json.dumps([r.__dict__ | {"ratio": round(r.ratio, 2)} for r in rows], indent=1)
-    lines = [f"{'note':52} {'ment':>5} {'anch':>5} {'cov':>5} {'dang':>5} {'stamp':>5}"]
+    lines = [f"{'ment':>5} {'anch':>5} {'cov':>5} {'dang':>5} {'stamp':>5}  note"]
     tm = ta = 0
     for r in rows:
-        lines.append(f"{r.note[-52:]:52} {r.mentions:5} {r.anchored:5} {r.ratio:5.0%} {len(r.dangling):5} {'yes' if r.stamped else 'no':>5}")
+        lines.append(f"{r.mentions:5} {r.anchored:5} {r.ratio:5.0%} {len(r.dangling):5} {'yes' if r.stamped else 'no':>5}  {r.note}")
         tm += r.mentions; ta += r.anchored
-    lines.append(f"{'TOTAL':52} {tm:5} {ta:5} {ta / tm if tm else 0:5.0%}")
+    lines.append(f"{tm:5} {ta:5} {ta / tm if tm else 0:5.0%} {'':5} {'':5}  TOTAL")
     pending = {(r.note, m): fs for r in rows for m, fs in r.untracked.items()}
     dang = [(r.note, d) for r in rows for d in r.dangling if (r.note, d) not in pending]
     if dang:

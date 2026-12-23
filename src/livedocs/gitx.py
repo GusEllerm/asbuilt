@@ -46,7 +46,9 @@ def changed_files(repo: str | Path, cached: bool = False, base: str = "HEAD") ->
     # the empty tree (the first commit of a new-vault repository must not be blocked by its own gate).
     if base == "HEAD" and not has_head(repo):
         base = empty_tree(repo)
-    args = ["diff", "--name-only"] + (["--cached"] if cached else []) + [base]
+    # --no-renames: a rename is a deletion and an addition here. Git's default lists only the new path, so
+    # renaming a file that a note names passed the gate and was first caught by `verify` in CI.
+    args = ["diff", "--name-only", "--no-renames"] + (["--cached"] if cached else []) + [base]
     return [l for l in run(repo, *args).split("\n") if l]
 
 

@@ -1,9 +1,16 @@
-"""Append-only stamps: the record that a note was verified against specific fingerprints."""
+"""Stamps: the record that a note was verified against specific fingerprints.
+
+The file holds the stamps still in use, normally one per note; a new stamp takes the place of the note's
+earlier ones, which stay in git history. (Until 0.2.3 it was append-only: one adopter's reached 50 MB in
+eight weeks, of which the latest stamps were 1%, and GitHub refuses files over 100 MB.) Order in the file
+means nothing, because a union merge can put an old line after a newer one: `stamped` decides.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
@@ -105,25 +112,103 @@ def stamps_path(vault: str | Path) -> Path:
     return Path(vault) / STAMPS_REL
 
 
-def load(vault: str | Path) -> list[Stamp]:
-    p = stamps_path(vault)
-    if not p.exists():
-        return []
-    out = []
-    for line in p.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            out.append(Stamp.from_json(line))
-    return out
+_NOTE_FIELD = re.compile(rb'^\{(?:"v":\d+,)?"note":("(?:[^"\\]|\\.)*")')
 
 
-def append(vault: str | Path, stamp: Stamp) -> None:
-    p = stamps_path(vault)
+def _note_of(line: bytes) -> str:
+    """The note a line is about, without parsing the rest of it."""
+    m = _NOTE_FIELD.match(line)
+    return json.loads(m.group(1)) if m else json.loads(line)["note"]
+
+
+def _lines(p: Path) -> list[bytes]:
+    return [l for l in p.read_bytes().split(b"\n") if l.strip()] if p.exists() else []
+
+
+class Stamps:
+    """A vault's stamps by note, each note's oldest first. A note's lines are parsed when it is asked for:
+    a file written before 0.2.3 holds thousands of superseded stamps that nothing needs to read."""
+
+    def __init__(self, lines: list[bytes]):
+        self._lines: dict[str, list[bytes]] = {}
+        for l in lines:
+            self._lines.setdefault(_note_of(l), []).append(l)
+        self._parsed: dict[str, list[Stamp]] = {}
+
+    def notes(self) -> list[str]:
+        return sorted(self._lines)
+
+    def for_note(self, note: str) -> list[Stamp]:
+        if note not in self._parsed:
+            stamps = [Stamp.from_json(l) for l in self._lines.get(note, ())]
+            self._parsed[note] = sorted(stamps, key=lambda s: s.stamped)  # stable: a tie keeps file order
+        return self._parsed[note]
+
+    def latest(self, note: str) -> Stamp | None:
+        return latest(self.for_note(note))
+
+    def __iter__(self):
+        return (s for n in self.notes() for s in self.for_note(n))
+
+
+def load(vault: str | Path) -> Stamps:
+    return Stamps(_lines(stamps_path(vault)))
+
+
+def _write(p: Path, lines: list[bytes]) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
-    with p.open("a", encoding="utf-8") as f:
-        f.write(stamp.to_json() + "\n")
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_bytes(b"".join(l + b"\n" for l in lines))
+    os.replace(tmp, p)  # an interrupted write must not leave half a file
 
 
-def for_note(all_stamps: list[Stamp], note: str) -> list[Stamp]:
+def put(vault: str | Path, stamp: Stamp) -> None:
+    """Record `stamp` in place of the note's earlier ones. Other notes' lines keep their place, and a new
+    note goes in note order rather than at the end, so branches that stamp different notes rarely touch
+    the same lines."""
+    p = stamps_path(vault)
+    lines = _lines(p)
+    notes = [_note_of(l) for l in lines]
+    at = next((i for i, n in enumerate(notes) if n == stamp.note), None)
+    if at is None:
+        at = next((i for i, n in enumerate(notes) if n > stamp.note), len(lines))
+    new = stamp.to_json().encode()
+    _write(p, [l for l, n in zip(lines[:at], notes) if n != stamp.note] + [new]
+           + [l for l, n in zip(lines[at:], notes[at:]) if n != stamp.note])
+
+
+def forget(vault: str | Path, note: str) -> None:
+    """Drop a deleted note's stamps."""
+    p = stamps_path(vault)
+    lines = _lines(p)
+    kept = [l for l in lines if _note_of(l) != note]
+    if len(kept) != len(lines):
+        _write(p, kept)
+
+
+def compact(vault: str | Path, lock: dict[tuple[str, str], str], vault_rel: str) -> tuple[int, int]:
+    """Keep each existing note's latest stamp, and the one drift.lock matches if that is another (after a
+    merge); drop the rest. Returns (stamps before, stamps kept)."""
+    vault = Path(vault)
+    all_stamps = load(vault)
+    before = sum(len(v) for v in all_stamps._lines.values())
+    out: list[bytes] = []
+    for note in all_stamps.notes():
+        f = vault / note
+        if not f.exists():
+            continue
+        stamps = all_stamps.for_note(note)
+        current = matching(stamps, note_hash(f.read_text(encoding="utf-8")), lock, f"{vault_rel}/{note}" if vault_rel else note)
+        keep = [stamps[-1]] if current is None or current is stamps[-1] else [current, stamps[-1]]
+        out += [s.to_json().encode() for s in keep]
+    if before:
+        _write(stamps_path(vault), out)
+    return before, len(out)
+
+
+def for_note(all_stamps: "Stamps | list[Stamp]", note: str) -> list[Stamp]:
+    if isinstance(all_stamps, Stamps):
+        return all_stamps.for_note(note)
     return [s for s in all_stamps if s.note == note]
 
 

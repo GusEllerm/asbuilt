@@ -52,7 +52,7 @@ def test_member_hashes_are_tagged_and_python_version_stable():
     h = astdiff.member_hash(SRC, "f")
     assert h.startswith("py2:")
     assert "posonlyargs" not in astdiff._stable_dump(__import__("ast").parse(SRC).body[1])  # no empty fields
-    legacy = astdiff._py_member_hash(SRC, "f", astdiff._dump)  # a 0.1 stamp's bare hash
+    legacy = astdiff._py_member_hash(SRC, "f", "ast")  # a 0.1 stamp's bare hash
     assert astdiff.member_matches(legacy, SRC, "f") and astdiff.member_matches(h, SRC, "f")
     assert not astdiff.member_matches(h, mut("return a + b", "return a - b"), "f")
     assert astdiff.member_hash("export function f() {}", "f", path="x.ts").startswith("ts1:")
