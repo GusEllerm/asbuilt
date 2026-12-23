@@ -6,6 +6,7 @@ import os
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from . import astdiff, config, configkeys, drift_io, mentions as mn, stamps as st, symbols as sy, ts
 
@@ -284,16 +285,28 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
     return StampResult(s, len(bindings), failed)
 
 
-def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") -> tuple[list[str], list[str], int]:
+class Rebound(NamedTuple):
+    done: list[str]
+    edited: list[str]  # since their stamp: left for the commit that contains the edit
+    changed: list[str]  # code they name changed and nobody has looked: left for a person
+    unchanged: int  # already bind what they would bind
+
+
+def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") -> Rebound:
     """Re-stamp every note whose text is what its latest stamp vouched for, under the current binding
     rules (an ack: the note is unchanged, only what it binds is). For upgrades that change resolution,
-    e.g. 0.2's TypeScript symbols replacing whole-file anchors. Notes edited since their stamp are left
-    for the commit that contains the edit, and a note that already binds what it would bind gets no new
-    stamp (1,027 of one adopter's 1,043 rebind stamps said nothing new). Returns (rebound, edited, unchanged)."""
+    e.g. 0.2's TypeScript symbols replacing whole-file anchors. A new stamp vouches for the code as it is
+    now, so a note whose code changed since its stamp is not touched: until 0.2.3 an upgrade marked those
+    as verified. A note that already binds what it would bind gets no new stamp (1,027 of one adopter's
+    1,043 rebind stamps said nothing new)."""
+    from . import affected as af, check as ck
     repo = Path(repo)
     vault = repo / vault_rel
+    reports = {r.note: r for r in af.verify(repo, vault_rel)}
+    if any(x.startswith(ck.CHECKER_ERROR) for r in reports.values() for x in r.reasons):
+        raise StampError("drift could not check the notes, so nothing says which of them are up to date")
     idx = sy.index(repo, "WORKTREE")
-    done, skipped, unchanged = [], [], 0
+    out = Rebound([], [], [], 0)
     for note in st.load(vault).notes():
         p = vault / note
         if not p.exists():
@@ -303,10 +316,13 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
         if latest is None or latest.snapshot:
             continue
         if latest.note_hash != text_hash:
-            skipped.append(note)
+            out.edited.append(note)
+            continue
+        if reports[note].state in (ck.CHANGED, ck.BROKEN) and not ck.mechanically_benign(reports[note]):
+            out.changed.append(note)
             continue
         if stamp(repo, vault_rel, note, by=by, verdict=st.ACK, reason=reason, idx=idx, only_if_changed=True).unchanged:
-            unchanged += 1
+            out = out._replace(unchanged=out.unchanged + 1)
         else:
-            done.append(note)
-    return done, skipped, unchanged
+            out.done.append(note)
+    return out
