@@ -77,6 +77,29 @@ def test_stamps_made_on_python_3_15_by_earlier_versions_still_match():
     assert not astdiff.member_matches(old, SOURCE.replace("x: int = 3", "x: int = 4"), "f")
 
 
+def test_our_dump_prints_what_this_pythons_ast_dump_prints():
+    import sys
+    py = {14: 13}.get(sys.version_info[1], sys.version_info[1])
+    for tree in (ast.parse(SOURCE), ast.parse(open(astdiff.__file__).read()), ast.parse(open(__file__).read())):
+        assert astdiff._dump_0_1(tree, py) == ast.dump(tree)
+
+
+# Hashes livedocs 0.1's function made on Python 3.12, 3.13 and 3.15: a stamp holds one of them, and the
+# tool may since have been reinstalled under another Python.
+MADE_BY_0_1 = {
+    "f": ("1546e01ebf59ac1d", "735981154dfbd100", "6ae35faa8f42a3f8"),
+    "C": ("de696f0d9f4a3234", "de696f0d9f4a3234", "72978ac9827dc3dd"),
+    "LONG": ("18fa61eadfccf145", "18fa61eadfccf145", "18fa61eadfccf145"),
+}
+
+
+@pytest.mark.parametrize("name", MADE_BY_0_1)
+def test_0_1_hashes_are_read_whichever_python_made_them(name):
+    for h in MADE_BY_0_1[name]:
+        assert astdiff.member_matches(h, SOURCE, name)
+    assert not astdiff.member_matches(h, SOURCE.replace("a: int = 1", "a: int = 2").replace("x: int = 3", "x: int = 4").replace("type: x", "type: y"), name)
+
+
 def test_a_lazy_import_is_a_change():
     lazy = SOURCE.replace("    import json", "    lazy import json")
     try:
@@ -91,5 +114,5 @@ def test_parsed_files_are_shared_and_never_modified():
     changed = SOURCE.replace("x: int = 3", "x: int = 4")
     assert astdiff.classify(SOURCE, changed, "f").kind == astdiff.BODY
     assert astdiff.classify(SOURCE, SOURCE.replace("Doc.", "Docs."), "f").kind == astdiff.COMMENT_ONLY
-    astdiff._py_member_hash(SOURCE, "f", "ast")
+    astdiff._py_member_hash(SOURCE, "f", "0.1 on 3.13")
     assert ast.dump(astdiff._tree(SOURCE)) == before

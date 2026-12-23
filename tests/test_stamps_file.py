@@ -21,7 +21,7 @@ def _git(repo, *a, check=True):
 
 
 def _notes(vault) -> list[str]:
-    return [json.loads(l)["note"] for l in st.stamps_path(vault).read_text().splitlines()]
+    return [json.loads(l)["note"] for l in st.stamps_path(vault).read_text().splitlines() if l]
 
 
 def test_a_new_stamp_replaces_the_notes_earlier_ones_and_keeps_note_order(tmp_path):
@@ -43,11 +43,13 @@ def test_time_decides_which_stamp_is_the_latest_not_the_order_in_the_file(tmp_pa
     assert st.load(tmp_path).latest("a.md").note_hash == "sha256:new"
 
 
-def test_two_branches_that_stamp_neighbouring_notes_merge_without_conflict(tmp_path):
+@pytest.mark.parametrize("union", [True, False])  # a pull request on GitHub ignores merge=union
+def test_two_branches_that_stamp_neighbouring_notes_merge_without_conflict(tmp_path, union):
     _git(tmp_path, "init", "-q", "-b", "main")
     _git(tmp_path, "config", "user.email", "t@t"); _git(tmp_path, "config", "user.name", "t")
     vault = tmp_path / "vault"
-    install.install_attributes(vault / ".asbuilt", install.Writer(tmp_path))
+    if union:
+        install.install_attributes(vault / ".asbuilt", install.Writer(tmp_path))
     for n in ("a.md", "b.md"):
         st.put(vault, _s(n, "1", "2026-01-01T00:00:00Z"))
     _git(tmp_path, "add", "-A"); _git(tmp_path, "commit", "-qm", "base")

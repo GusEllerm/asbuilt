@@ -163,7 +163,9 @@ def load(vault: str | Path) -> Stamps:
 def _write(p: Path, lines: list[bytes]) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".tmp")
-    tmp.write_bytes(b"".join(l + b"\n" for l in lines))
+    # A blank line between stamps: git then merges two branches that stamped neighbouring notes without a
+    # conflict, on GitHub too, where a pull request ignores `merge=union`.
+    tmp.write_bytes(b"\n".join(l + b"\n" for l in lines))
     os.replace(tmp, p)  # an interrupted write must not leave half a file
 
 
