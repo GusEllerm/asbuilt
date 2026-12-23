@@ -141,3 +141,46 @@ def test_an_unknown_gate_setting_blocks(per_branch, capsys):
     _sub(per_branch, "src/pkg/a.py", "return x", "return x + 1")
     _commit(per_branch, blocked=True)
     assert "brnch" in capsys.readouterr().out
+
+
+def test_an_edit_on_a_branch_says_which_waiting_change_it_settles(per_branch, capsys):
+    _sub(per_branch, "src/pkg/a.py", "return x", "return x + 1")
+    _commit(per_branch)
+    _sub(per_branch, "docs/vault/A.md", "Uses", "It uses")
+    capsys.readouterr()
+    _commit(per_branch)
+    assert "A.md was waiting on src/pkg/a.py#foo" in capsys.readouterr().out and _verify() == 0
+
+
+def test_a_note_with_an_unstaged_edit_is_not_acked(repo, capsys):
+    _sub(repo, "docs/vault/A.md", "Uses", "Never uses")
+    (repo / V / "New.md").write_text("# New\n\nUses `foo()`.\n")
+    for note in ("A.md", "New.md"):
+        assert cli.main(["ack", note, "-m", "x"]) == 2 and f"{note} has an edit that isn't staged" in capsys.readouterr().err
+
+
+def test_an_ack_says_which_code_it_does_not_cover(repo, capsys):
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    assert cli.main(["ack", "A.md", "-m", "x"]) == 0 and "`git add` it to the same commit" in capsys.readouterr().out
+    _git(repo, "reset", "-q", "--hard")
+    (repo / "src/pkg/b.py").write_text("def new():\n    return 1\n")
+    (repo / V / "New.md").write_text("# New\n\nUses `new()`.\n")
+    _commit(repo)
+    _sub(repo, "src/pkg/b.py", "1", "2  # c")
+    _git(repo, "add", "-A")
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")  # what `git commit -a` would add
+    assert cli.main(["ack", "A.md", "-m", "x"]) == 1 and "src/pkg/a.py has changes that aren't staged" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("file", ["drift.lock", "docs/vault/.asbuilt/stamps.jsonl"])
+def test_records_with_conflict_markers_are_an_error_with_a_way_out(repo, file, capsys):
+    (repo / file).write_text("<<<<<<< HEAD\n" + (repo / file).read_text())
+    for command in (["ack"], ["verify"], ["affected"], ["ack", "A.md", "-m", "x"]):
+        assert cli.main(command) == 2 and "conflict markers" in capsys.readouterr().err
+    _git(repo, "add", "-A")
+    assert pre_commit.main() == 1 and "conflict markers" in capsys.readouterr().out
+
+
+def test_init_says_that_asking_per_branch_needs_ci(repo, capsys):
+    assert cli.main(["init", "--vault", V, "--gate", "branch"]) == 0 and "make it required" in capsys.readouterr().out
+    assert cli.main(["init", "--vault", V, "--gate", "commit"]) == 0 and "make it required" not in capsys.readouterr().out

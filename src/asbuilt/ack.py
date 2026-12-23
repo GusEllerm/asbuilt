@@ -12,7 +12,7 @@ from __future__ import annotations
 import shlex
 from pathlib import Path
 
-from . import affected as af, check as ck, drift_io, gitx, staged, stamp as stp, stamps as st, symbols as sy
+from . import affected as af, arrivals, check as ck, drift_io, gitx, staged, stamp as stp, stamps as st, symbols as sy
 
 WHY = "<why>"
 
@@ -59,36 +59,52 @@ def command(notes: list[str]) -> str:
 def run(repo: Path, vault_rel: str, asked: list[tuple[list[str], str]], *, by: str = "human") -> int:
     repo = Path(repo)
     named = [([stp.find_note(repo, vault_rel, n) for n in notes], why) for notes, why in asked]
+    prefix = f"{vault_rel}/"
+    not_staged = set(gitx.unstaged_files(repo)) | set(gitx.paths(repo, "ls-files", "--others", "--exclude-standard", "--", vault_rel))
+    if edited := [n for notes, _ in named for n in notes if prefix + n in not_staged]:
+        raise AckError(f"{', '.join(edited)} {'has' if len(edited) == 1 else 'have'} an edit that isn't staged. The commit that contains an "
+                       f"edit stamps it, so `git add` {'it' if len(edited) == 1 else 'them'} and there is nothing to ack")
     with st.writing(repo / vault_rel):
         # An ack belongs to a commit. Code that is staged is what the commit will contain, so that is what
         # the note is checked against; with none staged, it is the files as they are here.
-        bound = {t.split("#", 1)[0] for _, t in drift_io.lock(repo)}
+        all_stamps = st.load(repo / vault_rel)
+        bound = {t.split("#", 1)[0] for _, t in drift_io.lock(repo)}.union(*(all_stamps.latest(n).paths() for n in all_stamps.notes()))
         if set(gitx.changed_files(repo, cached=True)) & bound:
             with staged.tree(repo, vault_rel) as root:
                 staged.copy_records(repo, root, vault_rel)  # acks made here that nobody staged
-                rc = _ack(root, repo, vault_rel, named, by)
+                rc = _ack(root, repo, vault_rel, named, by, not_staged)
                 staged.copy_records(root, repo, vault_rel)
         else:
-            rc = _ack(repo, repo, vault_rel, named, by)
+            rc = _ack(repo, repo, vault_rel, named, by, not_staged)
         staged.stage_records(repo, vault_rel)
     return rc
 
 
-def _ack(root: Path, repo: Path, vault_rel: str, named: list[tuple[list[str], str]], by: str) -> int:
+def _ack(root: Path, repo: Path, vault_rel: str, named: list[tuple[list[str], str]], by: str, not_staged: set[str]) -> int:
     idx = sy.index(root, "WORKTREE")
     if not named:
         return _benign(root, repo, vault_rel, idx)
     done, covered = [], []
+    here: dict[str, list[str]] = {}  # file with changes that aren't staged → the notes that name it
     for notes, why in named:
         for note in notes:
             r = _one(root, vault_rel, note, by, why, idx)
             (covered if r.unchanged else done).append(note)
-            for line in stp.ambiguous_lines(note, r.news):
+            for path in sorted(r.stamp.paths() & not_staged):
+                here.setdefault(path, []).append(note)
+            for line in stp.said(r):
                 print(line)
     if done:
         print("acked and staged: " + ", ".join(done))
     if covered:
         print("nothing to ack, the last stamp covers this code: " + ", ".join(covered))
+    if here and root != repo:
+        print(f"but {', '.join(here)} {'has' if len(here) == 1 else 'have'} changes that aren't staged, and an ack covers what is staged. "
+              f"To commit them too, `git add` them and ack again: {', '.join(sorted({n for ns in here.values() for n in ns}))}")
+        return 1 if covered else 0
+    if here:
+        print(f"that covers {', '.join(here)} as {'it is' if len(here) == 1 else 'they are'} here: `git add` {'it' if len(here) == 1 else 'them'} "
+              "to the same commit")
     return 0
 
 
@@ -109,6 +125,14 @@ def _benign(root: Path, repo: Path, vault_rel: str, idx) -> int:
     if benign:
         print("acked and staged, because nothing they say changed: " + ", ".join(r.note for r in benign))
     left = [r for r in reports if r.state in (ck.CHANGED, ck.BROKEN) and r not in benign]
+    late = arrivals.unbound(root, vault_rel, st.load(root / vault_rel), lambda: idx, only={r.note for r in reports} - {r.note for r in left})
+    for note, raws in late.items():
+        r = stp.stamp(root, vault_rel, note, by="ack", verdict=st.ACK, reason=f"the code it names arrived: {', '.join(raws)}", idx=idx)
+        for line in stp.said(r):
+            print(line)
+    if late:
+        print("bound and staged, because the code these notes already named is here now. Read whether they describe it as it was built: "
+              + arrivals.line(late))
     if not left:
         print("every note is reconciled with the code")
         return 0

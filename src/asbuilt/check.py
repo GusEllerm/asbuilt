@@ -168,10 +168,16 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
                                         "anchor-missing", None, None, lines, None, code))
             continue
         by_key = "#" not in target and _by_key(path, stamp.mentions.get(target, []), cfg)
-        if by_key and not binding.members:
+        if by_key and not any(binding.qualnames):
             continue  # the bare path of a JSON or TOML file: it is there, and that is the claim
-        if current_text is not None and _parsed(path) and (binding.members or not configkeys.keyed(path)) \
+        if current_text is not None and _parsed(path) and (any(binding.qualnames) or not configkeys.keyed(path)) \
                 and not astdiff.parses(current_text, path=path):
+            if configkeys.keyed(path):  # broken, or newer syntax than this Python reads: any change may be to the key
+                if a["result"] != "fresh":
+                    state = _worse(state, CHANGED)
+                    findings.append(Finding(target, path, "", "file", None, None, lines, None,
+                                            "it can't be parsed here, so its keys can't be compared"))
+                continue
             # Mid-edit file: fail closed rather than report every symbol as removed.
             state = _worse(state, UNKNOWN)
             if f"parse-error: {path}" not in reasons:
@@ -239,10 +245,14 @@ def _parsed(path: str) -> bool:
     return path.endswith(".py") or ts.is_ts(path) or configkeys.keyed(path)
 
 
+_ALL_OF = re.compile(r"#\*(:\d+)?\s*$")  # `package.json#*`: every change counts
+
+
 def _by_key(path: str, raws: list[list], cfg: dict) -> bool:
     """Whether this whole-file binding stands for the keys the note names, plus the claim that the file is
     there (P42). Read from the note's own words, so it holds for stamps made before the rule."""
-    return configkeys.keyed(path) and cfg.get("path_anchors") != "file" and not any(raw.endswith("#*") for raw, _ in raws)
+    whole = cfg.get("path_anchors") == "file" or cfg.get("file_anchors") or any(_ALL_OF.search(raw) for raw, _ in raws)
+    return configkeys.keyed(path) and not whole
 
 
 def _find_move(repo: Path, target: str, binding: st.Binding, idx) -> str | None:
@@ -286,7 +296,7 @@ def _arrived(repo: Path, doc: str, text: str, stamp: st.Stamp, idx) -> list[Find
     from . import mentions as mn, symbols as sy
     out, seen = [], set()
     for r in sy.resolve_note(doc, text, idx(), mn.mentions(text)):
-        if r.mention.raw in waiting and r.mention.raw not in seen and r.status not in (sy.UNRESOLVED, sy.AMBIGUOUS):
+        if r.mention.raw in waiting and r.mention.raw not in seen and r.status != sy.UNRESOLVED:
             seen.add(r.mention.raw)
             c = r.candidates[0]
             lines = [i for i, l in enumerate(text.splitlines(), 1) if r.mention.raw in _UNTIL.findall(l)]

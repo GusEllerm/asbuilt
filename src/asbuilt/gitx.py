@@ -42,10 +42,41 @@ def blob_at(repo: str | Path, ref: str, path: str) -> str | None:
     return p.stdout if p.returncode == 0 else None
 
 
+def staged_status(repo: str | Path) -> dict[str, str]:
+    """Staged path → A, M, D or T, against HEAD (or nothing, before the first commit)."""
+    base = "HEAD" if has_head(repo) else empty_tree(repo)
+    out = paths(repo, "diff", "--name-status", "--no-renames", "--cached", base)
+    return dict(zip(out[1::2], out[::2]))
+
+
+def blobs(repo: str | Path, specs: list[str]) -> dict[str, str]:
+    """The text of each `<ref>:<path>` that exists, read by one git process."""
+    specs = [s for s in specs if "\n" not in s]
+    if not specs:
+        return {}
+    p = subprocess.run(["git", "-C", str(repo), "cat-file", "--batch"], input="\n".join(specs).encode("utf-8", "surrogateescape") + b"\n",
+                       capture_output=True, timeout=120)
+    out: dict[str, str] = {}
+    data, at = p.stdout, 0
+    for spec in specs:
+        end = data.find(b"\n", at)
+        if end < 0:
+            break
+        head = data[at:end].split(b" ")
+        at = end + 1
+        if len(head) != 3 or not head[2].isdigit():  # "<spec> missing"
+            continue
+        size = int(head[2])
+        if head[1] == b"blob":
+            out[spec] = data[at:at + size].decode("utf-8", "replace")
+        at += size + 1
+    return out
+
+
 def default_branches(repo: str | Path) -> set[str]:
     """The branch others merge into: what the remote says, else what is usually called that."""
     remote = run(repo, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD", check=False).strip()
-    return {remote.split("/", 1)[1]} if "/" in remote else {"main", "master", "trunk"}
+    return {remote.split("/", 1)[1]} if "/" in remote else {"main", "master", "trunk", "develop"}
 
 
 def has_head(repo: str | Path) -> bool:

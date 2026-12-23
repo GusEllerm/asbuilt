@@ -25,7 +25,8 @@ _NAMES = frozenset({
 })
 _PATTERN = re.compile(r"^(tsconfig\..+|.+\.config)\.json$")
 _IDENT = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
-MAX_BYTES = 1024 * 1024
+MAX_BYTES = 1024 * 1024  # with comments or trailing commas, which are read a character at a time
+MAX_PLAIN_BYTES = 32 * MAX_BYTES
 MAX_DEPTH = 4
 MAX_KEYS = 400
 
@@ -42,27 +43,32 @@ def is_config(path: str) -> bool:
 
 @functools.lru_cache(maxsize=64)
 def _load(source: str | None, toml: bool):
-    if source is None or len(source) > MAX_BYTES:
+    if source is None or len(source) > MAX_PLAIN_BYTES:
         return None
     from .ts import jsonc_loads
+    source = source.removeprefix("\ufeff")
     try:
-        return tomllib.loads(source) if toml else jsonc_loads(source)
-    except ValueError:  # JSONDecodeError and TOMLDecodeError are both
+        if toml:
+            return tomllib.loads(source)
+        try:
+            return json.loads(source)
+        except ValueError:
+            return jsonc_loads(source) if len(source) <= MAX_BYTES else None
+    except (ValueError, RecursionError):  # JSONDecodeError and TOMLDecodeError are both ValueErrors
         return None
+
+
+_KEY_IN_LINE = re.compile(r'"([A-Za-z_$][\w$]*)"|^\s*([A-Za-z_$][\w$]*)\s*=|^\[+(?:[^]]*\.)?([A-Za-z_$][\w$]*)\]')
 
 
 def keys(path: str, source: str) -> list[tuple[str, int]]:
     """(dotted key path, line) for identifier-like keys of nested objects, arrays not descended."""
     data = _load(source, path.endswith(".toml"))
     out: list[tuple[str, int]] = []
-    lines = source.split("\n")
-
-    def line_of(k: str) -> int:
-        needle = re.compile(rf'"{re.escape(k)}"|^\s*{re.escape(k)}\s*=|^\[+([^]]*\.)?{re.escape(k)}\]')
-        for i, l in enumerate(lines, 1):
-            if needle.search(l):
-                return i
-        return 0
+    first: dict[str, int] = {}  # a key's first line; the same name elsewhere is found there too
+    for i, l in enumerate(source.split("\n"), 1):
+        for m in _KEY_IN_LINE.finditer(l):
+            first.setdefault(m[1] or m[2] or m[3], i)
 
     def walk(obj, prefix: str, depth: int) -> None:
         for k, v in obj.items():
@@ -71,7 +77,7 @@ def keys(path: str, source: str) -> list[tuple[str, int]]:
             if not isinstance(k, str) or not _IDENT.match(k):
                 continue
             q = f"{prefix}.{k}" if prefix else k
-            out.append((q, line_of(k)))
+            out.append((q, first.get(k, 0)))
             if isinstance(v, dict) and depth < MAX_DEPTH:
                 walk(v, q, depth + 1)
 
@@ -84,12 +90,15 @@ _MISSING = object()
 
 
 def value(source: str | None, qualname: str, path: str):
-    data = _load(source, path.endswith(".toml"))
-    for part in qualname.split("."):
-        if not isinstance(data, dict) or part not in data:
-            return _MISSING
-        data = data[part]
-    return data
+    def find(data, parts: list[str]):
+        if not parts:
+            return data
+        for n in range(1, len(parts) + 1) if isinstance(data, dict) else ():  # a key may have dots: "lodash.merge"
+            if (key := ".".join(parts[:n])) in data and (v := find(data[key], parts[n:])) is not _MISSING:
+                return v
+        return _MISSING
+
+    return find(_load(source, path.endswith(".toml")), qualname.split("."))
 
 
 def parses(source: str | None, path: str) -> bool:

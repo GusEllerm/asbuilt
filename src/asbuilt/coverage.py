@@ -23,6 +23,7 @@ class NoteCoverage:
     stamped: bool
     bindings: int
     ambiguous: list[str] = field(default_factory=list)  # names in several files, so not anchored: what to write instead
+    waiting: list[str] = field(default_factory=list)  # names that would bind now, but the note's stamp doesn't have
     untracked: dict[str, list[str]] = field(default_factory=dict)  # mention → files git doesn't track yet that resolve it
 
     @property
@@ -54,8 +55,10 @@ def coverage(repo: str | Path, vault_rel: str) -> list[NoteCoverage]:
         latest = st.latest(st.for_note(all_stamps, note))
         before = latest.meant() if latest else None
         res = sy.resolve_note(f"{vault_rel}/{note}", text, idx, ms, before)
-        # Anchored = stamping would bind it (the same rule), so the number is what the gate checks.
-        anchored = sum(1 for r in res if any(stp.binds(r, c, mode=mode, idx=idx, vault_rel=vault_rel) for c in r.candidates))
+        # Anchored is what the gate checks: what the stamp binds, or, if there is none of this text, what it would.
+        would = {r.mention.raw for r in res if any(stp.binds(r, c, mode=mode, idx=idx, vault_rel=vault_rel) for c in r.candidates)}
+        stamped = latest is not None and latest.note_hash == st.note_hash(text)
+        anchored = sum(1 for m in ms if m.raw in (before if stamped else would))
         unresolved = [r for r in res if r.status == sy.UNRESOLVED]
         dangling = sorted({r.mention.raw for r in unresolved if stp._code_like(r.mention)})
         pending: dict[str, list[str]] = {}
@@ -65,10 +68,11 @@ def coverage(repo: str | Path, vault_rel: str) -> list[NoteCoverage]:
                     files = sorted({c.path for c in r2.candidates if c.path not in idx.files and c.path not in idx.all_files})
                     if files:
                         pending[r.mention.raw] = files
-        ambiguous = stp.ambiguous_lines(note, [r for r in res if r.status == sy.AMBIGUOUS], limit=100)[1:]
+        ambiguous = stp.ambiguous_lines(note, stp.plan(repo, f"{vault_rel}/{note}", text, idx, latest, vault_rel=vault_rel,
+                                                       keep=stamped).ambiguous, limit=100)[1:]
         out.append(NoteCoverage(note, len(ms), anchored, dangling, len(unresolved) - len(dangling),
-                                latest is not None and latest.note_hash == st.note_hash(text),
-                                len(latest.bindings) if latest else 0, [l.strip() for l in ambiguous], pending))
+                                stamped, len(latest.bindings) if latest else 0, [l.strip() for l in ambiguous],
+                                sorted(would - before.keys()) if stamped else [], pending))
     return out
 
 
@@ -96,6 +100,12 @@ def report(rows: list[NoteCoverage], as_json: bool = False) -> str:
         lines += [f"  {n} {a}" for n, a in amb[:40]]
         if len(amb) > 40:
             lines.append(f"  … {len(amb) - 40} more")
+    waiting = [(r.note, m) for r in rows for m in r.waiting]
+    if waiting:
+        lines.append(f"\n{len(waiting)} name(s) that nothing checks yet, though their code is here; `asbuilt rebind` binds them:")
+        lines += [f"  {n}: `{m}`" for n, m in waiting[:40]]
+        if len(waiting) > 40:
+            lines.append(f"  … {len(waiting) - 40} more")
     pending = {(r.note, m): fs for r in rows for m, fs in r.untracked.items()}
     dang = [(r.note, d) for r in rows for d in r.dangling if (r.note, d) not in pending]
     if dang:

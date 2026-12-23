@@ -753,6 +753,7 @@ def jsonc_loads(text: str):
     """JSON with comments and trailing commas (tsconfig.json, wrangler.jsonc)."""
     import json
     out, i, n, in_str = [], 0, len(text), False
+    comma = None  # where `out` has a comma with nothing but space after it yet
     while i < n:
         ch = text[i]
         if in_str:
@@ -766,7 +767,7 @@ def jsonc_loads(text: str):
             i += 1
             continue
         if ch == '"':
-            in_str = True
+            in_str, comma = True, None
             out.append(ch)
             i += 1
         elif text.startswith("//", i):
@@ -776,10 +777,12 @@ def jsonc_loads(text: str):
             j = text.find("*/", i + 2)
             i = n if j < 0 else j + 2
         else:
+            if ch in "}]" and comma is not None:
+                out[comma] = ""
+            comma = len(out) if ch == "," else comma if ch.isspace() else None
             out.append(ch)
             i += 1
-    cleaned = re.sub(r",(\s*[}\]])", r"\1", "".join(out))
-    return json.loads(cleaned)
+    return json.loads("".join(out))
 
 
 def path_aliases(read) -> list[tuple[str, list[str]]]:

@@ -51,6 +51,7 @@ class Stamp:
     reason: str = ""
     dangling: list[str] = field(default_factory=list)  # code-like mentions that resolve to nothing in src
     snapshot: bool = False  # P25: a dated record; binds nothing, never blocks
+    ambiguous: list[str] = field(default_factory=list)  # names in several files, so bound to none until the note says which
     acks: int = 0  # times someone has said this text is still right, instead of editing it
 
     def meant(self) -> dict[str, set[str]]:
@@ -72,8 +73,9 @@ class Stamp:
         access token (GitGuardian flagged exactly that on a user's repo, 2026-09-28)."""
         d = asdict(self)
         d["bindings"] = {t: _binding_out(b) for t, b in self.bindings.items()}
-        if not self.acks:
-            del d["acks"]
+        for optional in ("ambiguous", "acks"):
+            if not d[optional]:
+                del d[optional]
         return json.dumps({"v": 2, **d}, separators=(",", ":"))
 
     @classmethod
@@ -148,7 +150,15 @@ _NOTE_FIELD = re.compile(rb'^\{(?:"v":\d+,)?"note":("(?:[^"\\]|\\.)*")')
 def _note_of(line: bytes) -> str:
     """The note a line is about, without parsing the rest of it."""
     m = _NOTE_FIELD.match(line)
-    return json.loads(m.group(1)) if m else json.loads(line)["note"]
+    try:
+        return json.loads(m.group(1)) if m else json.loads(line)["note"]
+    except (ValueError, KeyError, TypeError):
+        raise Unreadable(f"stamps.jsonl has a line that is no stamp: {line[:40].decode(errors='replace')!r}. If it has conflict markers, "
+                         "delete those and keep the lines of both sides") from None
+
+
+class Unreadable(RuntimeError):
+    pass
 
 
 def _lines(p: Path) -> list[bytes]:

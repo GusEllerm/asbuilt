@@ -63,16 +63,16 @@ def cmd_stamp(args: argparse.Namespace) -> int:
         print(f"refused: {e}", file=sys.stderr)
         return 2
     print(f"stamped {args.note}: {r.linked} bindings, {len(r.stamp.unresolved)} unresolved mentions, verdict={r.stamp.verdict}")
-    for f in r.failed:
-        print(f"  failed: {f}", file=sys.stderr)
+    for line in stp.said(r):
+        print(line, file=sys.stderr)
     return 0
 
 
 def cmd_ack(args: argparse.Namespace) -> int:
-    from . import ack, stamp as stp, stamps as st
+    from . import ack, affected as af, drift_io, stamp as stp, stamps as st
     try:
         return ack.run(Path(args.repo), args.vault, ack.groups(args.steps or []), by=args.by)
-    except (ack.AckError, stp.StampError, st.Busy) as e:
+    except (ack.AckError, stp.StampError, st.Busy, af.CannotVerify, drift_io.DriftError) as e:
         print(f"asbuilt ack: {e}", file=sys.stderr)
         return 2
 
@@ -300,11 +300,13 @@ def main(argv: list[str] | None = None) -> int:
         argv = ["ack", *ack.argv(argv[1:])]
     args = ap.parse_args(argv)
     from .config import ConfigError
+    from .drift_io import DriftError
+    from .stamps import Unreadable
     try:
         if hasattr(args, "vault") and args.cmd != "new-vault":
             _resolve(args)
         return args.fn(args)
-    except ConfigError as e:
+    except (ConfigError, DriftError, Unreadable) as e:
         print(f"asbuilt: {e}", file=sys.stderr)
         return 2
 
@@ -347,7 +349,7 @@ def cmd_affected(args: argparse.Namespace) -> int:
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
-    from . import affected as af, check as ck
+    from . import affected as af, arrivals, check as ck
     try:
         reports = af.verify(Path(args.repo), args.vault)
     except af.CannotVerify as e:
@@ -368,6 +370,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
             print("  " + line)
         if skipped := af.unparsed(reports):
             print("  " + skipped)
+        if late := af.unbound(Path(args.repo), args.vault, reports):
+            print(f"  not checked yet: code that {len(late)} note{'s' if len(late) > 1 else ''} already named is here now, as after a merge. "
+                  "`asbuilt ack` binds it: " + arrivals.line(late))
         if bad:
             print("Unreconciled notes: this commit changed code they mention without an update or ack (pre-commit skipped?).")
     # A check that could not run must not pass: drift missing in CI read as success until 0.2.3.
@@ -421,10 +426,14 @@ def cmd_install(args: argparse.Namespace) -> int:
         print(msg)
     p = st.stamps_path(repo / args.vault)
     if p.exists():
-        print("existing stamps found: if livedocs 0.1 made them, run `asbuilt rebind` once and commit, "
-              "so TypeScript notes bind symbols instead of whole files.")
+        print("existing stamps found: after an upgrade, run `asbuilt rebind` once and commit, so that notes nobody edits bind by the "
+              "current rules too.")
         if p.stat().st_size > 1_000_000:
             print(f"{p.relative_to(repo)} is {p.stat().st_size / 1e6:.0f} MB, mostly superseded stamps: `asbuilt compact` drops them.")
+    from . import config
+    if config.load(repo).get("gate") == "branch":
+        print("\"gate\": \"branch\" lets commits on a branch through with notes left to reconcile, so CI has to stop the merge: "
+              "run `asbuilt verify` in a job on pull requests, and make it required.")
     print("done. CI: run `asbuilt verify` in a job to catch --no-verify commits, merges and rebases.")
     return 0
 

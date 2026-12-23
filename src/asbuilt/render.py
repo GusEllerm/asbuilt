@@ -36,7 +36,8 @@ def render(r: Report, max_chars: int = 1500, show_warnings: bool = True, max_war
         if f.kind == "anchor-missing":
             body.append(f"{f.target}: no longer found ({f.detail}). {loc}")
         elif f.kind == "file":
-            body.append(f"{f.path}: file changed since {f.base_commit[:7] if f.base_commit else 'it was stamped'}. {loc}")
+            why = f" ({f.detail})" if f.detail and f.detail != "file changed" else ""
+            body.append(f"{f.path}: file changed since {f.base_commit[:7] if f.base_commit else 'it was stamped'}{why}. {loc}")
         elif f.kind == astdiff.UNCHANGED:
             body.append(f"{f.path}#{f.qualname}: {f.detail or 'unchanged'}. {loc}")
         elif f.kind == "moved":

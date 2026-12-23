@@ -115,7 +115,10 @@ BROKEN_CODES = frozenset({"symbol_not_found", "file_not_found"})
 
 
 def parse_lock(text: str) -> dict[tuple[str, str], str]:
-    return {(b["doc"], b["target"]): b["sig"] for b in tomllib.loads(text).get("bindings", ())}
+    try:
+        return {(b["doc"], b["target"]): b["sig"] for b in tomllib.loads(text).get("bindings", ())}
+    except (tomllib.TOMLDecodeError, KeyError) as e:
+        raise DriftError(f"drift.lock can't be read ({e}). If it has conflict markers, keep the lines of both sides") from None
 
 
 _LOCKS: dict[str, tuple[tuple[int, int, int], dict[tuple[str, str], str]]] = {}

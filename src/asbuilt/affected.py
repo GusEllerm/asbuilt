@@ -111,6 +111,13 @@ def verify(repo: str | Path, vault_rel: str, *, refine: bool = False, git_repo: 
                      compare_edited=f"{vault_rel}/{n}" not in editing, git_repo=git_repo, idx=idx) for n in notes]
 
 
+def unbound(repo: Path, vault_rel: str, rs: list[ck.Report]) -> dict[str, list[str]]:
+    """Notes that need nobody, and name code that nothing is bound to yet: note → the mentions."""
+    from . import arrivals
+    fine = {r.note for r in rs if r.state == ck.FRESH or r.reasons == ["unbound"]}
+    return arrivals.unbound(repo, vault_rel, st.load(repo / vault_rel), functools.cache(lambda: ck._index(repo)), only=fine)
+
+
 def unparsed(rs: list[ck.Report]) -> str | None:
     """A line for notes that weren't checked because a file they name doesn't parse, here or in this Python:
     such a file defines nothing, so nothing in it can be compared."""

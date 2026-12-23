@@ -1,11 +1,13 @@
 """What a mention claims: a config file by its keys (P42), a name in several files (P43), a name that
 the code doesn't have yet (P44)."""
 
+import json
 import shutil
+import subprocess
 
 import pytest
 
-from asbuilt import check as ck, cli, configkeys, coverage, drift_io, mentions as mn, stamp as stp, stamps as st, symbols as sy
+from asbuilt import arrivals, astdiff, check as ck, cli, configkeys, coverage, drift_io, mentions as mn, stamp as stp, stamps as st, symbols as sy
 from asbuilt.hooks import pre_commit
 from test_records import V, _commit, _git, _state, _sub, _verify, repo  # noqa: F401  (a fixture)
 
@@ -142,7 +144,7 @@ def test_code_that_arrives_is_bound_to_the_notes_that_named_it(repo, capsys):
     (repo / "src/pkg/new.py").write_text("def later():\n    return 1\n")
     _commit(repo)
     out = capsys.readouterr().out
-    assert "adds code these notes already named" in out and "N.md (`later()`)" in out
+    assert "the code these notes already named is here" in out and "N.md (`later()`)" in out
     assert _targets(repo) == {"src/pkg/a.py#foo", "src/pkg/new.py#later"}
     assert st.load(repo / V).latest("N.md").verdict == st.ACK and not st.load(repo / V).latest("N.md").dangling
     _sub(repo, "src/pkg/new.py", "return 1", "return 2")
@@ -173,3 +175,269 @@ def test_a_note_that_bound_nothing_starts_to(repo):
     _sub(repo, "src/pkg/a.py", "def bar(y):", "def later():\n    return 0\n\n\ndef bar(y):")
     _commit(repo)
     assert _state(repo, "N.md").state == ck.FRESH and _targets(repo) == {"src/pkg/a.py#later"}
+
+
+# --- an ack of a note that nobody edited changes none of its bindings ---
+
+def _run(n, comment="c1"):
+    return f"def run():\n    # {comment}\n    return {n}\n"
+
+
+def test_an_ack_keeps_every_binding_of_a_note_from_before_the_rule(repo):
+    """0.3 bound a name in every file that defines it. The gate's own acks must not take that away."""
+    _note(repo, "Calls `run()`, `src/pkg/a.py` and `package.json`.")
+    (repo / "package.json").write_text('{"version": "1"}\n')
+    for f in "bc":
+        (repo / f"src/pkg/{f}.py").write_text(_run(f == "c"))
+    _git(repo, "add", "-A")
+    ambiguous = stp.stamp(repo, V, "N.md", by="test").stamp
+    assert ambiguous.ambiguous == ["run()"] and "run()" not in ambiguous.meant()
+    old = {**ambiguous.bindings, "src/pkg/a.py": st.Binding(drift_io.link(repo, f"{V}/N.md", "src/pkg/a.py"), qualnames=[""])}
+    for f in "bc":
+        t = f"src/pkg/{f}.py#run"
+        old[t] = st.Binding(drift_io.link(repo, f"{V}/N.md", t), qualnames=["run"], members={"run": astdiff.member_hash(_run(f == "c"), "run")})
+    raws = {t: [["run()" if "run" in t else t, 3]] for t in old}
+    st.put(repo / V, st.Stamp(**{**ambiguous.__dict__, "bindings": old, "mentions": raws, "ambiguous": []}))
+    _commit(repo)
+    _sub(repo, "src/pkg/b.py", "c1", "c2")
+    _commit(repo)  # the gate acks the comment
+    assert _targets(repo) == set(old) and st.load(repo / V).latest("N.md").verdict == st.ACK
+    _sub(repo, "src/pkg/c.py", "True", "False")
+    _commit(repo, blocked=True)
+    assert cli.main(["ack", "N.md", "-m", "fine"]) == 0 and _targets(repo) == set(old)
+    _commit(repo)
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"package.json"}  # asked for: the current rules
+
+
+def test_a_name_keeps_its_file_although_the_note_names_another(twice):
+    _note(twice, "`only()` is started by `src/pkg/b.py`.")
+    (twice / "src/pkg/c.py").write_text("def only():\n    # c1\n    return 1\n")
+    _commit(twice)
+    assert _targets(twice) == {"src/pkg/c.py#only"}
+    with (twice / "src/pkg/b.py").open("a") as f:
+        f.write("\n\ndef only():\n    return 9\n")
+    _sub(twice, "src/pkg/c.py", "c1", "c2")
+    _commit(twice)
+    _note(twice, "`only()` is started by `src/pkg/b.py`, always.")
+    _commit(twice)
+    assert _targets(twice) == {"src/pkg/c.py#only"}
+    _note(twice, "`src/pkg/b.py#only` starts.")  # how a note says otherwise
+    _commit(twice)
+    assert _targets(twice) == {"src/pkg/b.py#only"}
+
+
+def test_a_method_keeps_its_name_when_a_function_takes_it(repo):
+    (repo / "src/pkg/c.py").write_text("class C:\n    def only(self):\n        # c1\n        return 1\n")
+    _note(repo, "Calls `only()`.")
+    _commit(repo)
+    (repo / "src/pkg/z.py").write_text("def only():\n    return 0\n")
+    _sub(repo, "src/pkg/c.py", "c1", "c2")
+    _commit(repo)
+    assert _targets(repo) == {"src/pkg/c.py#C"}
+
+
+def test_a_name_goes_with_its_code_and_says_when_it_cannot(repo, capsys):
+    _note(repo, "Calls `only()`.")
+    (repo / "src/pkg/b.py").write_text("def only():\n    return 1\n")
+    _commit(repo)
+    (repo / "src/pkg/c.py").write_text("def only():\n    return 2\n")
+    _commit(repo)
+    _git(repo, "mv", "src/pkg/b.py", "src/pkg/d.py")
+    _commit(repo)
+    assert _targets(repo) == {"src/pkg/d.py#only"}  # the same code, in another file
+    _git(repo, "mv", "src/pkg/d.py", "src/pkg/e.py")
+    _sub(repo, "src/pkg/e.py", "1", "3")
+    _commit(repo, blocked=True)
+    capsys.readouterr()
+    assert cli.main(["ack", "N.md", "-m", "fine"]) == 0
+    assert "`src/pkg/c.py#only`, `src/pkg/e.py#only`" in capsys.readouterr().out and _targets(repo) == set()
+    _git(repo, "reset", "-q", "--hard")
+    _git(repo, "rm", "-q", "src/pkg/c.py", "src/pkg/d.py")
+    _commit(repo, blocked=True)
+    capsys.readouterr()
+    assert cli.main(["ack", "N.md", "-m", "fine"]) == 0
+    assert "nothing checks `only()` (line 3) any more" in capsys.readouterr().out
+
+
+def test_the_file_at_that_very_path_counts_only_if_it_has_the_name(config):
+    _note(config, "See `package.json#deploy` and `utils.py#helper`.")
+    (config / "service/package.json").write_text('{"deploy": "a"}\n')
+    (config / "src/pkg/utils.py").write_text("def helper():\n    return 1\n")
+    _commit(config)
+    (config / "utils.py").write_text("print(1)\n")
+    _commit(config)
+    assert _targets(config) == {"service/package.json", "src/pkg/utils.py#helper"}
+    _sub(config, "service/package.json", '"a"', '"b"')
+    _commit(config, blocked=True)
+
+
+@pytest.mark.parametrize("path", [".github/workflows/ci.yml", "./web/style.css"])
+def test_a_path_may_start_with_a_dot(repo, path):
+    f = repo / path
+    f.parent.mkdir(parents=True)
+    f.write_text("a: 1\n")
+    _note(repo, f"See `{path}`.")
+    _commit(repo)
+    f.write_text("a: 2\n")
+    _commit(repo, blocked=True)
+
+
+# --- what a file's text can do to its keys ---
+
+def test_keys_in_a_file_that_does_not_parse(config, capsys):
+    """Broken, or written for a newer parser (TOML 1.1's inline tables): any change in it may be to the key."""
+    _note(config, "See `pyproject.toml#project.name`.")
+    _commit(config)
+    before = st.load(config / V).latest("N.md").bindings["pyproject.toml"].members
+    _sub(config, "pyproject.toml", "[project]", "x = [\n[project]")
+    _commit(config, blocked=True)
+    assert "can't be parsed" in capsys.readouterr().out
+    assert cli.main(["ack", "N.md", "-m", "fine"]) == 0
+    _commit(config)
+    assert st.load(config / V).latest("N.md").bindings["pyproject.toml"].members == before  # what it said when it could be read
+    _sub(config, "pyproject.toml", "x = [\n", "")
+    _sub(config, "pyproject.toml", '"x"', '"y"')
+    _commit(config, blocked=True)
+    assert "project.name" in capsys.readouterr().out
+
+
+def test_a_key_in_a_file_that_never_parsed_is_still_asked_about(config):
+    (config / "broken.toml").write_text('x = [\n[project]\nname = "a"\n')
+    _note(config, "See `broken.toml#project.name`.")
+    _commit(config)
+    _sub(config, "broken.toml", '"a"', '"b"')
+    _commit(config, blocked=True)
+
+
+@pytest.mark.parametrize("text, key, differs", [
+    ('\ufeff{"version": "1"}', "version", '\ufeff{"version": "2"}'),
+    ('{"dependencies": {"lodash.merge": "4", "lodash": "3"}}', "dependencies.lodash.merge", '{"dependencies": {"lodash.merge": "5", "lodash": "3"}}'),
+    ('{"pattern": "^[0-9]{1,}$", /* c */ }', "pattern", '{"pattern": "^[0-9]{1}$"}'),
+    ('{"max": 3, "rows": [%s]}' % ",".join(["1"] * 700_000), "max", '{"max": 4, "rows": []}'),  # over 1 MB
+])
+def test_values_are_read_as_they_are(text, key, differs):
+    h = configkeys.member_hash(text, key, "x.json")
+    assert h and h != configkeys.member_hash(differs, key, "x.json")
+
+
+def test_text_nested_too_deep_to_parse_defines_nothing():
+    assert not configkeys.parses("[" * 100_000, "x.json") and not astdiff.parses("x = " + "-" * 60_000 + "1")
+    assert sy._symbols_in_source("x.py", "x = " + "-" * 60_000 + "1") == [] == configkeys.keys("x.json", "[" * 100_000)
+
+
+@pytest.mark.parametrize("cfg", [{"file_anchors": True}, {"path_anchors": "file"}])
+def test_a_project_can_ask_for_whole_files(config, cfg):
+    (config / ".asbuilt/config.json").write_text(json.dumps({"vault": V, **cfg}))
+    _note(config, "See `package.json`.")
+    _commit(config)
+    _sub(config, "package.json", '"1"', '"2"')
+    _commit(config, blocked=True)
+
+
+@pytest.mark.parametrize("mention", ["package.json#* ", "package.json#*:3"])
+def test_a_star_however_it_is_written(config, mention):
+    _note(config, f"All of `{mention}`.")
+    _commit(config)
+    _sub(config, "package.json", '"1"', '"2"')
+    _commit(config, blocked=True)
+
+
+@pytest.mark.parametrize("mention, code, a, b", [
+    ("P.level", "class P:\n    @property\n    def level(self):\n        return self._l\n\n    @level.setter\n    def level(self, v):\n        self._l = v\n",
+     "= v", "= v * 2"),
+    ("over_l()", "from typing import overload\n\n\n@overload\ndef over_l(x: int) -> int: ...\n@overload\ndef over_l(x: str) -> str: ...\ndef over_l(x):\n    return x\n",
+     "return x", "return x * 2"),
+])
+def test_every_definition_of_a_name_counts(repo, mention, code, a, b):
+    (repo / "src/pkg/c.py").write_text(code)
+    _note(repo, f"See `{mention}`.")
+    _commit(repo)
+    _sub(repo, "src/pkg/c.py", a, b + "  # changed")
+    _commit(repo, blocked=True)
+    first = "py2:" + astdiff._py_member_hash(code, mention.removesuffix("()"))  # how stamps made before 0.5 have it
+    assert astdiff.member_matches(first, code.replace(a, b), mention.removesuffix("()"))
+
+
+# --- more of what may arrive ---
+
+@pytest.mark.parametrize("mention, files, a, b", [
+    ("conf/new.json#*", {"conf/new.json": '{"a": 1}\n'}, "1", "2"),
+    ("later.py#*", {"later.py": "X = 1\n"}, "1", "2"),
+    ("package.json#scripts.lint:fix", {"package.json": '{"scripts": {"lint:fix": "x"}}\n'}, '"x"', '"y"'),
+    ("src/widgets", {"src/widgets/index.ts": "export default function W() { return 1 }\n"}, "1", "2"),
+    ("<Card />", {"src/ui/c.tsx": "export default function Panel() { return 1 }\n", "src/ui/index.ts": "export { default as Card } from './c';\n"}, "1", "2"),
+])
+def test_whatever_a_note_named_first_is_checked_from_the_commit_that_adds_it(config, mention, files, a, b, capsys):
+    _note(config, f"There will be `{mention}`.")
+    _commit(config)
+    assert _targets(config) == set()
+    for f, text in files.items():
+        (config / f).parent.mkdir(parents=True, exist_ok=True)
+        (config / f).write_text(text)
+    _commit(config)
+    assert f"N.md (`{mention}`)" in capsys.readouterr().out
+    _sub(config, next(iter(files)), a, b)
+    _commit(config, blocked=True)
+
+
+def test_a_plain_word_does_not_bind_by_itself(repo):
+    _note(repo, "Returns a `result`, and `foo()`.")
+    _commit(repo)
+    (repo / "src/pkg/c.py").write_text("def result():\n    return 1\n")
+    _sub(repo, "src/pkg/a.py", "# c1", "# c2")
+    _commit(repo)  # the gate acks N for the comment, and leaves the word alone
+    assert _targets(repo) == {"src/pkg/a.py#foo"}
+
+
+def test_one_definition_left_settles_a_name(twice, capsys):
+    _note(twice, "Calls `run()`.")
+    _commit(twice)
+    assert _targets(twice) == set() and st.load(twice / V).latest("N.md").ambiguous == ["run()"]
+    _git(twice, "rm", "-q", "src/pkg/b.py")
+    _commit(twice)
+    assert _targets(twice) == {"src/pkg/c.py#run"} and "N.md (`run()`)" in capsys.readouterr().out
+
+
+def test_a_name_that_arrives_twice_is_ambiguous_and_says_so_once(repo, capsys):
+    _note(repo, "Plan: `later()`.")
+    _commit(repo)
+    for f in "bc":
+        (repo / f"src/pkg/{f}.py").write_text("def later():\n    return 1\n")
+    _commit(repo)
+    assert "Write the one you mean" in capsys.readouterr().out
+    _note(repo, "The plan: `later()`.")
+    _commit(repo)
+    assert "Write the one you mean" not in capsys.readouterr().out
+
+
+def test_what_a_merge_brings_together_is_said_and_ack_binds_it(repo, capsys):
+    main = subprocess.run(["git", "-C", str(repo), "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
+    _git(repo, "checkout", "-qb", "code")
+    (repo / "src/pkg/n.py").write_text("def later():\n    return 1\n")
+    _commit(repo)
+    _git(repo, "checkout", "-q", main)
+    _note(repo, "Plan: `later()`.")
+    _commit(repo)
+    _git(repo, "merge", "-q", "--no-ff", "-m", "m", "code")
+    capsys.readouterr()
+    assert _verify() == 0 and "`asbuilt ack` binds it: N.md (`later()`)" in capsys.readouterr().out
+    rows = {r.note: r for r in coverage.coverage(repo, V)}
+    assert (rows["N.md"].anchored, rows["N.md"].waiting) == (0, ["later()"])  # what is checked, not what could be
+    assert cli.main(["ack"]) == 0 and "N.md (`later()`)" in capsys.readouterr().out
+    assert _targets(repo) == {"src/pkg/n.py#later"}
+    _commit(repo)
+    assert _verify() == 0 and "not checked yet" not in capsys.readouterr().out
+
+
+def test_finding_arrivals_starts_few_processes_and_parses_only_what_may_matter(repo, monkeypatch):
+    _note(repo, "Plan: `later()`.")
+    _commit(repo)
+    for i in range(30):
+        (repo / f"src/pkg/m{i}.py").write_text(f"def f{i}():\n    return {i}\n")
+        (repo / f"img{i}.png").write_bytes(b"x")
+    _git(repo, "add", "-A")
+    runs, parsed, real = [], [], subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: runs.append(a[0]) or real(*a, **k))
+    monkeypatch.setattr(sy, "_symbols_in_source", lambda path, source: parsed.append(path) or [])
+    staged = [f"src/pkg/m{i}.py" for i in range(30)] + [f"img{i}.png" for i in range(30)]
+    assert arrivals.notes(repo, staged, st.load(repo / V)) == {} and parsed == [] and len(runs) <= 4

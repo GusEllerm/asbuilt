@@ -113,7 +113,7 @@ def _gate(repo: Path, vault_rel: str, held: contextlib.ExitStack) -> int:
         return 1
     bound = {t.split("#", 1)[0] for (_d, t) in [*(lock or ()), *drift_io.lock(repo)]}
     bound = bound.union(*(all_stamps.latest(n).paths() for n in all_stamps.notes()))
-    waiting = arrivals.notes(repo, relevant, lambda: all_stamps)
+    waiting = arrivals.notes(repo, relevant, all_stamps)
     nothing = not staged_notes and not set(relevant) & bound and not waiting
     if nothing and not set(sg.records(repo, vault_rel)) & set(changed):
         return 0
@@ -151,10 +151,26 @@ def _asks_later(repo: Path, cfg: dict) -> bool:
     return bool(branch) and branch not in gitx.default_branches(repo)
 
 
+def _waited(repo: Path, snap: Path, vault_rel: str, changed: list[str]) -> list[tuple[str, list[str]]]:
+    """Edited notes that waited on changes made by earlier commits of this branch, with those changes. The
+    edit vouches for the whole note, so it must not settle them without a word."""
+    from .. import affected as af, check as ck
+    prefix = f"{vault_rel}/"
+    edited = [p[len(prefix):] for p in changed if p.startswith(prefix) and p.endswith(".md") and (snap / p).exists()]
+    out = []
+    for r in af.reports(repo, vault_rel, edited, snapshot=snap):
+        targets = sorted({f"{f.path}#{f.qualname}" if f.qualname else f.path for f in r.findings if f.path not in changed}) \
+            if r.state in (ck.CHANGED, ck.BROKEN) and not ck.mechanically_benign(r) else []
+        if targets:
+            out.append((r.note, targets))
+    return out
+
+
 def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: dict[str, list[str]], later: bool) -> int:
-    from .. import ack, affected as af, brief, check as ck, render, stamp as stp, stamps as st, symbols as sy
+    from .. import ack, affected as af, arrivals, brief, check as ck, render, stamp as stp, stamps as st, symbols as sy
     from ..staged import copy_records, stage_records
     index = functools.cache(lambda: sy.index(snap, "WORKTREE"))  # of the staged tree, for every stamp here
+    settled = _waited(repo, snap, vault_rel, changed) if later else []
     # Notes being committed are vouched for at this commit: stamp any staged note whose text differs from
     # its last stamp (new notes included), in the snapshot, so it binds exactly the staged content.
     stamped, wrote, known = _stamp_staged_notes(repo, snap, vault_rel, changed, index)
@@ -169,22 +185,25 @@ def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: 
         return 1
     blocking: list[ck.Report] = []
     acked: list[str] = []
-    arrived: list[str] = []
+    arrived: dict[str, list[str]] = {}
+    told: list[str] = [line for r in stamped for line in stp.said(r)]
     ack_it = lambda note, why, **kw: stp.stamp(snap, vault_rel, note, by="pre-commit", verdict=st.ACK, reason=why, idx=index(), **kw)
     for r in reports:
         benign = ck.mechanically_benign(r)
         if r.note in late and (r.state == ck.FRESH or r.reasons == ["unbound"] or benign):
             s = ack_it(r.note, f"the code it names arrived: {', '.join(late[r.note])}", only_if_changed=not benign)
             now = [raw for raw in late[r.note] if raw in s.stamp.meant()]
-            if now and not s.unchanged:
-                arrived.append(f"{r.note} ({', '.join(f'`{raw}`' for raw in now)})")
-            wrote = wrote or not s.unchanged
+            if not s.unchanged:
+                wrote = True
+                told += stp.said(s)
+                if now:
+                    arrived[r.note] = now
         elif r.note not in touched and not any(f.kind == ck.ARRIVED for f in r.findings) or r.state in (ck.FRESH, ck.UNKNOWN, ck.SNAPSHOT):
             continue
         elif not benign:
             blocking.append(r)
         elif not later:  # a branch that is asked once acks once, too
-            ack_it(r.note, ck.mechanical_reason(r))
+            told += stp.said(ack_it(r.note, ck.mechanical_reason(r)))
             acked.append(r.note)
     if blocking and not later:  # and nothing is written: the commit that passes makes these stamps again
         print("asbuilt: commit blocked — these notes mention code this commit changes and have not been reconciled:\n")
@@ -203,11 +222,13 @@ def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: 
     if stamped:
         print("asbuilt: stamped notes in this commit: " + ", ".join(r.stamp.note for r in stamped))
     if arrived:
-        print("asbuilt: this commit adds code these notes already named, and from now on checks them. "
-              "Read whether they describe it as it was built: " + "; ".join(arrived))
-    for r in stamped:
-        for line in stp.ambiguous_lines(r.stamp.note, r.news):
-            print(f"asbuilt: {line}" if not line.startswith(" ") else line)
+        print("asbuilt: the code these notes already named is here, and from now on they are checked. "
+              "Read whether they describe it as it was built: " + arrivals.line(arrived))
+    for note, targets in settled:
+        print(f"asbuilt: {note} was waiting on {', '.join(targets)}, and its edit counts as the answer. If you did not read it against "
+              "that code, do it now.")
+    for line in told:
+        print(f"asbuilt: {line}" if not line.startswith(" ") else line)
     for note in brief.grown(repo, snap, vault_rel, [r.stamp.note for r in stamped]):
         print(f"asbuilt: {note}")
     if skipped := af.unparsed(reports):

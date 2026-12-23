@@ -35,7 +35,7 @@ def _tree(source: str) -> ast.Module | None:
     a vault asks several questions of the same few files (117 notes came to 2,863 parses before this)."""
     try:
         return ast.parse(source)
-    except SyntaxError:
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None
 
 
@@ -48,29 +48,29 @@ def parses(source: str | None, *, path: str | None = None) -> bool:
     return source is not None and _tree(source) is not None
 
 
-def _find(tree: ast.Module, qualname: str) -> ast.AST | None:
-    parts = qualname.split(".")
+def _defines(n: ast.stmt, name: str) -> bool:
+    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return n.name == name
+    if isinstance(n, ast.Assign):
+        return any(isinstance(t, ast.Name) and t.id == name for t in n.targets)
+    return isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.target.id == name
+
+
+def _find_all(tree: ast.Module, qualname: str) -> list[ast.stmt]:
+    """Every definition of a name in its scope: a property has a getter and a setter, an overloaded function
+    its overloads and then the one that runs."""
+    *outer, name = qualname.split(".")
     scope: list[ast.stmt] = tree.body
-    node: ast.AST | None = None
-    for i, part in enumerate(parts):
-        node = None
-        for n in scope:
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == part:
-                node = n
-                break
-            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == part for t in n.targets):
-                node = n
-                break
-            if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.target.id == part:
-                node = n
-                break
-        if node is None:
-            return None
-        if i < len(parts) - 1:
-            if not isinstance(node, ast.ClassDef):
-                return None
-            scope = node.body
-    return node
+    for part in outer:
+        node = next((n for n in scope if _defines(n, part)), None)
+        if not isinstance(node, ast.ClassDef):
+            return []
+        scope = node.body
+    return [n for n in scope if _defines(n, name)]
+
+
+def _find(tree: ast.Module, qualname: str) -> ast.AST | None:
+    return next(iter(_find_all(tree, qualname)), None)
 
 
 def symbol_source(source: str, qualname: str, *, path: str | None = None) -> str | None:
@@ -80,9 +80,11 @@ def symbol_source(source: str, qualname: str, *, path: str | None = None) -> str
     if lang == "config":
         return configkeys.symbol_source(source, qualname, path)
     tree = _tree(source)
-    node = _find(tree, qualname) if tree else None
-    if node is None:
-        return None
+    segs = [_segment(source, n) for n in _find_all(tree, qualname)] if tree else []
+    return "\n".join(s for s in segs if s is not None) or None
+
+
+def _segment(source: str, node: ast.stmt) -> str | None:
     seg = ast.get_source_segment(source, node, padded=True)
     if seg is None:
         return None
@@ -210,12 +212,13 @@ def classify(old_source: str | None, new_source: str | None, qualname: str, *, p
         return Change(REMOVED, old, None)
     if old == new:
         return Change(UNCHANGED, old, new)
-    on, nn = _find(_tree(old_source), qualname), _find(_tree(new_source), qualname)
-    if _sig_dump(on) != _sig_dump(nn):
+    was, now = _find_all(_tree(old_source), qualname), _find_all(_tree(new_source), qualname)
+    decorators = lambda ns: [[ast.unparse(d) for d in getattr(n, "decorator_list", ())] for n in ns]  # noqa: E731
+    if [_sig_dump(n) for n in was] != [_sig_dump(n) for n in now]:
         return Change(SIGNATURE, old, new)
-    if [ast.unparse(d) for d in getattr(on, "decorator_list", ())] != [ast.unparse(d) for d in getattr(nn, "decorator_list", ())]:
+    if decorators(was) != decorators(now):
         return Change(DECORATOR, old, new)
-    if _dump(_strip_docstrings(on)) == _dump(_strip_docstrings(nn)):
+    if [_dump(_strip_docstrings(n)) for n in was] == [_dump(_strip_docstrings(n)) for n in now]:
         return Change(COMMENT_ONLY, old, new)
     return Change(BODY, old, new)
 
@@ -249,6 +252,7 @@ def _classify_other(old_source: str | None, new_source: str | None, qualname: st
 # Member hash schemes. The tag is stored with the hash, so a stamp is always compared with the function
 # that made it: bare hex (stored `ast:`) is the 0.1 Python hash, which depends on the CPython minor.
 PY, TS, JSON = "py2:", "ts1:", "json1:"
+PY_ALL = "py3:"  # of a name defined more than once: every definition. Until 0.5 only the first was hashed (`py2:`)
 _SCHEMES_0_1 = {"0.1 on 3.12": 12, "0.1 on 3.13": 13, "0.1 on 3.15": 15}  # one per spelling of ast.dump
 
 
@@ -261,6 +265,9 @@ def member_hash(source: str | None, qualname: str, *, path: str | None = None) -
     if lang == "config":
         h = configkeys.member_hash(source, qualname, path)
         return JSON + h if h else None
+    tree = _tree(source) if source is not None else None
+    if tree and len(_find_all(tree, qualname)) > 1:
+        return PY_ALL + _py_member_hash(source, qualname, "all")
     h = _py_member_hash(source, qualname)
     return PY + h if h else None
 
@@ -271,7 +278,7 @@ def member_matches(stored: str, source: str | None, qualname: str, *, path: str 
         # A 0.1 Python hash, spelt the way the Python that made it prints a tree. Read all of them: which
         # Python the tool runs on now (a reinstall picks a newer one) says nothing about the code.
         return any(_py_member_hash(source, qualname, s) == stored for s in _SCHEMES_0_1)
-    if member_hash(source, qualname, path=path) == stored:
+    if member_hash(source, qualname, path=path) == stored or stored == PY + (_py_member_hash(source, qualname) or ""):
         return True
     # 0.2.0 to 0.2.2 running on Python 3.15 hashed `is_lazy=0` into every import: the same code, spelt
     # differently. Read those stamps as what they mean instead of asking about each note once.
@@ -287,16 +294,22 @@ def _py_member_hash(source: str | None, qualname: str, scheme: str = "stable") -
            but not method bodies (a note that mentions the class, not the method, doesn't depend on them).
     attribute/constant: the assignment node.
     None if the source doesn't parse or the symbol isn't there.
-    `scheme` is "stable" (current), "lazy" (0.2.0 to 0.2.2 on Python 3.15) or one of _SCHEMES_0_1.
+    `scheme` is "stable" (current), "all" (the same, of every definition of the name), "lazy" (0.2.0 to 0.2.2
+    on Python 3.15) or one of _SCHEMES_0_1.
     """
     tree = _tree(source) if source is not None else None
-    node = _find(tree, qualname) if tree else None
-    if node is None:
+    nodes = _find_all(tree, qualname) if tree else []
+    if not nodes:
         return None
+    payload = "\n\n".join(_payload(n, scheme) for n in (nodes if scheme == "all" else nodes[:1]))
+    return hashlib.sha256(payload.encode()).hexdigest()[:16]
+
+
+def _payload(node: ast.stmt, scheme: str) -> str:
     if scheme in _SCHEMES_0_1:
         dump = functools.partial(_dump_0_1, py=_SCHEMES_0_1[scheme])
         code = lambda n: dump(_strip_docstrings(n))  # noqa: E731
-    elif scheme not in ("stable", "lazy"):
+    elif scheme not in ("stable", "all", "lazy"):
         raise ValueError(f"unknown hash scheme: {scheme!r}")
     else:
         dump = functools.partial(_stable_dump, lazy_zero=scheme == "lazy")
@@ -320,7 +333,7 @@ def _py_member_hash(source: str | None, qualname: str, scheme: str = "stable") -
         decos = getattr(node, "decorator_list", ())
         if decos:
             payload += "\n" + "\n".join(ast.unparse(d) for d in decos)
-    return hashlib.sha256(payload.encode()).hexdigest()[:16]
+    return payload
 
 
 def first_line(src: str | None) -> str:

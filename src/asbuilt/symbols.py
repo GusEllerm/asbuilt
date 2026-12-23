@@ -144,22 +144,25 @@ class SymbolIndex:
     def by_name(self, n: str) -> list[Symbol]:
         return list(self._by_name.get(n, ()))
 
-    def files_matching(self, suffix: str) -> list[str]:
-        suffix = suffix.lstrip("./")
-        hits = self._suffix_hits(suffix)
+    def files_matching(self, suffix: str, whole: bool = True) -> list[str]:
+        """The files a path in a note may mean. `whole`: a file at exactly that path is the only one meant."""
+        while suffix.startswith(("./", "../")):
+            suffix = suffix[suffix.index("/") + 1:]
+        suffix = suffix.lstrip("/")
+        hits = self._suffix_hits(suffix, whole)
         if not hits and self.ts_files:
             for alt in self._ts_forms(suffix):  # @/components/Header, src/world/world, src/components
-                hits = self._suffix_hits(alt)
+                hits = self._suffix_hits(alt, whole)
                 if hits:
                     break
         return hits
 
-    def _suffix_hits(self, suffix: str) -> list[str]:
+    def _suffix_hits(self, suffix: str, whole: bool = True) -> list[str]:
         code = is_code(suffix)
         pool = self.files if code else (self.all_files or self.files)
-        if suffix in pool:  # the whole path: `package.json` is the root's, not every package's
+        if whole and suffix in pool:  # `package.json` is the root's, not every package's
             return [suffix]
-        hits = sorted(f for f in pool if f.endswith("/" + suffix))
+        hits = sorted(f for f in pool if f == suffix or f.endswith("/" + suffix))
         if len(hits) > 1 and code:  # prefer real code over test or docs copies
             src = [h for h in hits if not is_excluded(h)]
             hits = src or hits
@@ -189,7 +192,7 @@ def _symbols_in_source(path: str, source: str) -> list[Symbol]:
     """Python symbols (TS and JSON go through their own modules in `index`)."""
     try:
         tree = ast.parse(source)
-    except SyntaxError:
+    except (SyntaxError, ValueError, RecursionError, MemoryError):  # the last two: nested beyond what Python parses
         return []
     out: list[Symbol] = []
 
@@ -452,6 +455,14 @@ def _prefer_module(cands: list[Symbol], hints: list[str]) -> list[Symbol]:
     return cands
 
 
+def _named_in(idx: SymbolIndex, files: list[str], name: str) -> list[Symbol]:
+    cands = [s for f in files for s in idx.by_qualname(name) if s.path == f]
+    # Else a key of a JSON file that isn't indexed as configuration, or that isn't an identifier. In a file that
+    # doesn't parse here, nothing says that the key is missing.
+    return cands or [Symbol(f, name, KEY) for f in files if configkeys.keyed(f)
+                     and (configkeys.member_hash(idx.read(f), name, f) or not configkeys.parses(idx.read(f), f))]
+
+
 def resolve(m: Mention, idx: SymbolIndex, hints: list[str] = ()) -> Resolution:
     hints = list(hints)
     if m.kind == PATH:
@@ -462,10 +473,8 @@ def resolve(m: Mention, idx: SymbolIndex, hints: list[str] = ()) -> Resolution:
             cands = [Symbol(f, "", FILE) for f in files]
             return Resolution(m, RESOLVED if len(cands) == 1 else SUPERSET, tuple(cands), "path#*")
         if m.symbol:
-            cands = [s for f in files for s in idx.by_qualname(m.symbol) if s.path == f]
-            if not cands:  # a key of a JSON file that isn't indexed as configuration, or not an identifier
-                cands = [Symbol(f, m.symbol, KEY) for f in files if configkeys.keyed(f)
-                         and configkeys.member_hash(idx.read(f), m.symbol, f)]
+            # the file at exactly that path, if it has the name; else any whose path ends that way
+            cands = _named_in(idx, files, m.symbol) or _named_in(idx, idx.files_matching(m.text, whole=False), m.symbol)
             if not cands:
                 return Resolution(m, UNRESOLVED, (), "path:no-symbol")
             return Resolution(m, RESOLVED if len(cands) == 1 else SUPERSET, tuple(cands), "path#symbol")
@@ -574,6 +583,25 @@ class _LangView:
         return self._keep(self._idx.by_name(n))
 
 
+class _FilesView:
+    """The index as if it held only these files."""
+
+    def __init__(self, idx: SymbolIndex, files: set[str]):
+        self._idx, self._files = idx, files
+
+    def __getattr__(self, name):
+        return getattr(self._idx, name)
+
+    def by_qualname(self, q: str) -> list[Symbol]:
+        return [s for s in self._idx.by_qualname(q) if s.path in self._files]
+
+    def by_name(self, n: str) -> list[Symbol]:
+        return [s for s in self._idx.by_name(n) if s.path in self._files]
+
+    def files_matching(self, suffix: str, whole: bool = True) -> list[str]:
+        return [f for f in self._idx.files_matching(suffix, whole=False) if f in self._files]
+
+
 def note_language(idx: SymbolIndex, hints: list[str], first_pass: list[Resolution]) -> str | None:
     """Which language a note is about, in a repository that has more than one: the language of the
     module it is named after, else of at least three quarters (and at least three) of its unambiguous
@@ -598,26 +626,43 @@ def note_language(idx: SymbolIndex, hints: list[str], first_pass: list[Resolutio
 
 
 def resolve_note(note_path: str, note_text: str, idx: SymbolIndex, ms: list[Mention],
-                 before: dict[str, set[str]] | None = None) -> list[Resolution]:
-    """`before`: the files each mention meant when the note was last stamped (`Stamp.meant()`)."""
-    return _settle(_resolve_note(note_path, note_text, idx, ms), before or {})
+                 before: dict[str, set[str]] | None = None, *, keep: bool = False,
+                 same: Callable[[str, Symbol], bool] | None = None) -> list[Resolution]:
+    """`before`: the files each mention meant when the note was last stamped (`Stamp.meant()`). `keep`: the
+    note says what it said then, so every mention still means those files, however many, as long as they
+    have it. `same(raw, symbol)`: whether a symbol is the code that mention meant, found somewhere else."""
+    before = before or {}
+    rs = _resolve_note(note_path, note_text, idx, ms)
+    if keep:
+        hints = module_hints(note_path, note_text)
+        rs = [_kept(r, idx, before.get(r.mention.raw, set()) & idx.all_files, hints) for r in rs]
+    return _settle(rs, before, same or (lambda raw, c: False))
 
 
-def _settle(rs: list[Resolution], before: dict[str, set[str]]) -> list[Resolution]:
-    """A name that several files define means the one in a file the note names by path, if that is one
-    file, or the one it meant before the others appeared; otherwise it is ambiguous. (Binding every match
-    asked about each of them, and 81% of those questions ended in an ack.)"""
+KEPT = ":kept"
+
+
+def _kept(r: Resolution, idx: SymbolIndex, files: set[str], hints: list[str]) -> Resolution:
+    own = resolve(r.mention, _FilesView(idx, files), hints) if files else r  # type: ignore[arg-type]
+    return r if own is r or own.status == UNRESOLVED else Resolution(r.mention, own.status, own.candidates, own.rule + KEPT)
+
+
+def _settle(rs: list[Resolution], before: dict[str, set[str]], same: Callable[[str, Symbol], bool]) -> list[Resolution]:
+    """A name that several files define means the one it meant before the others appeared, or that code where
+    it moved to, or the one in a file the note names by path; otherwise it is ambiguous. (Binding every
+    match asked about each of them, and 81% of those questions ended in an ack.)"""
     named = {c.path for r in rs if r.mention.kind == PATH and r.status == RESOLVED for c in r.candidates}
     out = []
     for r in rs:
-        if r.status in (SUPERSET, CONSTANT_ONLY) and len({c.path for c in r.candidates}) > 1:
-            own = ()
-            for files in (named if r.mention.kind != PATH else set(), before.get(r.mention.raw, set())):
-                if len({c.path for c in own}) != 1:
-                    own = tuple(c for c in r.candidates if c.path in files)
-            if len({c.path for c in own}) == 1:
-                status = r.status if r.status == CONSTANT_ONLY else RESOLVED if len({c.drift_target for c in own}) == 1 else SUPERSET
-                r = Resolution(r.mention, status, own, r.rule + ":one-file")
+        if r.status in (SUPERSET, CONSTANT_ONLY) and len({c.path for c in r.candidates}) > 1 and not r.rule.endswith(KEPT):
+            raw = r.mention.raw
+            for means in (lambda c: c.path in before.get(raw, ()), lambda c: same(raw, c),
+                          lambda c: r.mention.kind != PATH and c.path in named):
+                own = tuple(c for c in r.candidates if means(c))
+                if len({c.path for c in own}) == 1:
+                    status = r.status if r.status == CONSTANT_ONLY else RESOLVED if len({c.drift_target for c in own}) == 1 else SUPERSET
+                    r = Resolution(r.mention, status, own, r.rule + ":one-file")
+                    break
             else:
                 r = Resolution(r.mention, AMBIGUOUS, r.candidates, r.rule)
         out.append(r)
