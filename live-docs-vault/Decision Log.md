@@ -44,6 +44,7 @@ For a decision that needs more than one row, write a note from the [[Decision]] 
 | D26 | 2026-12-23 | **Release livedocs 0.2.3** to PyPI, the last version under that name, before the repository is renamed. | user | [[2026-12-23 Building the Roadmap]] |
 | D27 | 2026-12-23 | **The GitHub repository is renamed `asbuilt`, and asbuilt 0.5.0 is released** to PyPI (0.3 and 0.4 had no release of their own). | user | [[2026-12-23 Building the Roadmap]] |
 | D28 | 2026-12-23 | **The user's machine runs asbuilt 0.5.0, and nine adopters are moved on local branches,** not merged or pushed. One private project is left out for now. | user | [[2026-12-23 Building the Roadmap]] |
+| D29 | 2026-12-23 | **The nine moves are merged** into the branch checked out in each project, without pushing. | user | [[2026-12-23 Building the Roadmap]] |
 | D23 | 2026-10-24 | **Release 0.2.2:** `livedocs coverage` reports mentions that resolve only against files not yet `git add`ed apart from dangling ones, naming the files (from the personal-website session's adoption of 0.2.1). | user | [[2026-10-24 Doc Staleness Review]] |
 | D22 | 2026-10-24 | **The repository `GusEllerm/vault-drift` is public.** GitHub's event log shows it made public on 2026-09-23 at 00:10 UTC by the user, the minute its remote was recorded (`51ebc9b`), so D17's "stays private" (2026-09-24) rested on a mistaken premise; the vault had called it private since. Recorded on 2026-10-24 when the ellerm.com page, which links here, found the discrepancy. Supersedes D17's visibility half. | user | [[2026-10-24 Doc Staleness Review]] |
 | D21 | 2026-10-23 | **Release 0.2.1:** the Obsidian/GUI hook fixes and path rules (P33–P35) and `livedocs signatures` (P36), whose request the user confirmed in this session. | user | [[2026-10-23 TypeScript Support]] |
@@ -190,7 +191,7 @@ Made by agents under D25, within the roadmap. The user can overrule any of them.
 
 ## Open for the user (2026-12-23)
 
-1. **Merge the adopters' moves** (branch `asbuilt/0.5` in nine projects, the personal website's first), and decide about the private project left out. (The releases are done: D26, D27.) Steps in [[2026-12-23 Building the Roadmap]].
+1. **Decide about the private project left out,** and when the adopters' moves are pushed. (The releases are done: D26, D27.) Steps in [[2026-12-23 Building the Roadmap]].
 2. **Should `"gate": "branch"` be the default,** or recommended for projects that merge through pull requests? 65% of hand acks repeat a note acked the same day. The agent kept every commit as the default, because without a required CI job the branch mode checks nothing.
 3. **Should `init` add a Claude Code SessionStart hook that runs `brief`?** Now `AGENTS.md` asks the agent to run it.
 4. **Should this vault be gated by its own tool?** It isn't stamped today.

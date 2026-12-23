@@ -76,7 +76,7 @@ How each proposal was built, and what was decided on the way: [[Decision Log#Whe
 - **livedocs 0.2.2 and older crash on stamps that asbuilt 0.5.0 has written** (`Stamp.__init__() got an unexpected keyword argument 'acks'`), in a project that hasn't moved. 0.2.3 reads them. The guide said an unmoved project "works as it is"; it now says to update pinned CI jobs, virtual environments and other machines first. Found by committing with 0.5.0 in a copy of the personal website, whose CI pins 0.2.2.
 - The global tool on this machine is now asbuilt 0.5.0 (D28). The website must not get a commit on another branch before its move is merged, or its CI breaks.
 - **The private service waits.** I proposed 0.2.3 and `compact` now and asbuilt later. Its agent reports that the user chose to wait and move once, straight to asbuilt; no date. Its agent expects the 100 MB limit in early to mid February 2027 and will raise it before then. It has the steps. A branch with stamps from before a `compact` conflicts with it; keeping both sides and running `compact` again settles that.
-- **Nine of the other ten are moved on a branch, `asbuilt/0.5`,** in each repository, on top of the branch that was checked out. Nothing is merged or pushed. Made in clones, committed through each project's own gate, then fetched in, so no checkout changed. One private project is left out: it is in an organisation's account (all its commits are the user's).
+- **Nine of the other ten are moved,** made in clones, committed through each project's own gate, fetched in as `asbuilt/0.5` and fast-forwarded into the branch that was checked out (D28, D29). Nothing is pushed. One private project is left out: it is in an organisation's account (all its commits are the user's).
 - **CI moved in the same commit** in the website, gravity-works and scheduler-dojo. Baesian's test of the real tool and an unpublished project's validator needed the new folder's name.
 - **The four stale notes in the two games were read, and all four were wrong.** One said no line a player can build touches a wet patch; 10 of 24 do. One described functions that don't exist. Corrected in a second commit.
 - **Baesian's ten notes are left for a session that knows Baesian:** long design notes with weeks of changes under them. Its CI doesn't run `verify`.
@@ -84,13 +84,14 @@ How each proposal was built, and what was decided on the way: [[Decision Log#Whe
 ### For a 0.5.1
 
 - **"Nothing checks `x` any more, because the code it named is gone"** is said of files that are there: a module over the 600-line limit, or one outside the folders found to hold code (`scripts/node_smoke.mjs`). The binding is dropped by the rules, as in 0.2.2; the reason given is wrong. A path written out in full should probably bind wherever the file is.
+- **A move that arrives by a merge leaves `<vault>/.livedocs/cache/` behind,** and nothing ignores it any more, because the `.gitignore` in it moved: `git add -A` would commit the gate's log. Moved by hand in the nine. `asbuilt` should take the log along the first time it runs in such a checkout.
 - **`init` looks for `.livedocs/` with a slash,** so it missed code that names the folder as `".livedocs"` (an unpublished project's validator).
 - **livedocs 0.2.2's hook passes without checking anything in a moved project.** A clone with an old tool needs to hear about it; nothing in the moved project can make 0.2.2 say so except a hook that calls `asbuilt`, which `init` writes.
 - Asked for by the private service's agent: `verify` gives the reason for each `unknown`; `compact` says when it drops the last stamp of a note that is gone; the release notes say that 0.2.2 called notes `unknown`, and passed, when their code had changed.
 
 ## Decisions
 
-- **User (2026-12-22):** D24, the name; D25, the roadmap and the order. **(2026-12-23):** D26, the release of 0.2.3; D27, the new repository name and the release of 0.5.0; D28, the swap and the moves on branches.
+- **User (2026-12-22):** D24, the name; D25, the roadmap and the order. **(2026-12-23):** D26, the release of 0.2.3; D27, the new repository name and the release of 0.5.0; D28, the swap and the moves on branches; D29, their merge.
 - **Agent:** the table in [[Decision Log]], all within D25.
 
 ## Open threads / next steps
