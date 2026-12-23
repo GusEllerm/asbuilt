@@ -166,6 +166,17 @@ def test_a_stamp_that_hashed_only_the_first_definition(repo, mention, code, targ
     _commit(repo, blocked=True)
 
 
+def test_rebind_replaces_hashes_of_an_older_scheme(repo, capsys):
+    """They cover the first definition, so they can miss a second one that a merge brings."""
+    _note(repo, "See `foo`.")
+    _commit(repo)
+    _hashed_as(repo, "src/pkg/a.py#foo", "foo", "py2:" + astdiff._py_member_hash((repo / "src/pkg/a.py").read_text(), "foo"))
+    _commit(repo)
+    assert cli.main(["rebind"]) == 0 and "rebound 1 note;" in capsys.readouterr().out
+    assert _stamp(repo).bindings["src/pkg/a.py#foo"].members["foo"].startswith("py3:")
+    assert cli.main(["rebind"]) == 0 and "rebound 0 notes;" in capsys.readouterr().out
+
+
 def test_a_method_of_the_second_class_of_that_name(repo):
     _write(repo, "src/pkg/c.py", "class S:\n    def go(self):\n        pass\n\n\nclass S:\n    def stop(self):\n        return 1\n")
     _note(repo, "`S.stop` ends it.")

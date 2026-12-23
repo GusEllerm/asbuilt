@@ -161,8 +161,10 @@ def compact(repo: str | Path, vault_rel: str) -> tuple[int, int]:
     return out
 
 
-def _says_the_same(a: st.Stamp, b: st.Stamp) -> bool:
-    hashes = lambda b: replace(b, members={q: astdiff.current_tag(h) for q, h in b.members.items()})  # noqa: E731
+def _says_the_same(a: st.Stamp, b: st.Stamp, *, to_the_letter: bool = False) -> bool:
+    """`to_the_letter`: a hash of an older scheme doesn't say the same, though the code is what it was."""
+    tag = (lambda h: h) if to_the_letter else astdiff.current_tag
+    hashes = lambda b: replace(b, members={q: tag(h) for q, h in b.members.items()})  # noqa: E731
     says = lambda s: (s.note_hash, {t: hashes(b) for t, b in s.bindings.items()}, s.mentions, s.unresolved, s.ambiguous, s.dangling)  # noqa: E731
     return says(a) == says(b)
 
@@ -400,7 +402,7 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
                  unresolved=p.unresolved, stamped=st.now_iso(), by=by, verdict=verdict, reason=reason,
                  dangling=p.dangling, ambiguous=sorted({r.mention.raw for r in p.ambiguous}))
     first_look = previous is not None and previous.reason == st.FOUND != reason
-    if only_if_changed and previous is not None and _says_the_same(previous, s) and not first_look:
+    if only_if_changed and previous is not None and _says_the_same(previous, s, to_the_letter=rules) and not first_look:
         return StampResult(previous, len(bindings), failed, True, p.ambiguous)
     for old in st.former_names(vault, note):
         forget(repo, vault_rel, old)
@@ -507,7 +509,8 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
     e.g. 0.2's TypeScript symbols replacing whole-file anchors. A new stamp vouches for the code as it is
     now, so a note whose code changed since its stamp is not touched: until 0.2.3 an upgrade marked those
     as verified. A note that already binds what it would bind gets no new stamp (1,027 of one adopter's
-    1,043 rebind stamps said nothing new)."""
+    1,043 rebind stamps said nothing new), unless its hashes are of an older scheme, which can miss a second
+    definition that a merge brings."""
     from . import affected as af, check as ck
     repo = Path(repo)
     vault = repo / vault_rel

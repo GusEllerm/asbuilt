@@ -30,9 +30,10 @@ How each proposal was built, and what was decided on the way: [[Decision Log#Whe
 
 ## How it was checked
 
-- **The suite** passes on Python 3.12, 3.13, 3.14 and 3.15: @@TESTS@@.
-- **Independent reviews.** Each level was reviewed by agents that had not built it, and every confirmed finding was fixed with a test. @@REVIEW@@
-- **Real vaults.** On copies of six adopters, 0.2.3 and 0.5.0 give every note the same verdict, and take as long or less. Copies of all eleven were moved to asbuilt; three of them went all the way through `init`, `rebind`, `compact` and `verify`.
+- **The suite** passes on Python 3.12, 3.13, 3.14 and 3.15: 460 tests, and one skipped before 3.15.
+- **Independent reviews.** Three, by agents that had not built what they reviewed: the gate and the stamps (20 findings), `brief`, `init` and the hooks (23, and 8 small ones), and then the fixes to the first (19, ten of them changes that passed without a word). All confirmed findings are fixed, with tests, but for the ones under [[#Known gaps]]. The scenarios of the last two were run again on the final code.
+- **Real vaults.** On copies of six adopters, 0.2.3 and 0.5.0 give every note the same verdict, and take as long or less. Copies of all eleven were moved to asbuilt; three of them went all the way through `init`, `rebind`, `compact`, a commit and `verify`. Every note that needed a reader before (10, 3 and 2) still did after, and no other. Two whose change couldn't matter became `fresh`, four that had bound nothing now bind something, and the stamps of two deleted notes went. The stamps files went from 24.0, 52.4 and 6.5 MB to 0.6, 0.3 and 0.4 MB. In the private service the commit itself stopped at that project's own hook, which wants its virtual environment.
+- **Hook managers.** husky 9.1.7, lefthook 2.3.3 and pre-commit 4.7.0 were installed and `init`'s advice followed to the letter: each then blocks a stale note, lets an ack through, and puts the stamps in the commit.
 - **The quick starts** in the README were run as written, from a built package.
 - **No file in another project was changed.** Everything ran on copies.
 
@@ -42,7 +43,16 @@ How each proposal was built, and what was decided on the way: [[Decision Log#Whe
 - **Notes from before the tool were never checked.** A commit stamps only the notes it touches, so `init` on an existing vault bound nothing and `verify` passed. Five notes in gravity-works had been so all along. Found by following the README's own quick start.
 - **The old README's accuracy claim was not about the shipped gate.** It quoted run 1 (22 of 23 caught); the rules that ship are run 2's (26 of 32). Corrected.
 - **The path rule is now the largest cost.** 46% of hand acks followed a change to a small code file that a note names by path (D18). 65% of hand acks repeat a note acked the same day, which the branch gate would settle.
+- **Running `brief` on this vault found a fault in it** that six other vaults hadn't: it took the dated headings of this Decision Log for decisions. Fixed.
 - **`init` left a machine path within one `git add -A` of being published** (`.claude/settings.local.json`). Fixed.
+
+## Known gaps
+
+- *Until the `run_export()`*, with an article, is not read as a claim that expires. Deliberate: see [[Decision Log]].
+- `brief` takes 11 seconds on the largest vault, because it runs the whole of `verify`. On the others it takes 0.3 to 3.
+- A stamp from before 0.5 can miss a second definition of a Python name that a merge brings, until `rebind`, an edit or an ack replaces it.
+- An `AGENTS.md` with Windows line endings gets asbuilt's section with Unix ones.
+- 0.2.3 has none of the reviews' fixes. It is only a step on the way to 0.5.0.
 
 ## Release steps (for the user, in this order)
 
@@ -51,8 +61,8 @@ How each proposal was built, and what was decided on the way: [[Decision Log#Whe
 3. **Add a pending publisher on PyPI,** from the account's own Publishing page, because the project doesn't exist there yet: project `asbuilt`, owner `GusEllerm`, repository `asbuilt`, workflow `publish.yml`, environment `pypi`. The first release creates the project. Until then the name is free for anyone to take (it was still free on 2026-12-23).
 4. **Release `asbuilt` 0.5.0:** merge `brief/0.5` (it holds 0.3 and 0.4) to `main`, tag `v0.5.0`, push both. 0.3 and 0.4 need no release of their own.
 5. **Swap the tool:** `uv tool uninstall livedocs && uv tool install asbuilt`.
-6. **Move each adopter,** in its own time: `asbuilt init`, `asbuilt rebind`, `asbuilt compact` where the stamps file is large, commit, and change `livedocs` to `asbuilt` in its CI in the same commit. `init` lists the files. Then read the notes `verify` names: 11 in Baesian, 2 in gravity-works, 3 in the private service, and 1 or 2 elsewhere.
-7. **The private service first gets a proposal:** its owners asked for that before anything touches its stamps file or history (17 MB would become 0.3 MB).
+6. **Move each adopter,** in its own time: `asbuilt init`, `asbuilt rebind`, `asbuilt compact`, commit, and change `livedocs` to `asbuilt` in its CI in the same commit. `init` lists the files. Then read the notes `verify` names: 10 in Baesian, 2 in gravity-works, 3 in the private service, and 1 or 2 elsewhere.
+7. **The private service first gets a proposal:** its owners asked for that before anything touches its stamps file or history (52 MB would become 0.3 MB). It can't wait long: GitHub warns about files over 50 MB, and refuses them over 100.
 
 ## Decisions
 
@@ -67,5 +77,5 @@ How each proposal was built, and what was decided on the way: [[Decision Log#Whe
 ## Notes for the next agent
 
 - `docs/media/src/build.sh` rebuilds the README's recording and pictures; run it when the gate's messages change.
-- The suite takes about 20 seconds with `pytest -n 8 --dist worksteal`.
+- The suite takes about 35 seconds with `pytest -n 8 --dist worksteal`.
 - An adopter's `pre-commit` hook may be its own; `init` never replaces it, so read what it says.
