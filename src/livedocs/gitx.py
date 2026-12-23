@@ -70,17 +70,34 @@ def lock_block(doc: str, target: str, sig: str) -> str:
     return f'doc = "{doc}"\ntarget = "{target}"\nsig = "{sig}"'
 
 
+def blob_bytes(repo: str | Path, ref: str, path: str) -> bytes | None:
+    """`blob_at`, exactly as stored."""
+    p = subprocess.run(["git", "-C", str(repo), "show", f"{ref}:{path}"], capture_output=True, timeout=60)
+    return p.stdout if p.returncode == 0 else None
+
+
 def diff_base(repo: str | Path, doc: str, target: str, sig: str, lock_path: str = "drift.lock") -> str | None:
-    """Newest first-parent commit whose drift.lock contains this exact binding.
+    """Newest first-parent commit whose drift.lock contains this exact binding."""
+    return next(diff_bases(repo, doc, target, sig, lock_path), None)
+
+
+def diff_bases(repo: str | Path, doc: str, target: str, sig: str, lock_path: str = "drift.lock"):
+    """Commits that brought this exact binding into drift.lock, newest first: on the first-parent line, then
+    on the branches merged into it. A merge that brings a binding in may hold the other branch's code, so
+    the caller has to check that a commit's code is what the binding was made from. Last, any note's binding
+    of that code: the note may have been renamed since.
 
     A plain `-S'sig = "…"'` returns the wrong commit when a sig is shared by two
     docs or recurs after a revert (review issue 4), so pickaxe the whole block
     and verify the blob really contains it.
     """
     block = lock_block(doc, target, sig)
-    out = run(repo, "log", "--first-parent", "--format=%H", f"-S{block}", "--", lock_path, check=False)
-    for commit in out.split():
-        blob = blob_at(repo, commit, lock_path)
-        if blob and block in blob:
-            return commit
-    return None
+    seen: set[str] = set()
+    for line, block in ((["--first-parent"], block), ([], block), ([], block.split("\n", 1)[1])):
+        for commit in run(repo, "log", *line, "--format=%H", f"-S{block}", "--", lock_path, check=False).split():
+            if commit in seen:
+                continue
+            seen.add(commit)
+            blob = blob_at(repo, commit, lock_path)
+            if blob and block in blob:
+                yield commit

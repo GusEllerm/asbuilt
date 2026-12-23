@@ -8,7 +8,8 @@ from . import check as ck, drift_io, gitx, stamps as st
 
 
 def affected_notes(repo: str | Path, vault_rel: str, changed: list[str]) -> list[str]:
-    """Notes (vault-relative) with a binding whose path is in `changed`."""
+    """Notes (vault-relative) with a binding whose path is in `changed`, in drift.lock or in their stamp: a
+    merge conflict settled for one side leaves a stamp whose binding the lock has lost."""
     repo = Path(repo)
     changed_set = set(changed)
     notes: set[str] = set()
@@ -16,6 +17,9 @@ def affected_notes(repo: str | Path, vault_rel: str, changed: list[str]) -> list
     for (doc, target), _sig in drift_io.lock(repo).items():
         if target.split("#", 1)[0] in changed_set and doc.startswith(prefix):
             notes.add(doc[len(prefix):])
+    all_stamps = st.load(repo / vault_rel)
+    notes |= {n for n in all_stamps.notes() if n not in notes and changed_set & all_stamps.latest(n).paths()
+              and (repo / vault_rel / n).exists()}
     return sorted(notes)
 
 
@@ -29,7 +33,13 @@ def affected(repo: str | Path, vault_rel: str, *, cached: bool = False, base: st
     if changed is None:
         changed = gitx.changed_files(repo, cached=cached, base=base)
     files_root = Path(snapshot) if snapshot else repo
-    notes = affected_notes(files_root, vault_rel, changed)
+    return reports(repo, vault_rel, affected_notes(files_root, vault_rel, changed), snapshot=snapshot, refine=refine)
+
+
+def reports(repo: Path, vault_rel: str, notes: list[str], *, snapshot: str | Path | None = None,
+            refine: bool = False) -> list[ck.Report]:
+    """`affected`, for notes already picked."""
+    files_root = Path(snapshot) if snapshot else repo
     if not notes:
         return []
     try:
@@ -64,9 +74,12 @@ def verify(repo: str | Path, vault_rel: str, *, refine: bool = False) -> list[ck
     if not vault.is_dir():
         raise CannotVerify(f"there is no vault at {vault_rel}")
     all_stamps = st.load(vault)
-    notes = all_stamps.notes()
-    if why := records_missing(drift_io.lock(repo) if (repo / "drift.lock").exists() else None, all_stamps, vault_rel):
+    lock = drift_io.lock(repo)
+    if why := records_missing(lock if (repo / "drift.lock").exists() else None, all_stamps, vault_rel):
         raise CannotVerify(why)
+    prefix = f"{vault_rel}/"
+    bound = {d[len(prefix):] for d, _ in lock if d.startswith(prefix)}
+    notes = sorted({*all_stamps.notes(), *(n for n in bound if (vault / n).exists())})
     if not notes:
         return []
     try:
@@ -81,9 +94,20 @@ def verify(repo: str | Path, vault_rel: str, *, refine: bool = False) -> list[ck
                      compare_edited=f"{vault_rel}/{n}" not in editing) for n in notes]
 
 
+def unparsed(rs: list[ck.Report]) -> str | None:
+    """A line for notes that weren't checked because a file they name doesn't parse, here or in this Python:
+    such a file defines nothing, so nothing in it can be compared."""
+    hit = {r.note: x.removeprefix("parse-error: ") for r in rs for x in r.reasons if x.startswith("parse-error: ")}
+    if not hit:
+        return None
+    return f"not checked, because {', '.join(sorted(set(hit.values())))} can't be parsed: {', '.join(sorted(hit))}"
+
+
 def _why(r: ck.Report) -> str:
     if r.reasons == [ck.EDITED]:
         return "you edited it; the commit that contains the edit stamps it"
+    if r.reasons == [ck.NO_STAMP]:
+        return "drift.lock binds it, but its stamp is missing"
     return "; ".join(r.reasons)
 
 
@@ -95,7 +119,7 @@ def summary_lines(reports: list[ck.Report]) -> list[str]:
         if ck.mechanically_benign(r):
             extra = " (benign: the members it mentions are unchanged — will be auto-acked at commit)"
         else:
-            kinds = sorted({f.kind for f in r.findings} - {"unchanged"})
+            kinds = sorted({"changed since its stamp" if f.kind == "unknown-base" else f.kind for f in r.findings} - {"unchanged"})
             extra = f" ({', '.join(kinds)})" if kinds else (f" ({_why(r)})" if r.reasons else "")
         out.append(f"{r.state.upper():8} {r.note}{extra}")
     return out
