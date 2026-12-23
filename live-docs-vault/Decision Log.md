@@ -4,7 +4,7 @@ status: active
 authority: specifies
 summary: "Every project decision, with date, who made it (user or agent), and status (accepted, proposed, contested or superseded)."
 created: 2026-09-21
-updated: 2026-10-24
+updated: 2026-12-22
 reviewed: 2026-10-24
 tags: [live-docs, decisions]
 ---
@@ -39,6 +39,8 @@ For a decision that needs more than one row, write a note from the [[Decision]] 
 | D12 | 2026-09-23 | **1a verdict: D then C.** Fix the tooling noise (member-level fingerprints, comment-insensitive hashing, move detection, attribute resolution, dangling-mention warning, file anchors for config files), re-run 1a, then add an LLM judge between the hash and the agent. (Resolves C5.) | user | [[1a Run 1]] |
 | D11 | 2026-09-22 | **Write-time posture: block at commit.** A pre-commit hook compares *staged* blobs; `changed` and `broken` notes in the staged tree must be updated or acked before the commit; `unknown` never blocks. CI runs the same check as the backstop for `--no-verify`, merges and rebases. The Stop hook stays non-blocking (a heads-up). Consequence: every commit's notes are vouched for against that commit's code, so the diff base is always the last commit that touched the stamp. Phase 1a stays list-only; 1b tests block-at-commit directly (update / ack / `--no-verify` behaviour). | user | [[2026-09-22 Resolving the Review]] |
 | D16 | 2026-09-23 | **MIT licence.** (Recorded 2026-10-23; the choice is in the session log.) | user | [[2026-09-23 Runs 1 and 2]] |
+| D24 | 2026-12-22 | **The tool, package and repository are renamed `asbuilt`** (from as-built drawings: the record of what was really built, for whoever works on it next). Chosen over `moored` and `notebound`. Accepts P40; how the old names keep working is the agent's to design. | user | [[2026-12-22 Adopter Study and Roadmap]] |
+| D25 | 2026-12-22 | **[[Roadmap]] accepted in its proposed order, and steps 1–4 (P37–P49) are to be built.** Step 5 (P50–P52) stays proposed. | user | [[2026-12-22 Adopter Study and Roadmap]] |
 | D23 | 2026-10-24 | **Release 0.2.2:** `livedocs coverage` reports mentions that resolve only against files not yet `git add`ed apart from dangling ones, naming the files (from the personal-website session's adoption of 0.2.1). | user | [[2026-10-24 Doc Staleness Review]] |
 | D22 | 2026-10-24 | **The repository `GusEllerm/vault-drift` is public.** GitHub's event log shows it made public on 2026-09-23 at 00:10 UTC by the user, the minute its remote was recorded (`51ebc9b`), so D17's "stays private" (2026-09-24) rested on a mistaken premise; the vault had called it private since. Recorded on 2026-10-24 when the ellerm.com page, which links here, found the discrepancy. Supersedes D17's visibility half. | user | [[2026-10-24 Doc Staleness Review]] |
 | D21 | 2026-10-23 | **Release 0.2.1:** the Obsidian/GUI hook fixes and path rules (P33–P35) and `livedocs signatures` (P36), whose request the user confirmed in this session. | user | [[2026-10-23 TypeScript Support]] |
@@ -93,6 +95,29 @@ From [[TypeScript Support]], built on 2026-10-23 for the personal-website reques
 | P35 | 2026-10-23 | **The gate runs nothing for a commit that touches no note and no bound file, and blocks with a clear message when drift is genuinely missing** (before, a missing drift silently stamped notes unbound). Hooks find `livedocs` and `drift` under a GUI app's minimal PATH via the clone's git config (`livedocs.launcher`, `livedocs.drift`, recorded by `init`) and the usual install directories. | [[2026-10-23 TypeScript Support]] |
 | P36 | 2026-10-23 | **`livedocs signatures`**: the exported API a commit changes, adds or removes (staged or `--rev`), as JSON, for gates that treat API changes as decisions. Built at the Baesian session's request, which relayed the user's approval (Baesian's D56; not confirmed in this session). Adjacent to livedocs' scope (it reuses the parsers, not the notes). | [[2026-10-23 TypeScript Support]] |
 | P32 | 2026-10-23 | **Member hashes carry their scheme** (`py2:`, `ts1:`, `json1:`; bare = 0.1 Python), each compared with the function that made it. `py2` is stable across CPython minors (0.1's was not: CI on 3.12 failed stamps made on 3.13). The TS grammar is pinned exactly; upgrading it is a new scheme. | §2 |
+
+## Proposed: roadmap (awaiting user review)
+
+From [[Adopter Study 2026-12]]; the case for each is in [[Roadmap]].
+
+| ID | Date | Proposal | Ref |
+|---|---|---|---|
+| P37 | 2026-12-22 | Bound `stamps.jsonl`: keep only the stamps still needed; `merge=union` | [[Roadmap]] §1 |
+| P38 | 2026-12-22 | Member hashes that survive Python 3.15 (corrects P32's "stable across CPython minors") | [[Roadmap]] §1 |
+| P39 | 2026-12-22 | Small fixes: no-op `rebind`, parse cache, Stop heads-up, `--version`, note paths, no overwriting of hooks | [[Roadmap]] §1 |
+| P40 | 2026-12-22 | Rename the tool, package and repository together, still reading the old names. (That a rename is needed is the user's; the name is open.) | [[Roadmap]] §2 |
+| P41 | 2026-12-22 | A new README: a short front page, with the detail in a guide | [[Roadmap]] §2 |
+| P42 | 2026-12-22 | Config files bind by key, never whole by default | [[Roadmap]] §3 |
+| P43 | 2026-12-22 | Ambiguous names ask to be qualified | [[Roadmap]] §3 |
+| P44 | 2026-12-22 | Bind a note's mention when the code it names arrives | [[Roadmap]] §3 |
+| P45 | 2026-12-22 | One command to reconcile several notes and stage the files | [[Roadmap]] §3 |
+| P46 | 2026-12-22 | Pull-request mode: ask once per branch | [[Roadmap]] §3 |
+| P47 | 2026-12-22 | A `brief` command for a fresh agent | [[Roadmap]] §4 |
+| P48 | 2026-12-22 | Scaffold what every adopter adds by hand (Decision Log, dated status, reading order, session protocol) | [[Roadmap]] §4 |
+| P49 | 2026-12-22 | Status claims that expire when a named symbol arrives | [[Roadmap]] §4 |
+| P50 | 2026-12-22 | Freshness per claim | [[Roadmap]] §5 |
+| P51 | 2026-12-22 | Anchors beyond this repo's code: other repositories, CI configuration, numbers from a script and its data | [[Roadmap]] §5 |
+| P52 | 2026-12-22 | An audit command for claims that were never true and notes that disagree | [[Roadmap]] §5 |
 
 ## Where the proposals stand (agent summary, 2026-10-23)
 

@@ -4,7 +4,7 @@ status: active
 authority: describes
 summary: "Entry point to this vault: what the project is, where it stands, and what to read first."
 created: 2026-09-21
-updated: 2026-10-23
+updated: 2026-12-22
 reviewed: 2026-10-23
 tags: [live-docs, index]
 ---
@@ -19,7 +19,7 @@ This vault is also the long-term, cross-session memory for the live-docs project
 
 ## Current status
 
-*As of 2026-10-24.*
+*As of 2026-12-22.*
 
 - **Research and review are done.** Three critic agents reviewed design v0.1 ([[2026-09-21 Design Review]]); the user then resolved the contested points ([[2026-09-22 Resolving the Review]]).
 - **[[Live Docs Design]] is at v0.3.** The product is a **guarantee**: an agent reading a note about code is told if that code is technically out of date. Scope is documentation of code only; Obsidian is the interface, not a dependency.
@@ -49,7 +49,8 @@ This vault is also the long-term, cross-session memory for the live-docs project
 - **0.2.1 (2026-10-23, D21):** after the website's Phase 0 review, hooks that work under GUI apps such as the Obsidian Git plugin, `ignore_paths`, no binding of vault notes, media or lockfiles by path (P33–P35); and `livedocs signatures` for the Baesian session's API-change gate (P36).
 - **0.2.2 (2026-10-24, D23):** `livedocs coverage` names the files to `git add` when a note mentions code that isn't tracked yet, instead of listing those mentions as dangling.
 - **Doc staleness review (2026-10-24):** the repo has been public since 2026-09-23 (D22, superseding D17's "private"); corrected figures in [[1b Run 1]]; a version line on every results note. See [[2026-10-24 Doc Staleness Review]].
-- **Open for the user:** the run-1 calibration pass (`results/1a-run1/user-calibration.md`); accepting or rejecting P8–P28 and P30–P36; whether gravity-works and scheduler-dojo run `livedocs rebind` (their TS notes bind whole files until then). (PyPI trusted publishing works: 0.1.1–0.1.4 shipped through it.)
+- **Adopter study and draft roadmap (2026-12-22):** eleven projects use livedocs ([[Adopter Study 2026-12]]); [[Roadmap]] proposes P37–P52. Two problems need fixing first: `stamps.jsonl` grows without limit, and Python hashes differ on 3.15. The user wants the tool and repository renamed; the name is open. See [[2026-12-22 Adopter Study and Roadmap]].
+- **Open for the user:** the new name; the roadmap's order; the run-1 calibration pass (`results/1a-run1/user-calibration.md`); accepting or rejecting P8–P28 and P30–P36; whether gravity-works and scheduler-dojo run `livedocs rebind` (their TS notes bind whole files until then). (PyPI trusted publishing works: 0.1.1–0.1.4 shipped through it.)
 - **Note for agents:** develop livedocs in this checkout or a worktree; since D20 the user's global tool is the PyPI release, so neither reaches other projects' gates.
 - **Candidate next steps:** report the TS gaps upstream to drift (JSX in `.tsx`, `.mjs` and friends, comment-sensitive fingerprints); replay an Astro history once the website has one; note-hygiene guidance (widely mentioned symbols cost per mention); a testbench written by someone else (all three so far were built by the user's agents); report drift's two gaps upstream (percent-encoded links; file fingerprints blind to lines inside module-level strings).
 
@@ -76,6 +77,7 @@ Quick triage without opening every note: `grep -rh --include='*.md' '^summary:' 
   - [[Live Docs Design]] (v0.3): summary, components, freshness states, what the agent sees, the Phase 1 experiment, open questions, and the deferred backlog.
   - [[Implementation Plan]] (v0.2): the Phase 1 code — package layout, verified drift facts, components, the 1a replay harness, milestones.
   - [[Judge]] (draft): step C — an LLM judge between the hash and the agent, its placement, stamps, prompt, cost and evaluation.
+  - [[Roadmap]] (draft): what to fix, rename and build next, from the adopter study (P37–P52).
   - [[TypeScript Support]] (draft v0.1): TS/JS/Astro/JSON parsing, binding rules, member hashes, hash schemes (P26–P32).
 - **Results:**
   - [[1a Run 1]]: the first replay run on hpc-bridge — numbers, causes, and the options they leave open.
@@ -86,12 +88,14 @@ Quick triage without opening every note: `grep -rh --include='*.md' '^summary:' 
   - [[2026-09-21 Design Review]]: three critics, two rounds, and what changed as a result.
   - [[2026-09-22 Implementation Plan Review]]: eleven issues against plan v0.1, most verified on the testbench.
 - **Research** (authority `reference`; re-check anything older than a few months):
+  - [[Adopter Study 2026-12]]: how eleven projects use livedocs, what it costs them, and what it misses.
   - [[Evidence - Agents and Stale Context]]: why the problem matters, and the corrected Meetless reading.
   - [[Prior Art - Code-Coupled Documentation]]: Fiberplane drift, Swimm, detection research, fingerprinting.
   - [[Prior Art - Agent Memory Systems]]: how agent memory handles staleness today.
   - [[Obsidian Platform Constraints]]: what Obsidian can and can't do here.
 - **Decisions:** [[Decision Log]]
 - **Sessions** (newest first):
+  - [[2026-12-22 Adopter Study and Roadmap]]
   - [[2026-10-24 Doc Staleness Review]]
   - [[2026-10-23 TypeScript Support]]
   - [[2026-10-23 Vault Gaps]]
