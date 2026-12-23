@@ -2,7 +2,7 @@
 type: session
 status: active
 authority: log
-summary: "Built steps 1–4 of the roadmap overnight (P37–P49): livedocs 0.2.3, then asbuilt 0.3 to 0.5 with a new README and guide, on local branches. livedocs 0.2.3 was released the next morning; the steps that are left are here."
+summary: "Built steps 1–4 of the roadmap overnight (P37–P49): livedocs 0.2.3, then asbuilt 0.3 to 0.5 with a new README and guide, on local branches. livedocs 0.2.3 and asbuilt 0.5.0 were released the next morning; the steps that are left are here."
 created: 2026-12-23
 updated: 2026-12-23
 reviewed: 2026-12-23
@@ -57,9 +57,9 @@ How each proposal was built, and what was decided on the way: [[Decision Log#Whe
 ## Release steps (for the user, in this order)
 
 1. **Done, 2026-12-23 (D26). Release `livedocs` 0.2.3** from `fix/0.2.3`, before anything is renamed: PyPI's publisher for `livedocs` is tied to the repository's present name. Merge the branch to `main`, tag `v0.2.3`, push both.
-2. **Rename the repository** on GitHub, `vault-drift` to `asbuilt`. GitHub redirects the old address. The README's pictures use the new one, so they show only after this. Then `git remote set-url origin git@github.com:GusEllerm/asbuilt.git`.
-3. **Add a pending publisher on PyPI,** from the account's own Publishing page, because the project doesn't exist there yet: project `asbuilt`, owner `GusEllerm`, repository `asbuilt`, workflow `publish.yml`, environment `pypi`. The first release creates the project. Until then the name is free for anyone to take (it was still free on 2026-12-23).
-4. **Release `asbuilt` 0.5.0:** merge `brief/0.5` (it holds 0.3 and 0.4) to `main`, tag `v0.5.0`, push both. 0.3 and 0.4 need no release of their own.
+2. **Done (D27). Rename the repository** on GitHub, `vault-drift` to `asbuilt`. GitHub redirects the old address. The README's pictures use the new one, so they show only after this. Then `git remote set-url origin git@github.com:GusEllerm/asbuilt.git`.
+3. **Done (D27). Add a pending publisher on PyPI,** from the account's own Publishing page, because the project doesn't exist there yet: project `asbuilt`, owner `GusEllerm`, repository `asbuilt`, workflow `publish.yml`, environment `pypi`. The first release creates the project. Until then the name is free for anyone to take (it was still free on 2026-12-23).
+4. **Done (D27). Release `asbuilt` 0.5.0:** merge `brief/0.5` (it holds 0.3 and 0.4) to `main`, tag `v0.5.0`, push both. 0.3 and 0.4 need no release of their own.
 5. **Swap the tool:** `uv tool uninstall livedocs && uv tool install asbuilt`.
 6. **Move each adopter,** in its own time: `asbuilt init`, `asbuilt rebind`, `asbuilt compact`, commit, and change `livedocs` to `asbuilt` in its CI in the same commit. `init` lists the files. Then read the notes `verify` names: 10 in Baesian, 2 in gravity-works, 3 in the private service, and 1 or 2 elsewhere.
 7. **The private service first gets a proposal:** its owners asked for that before anything touches its stamps file or history (52 MB would become 0.3 MB). It can't wait long: GitHub warns about files over 50 MB, and refuses them over 100.
@@ -68,11 +68,12 @@ How each proposal was built, and what was decided on the way: [[Decision Log#Whe
 
 - `main` was pushed before the tag, and GitHub's tests failed: a test ran `git merge` itself, and a CI runner has no git name or email. The Mac has both, so no run in the night could show it. The same gap would have failed 20 tests of 0.5.0. `tests/conftest.py` now brings an identity, on both branches.
 - With that, GitHub's checks passed on Python 3.12 to 3.15, `v0.2.3` was tagged, and PyPI has it. Installed from there, it stamps a note and blocks the change that makes it stale.
+- asbuilt 0.5.0 followed: the repository renamed, the pending publisher added, `brief/0.5` on `main`, GitHub's checks passed on 3.12 to 3.15, `v0.5.0` tagged. Installed from PyPI, it blocks a stale note and lets an ack through, `livedocs` still works as a command, and the front page's pictures load.
 - No adopter changed by it: the only CI on this machine that installs livedocs pins 0.2.2, and so does the global tool.
 
 ## Decisions
 
-- **User (2026-12-22):** D24, the name; D25, the roadmap and the order. **(2026-12-23):** D26, the release of 0.2.3.
+- **User (2026-12-22):** D24, the name; D25, the roadmap and the order. **(2026-12-23):** D26, the release of 0.2.3; D27, the new repository name and the release of 0.5.0.
 - **Agent:** the table in [[Decision Log]], all within D25.
 
 ## Open threads / next steps

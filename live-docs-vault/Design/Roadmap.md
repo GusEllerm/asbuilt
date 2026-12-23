@@ -13,7 +13,7 @@ tags: [live-docs, design, roadmap]
 
 Proposed by an agent from [[Adopter Study 2026-12]]; the user accepted the order on 2026-12-22 and asked for steps 1–4 to be built (D25). Step 5 is still a proposal. The IDs are rows in [[Decision Log]], which also says how each was built.
 
-**Status, 2026-12-23: steps 1–4 are built** as 0.2.3 to 0.5.0. 0.2.3 is released; the rest is on local branches. What each step measured is in its section.
+**Status, 2026-12-23: steps 1–4 are built** as 0.2.3 to 0.5.0, and released. What each step measured is in its section.
 
 ## The position
 

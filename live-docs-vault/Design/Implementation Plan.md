@@ -38,7 +38,7 @@ Documented code is **Python only** (hpc-bridge). Symbol resolution and diff clas
 ## 3. Layout
 
 ```
-live-docs/                      (repo GusEllerm/vault-drift)
+live-docs/                      (repo GusEllerm/asbuilt)
   pyproject.toml                uv; python >= 3.12; stdlib only (tomllib, ast, json, subprocess, hashlib)
   src/livedocs/
     cli.py                      stamp, check, replay, grade   (M4);  affected, install-hooks (M3/M5)

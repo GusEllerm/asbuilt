@@ -21,9 +21,9 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 
 *As of 2026-12-23.*
 
-- **Steps 1–4 of the [[Roadmap]] are built and tested. livedocs 0.2.3 is released** (2026-12-23, D26), the last version under that name; `main` is at it. asbuilt 0.5.0 is not released: it is in local branches, each on top of the one before: `rename/asbuilt` (0.3), `gate/0.4`, `brief/0.5`. Every adopter still runs livedocs 0.2.2.
+- **Steps 1–4 of the [[Roadmap]] are built, and released as asbuilt 0.5.0** (2026-12-23, D27). livedocs 0.2.3, the last version under that name, went out the same morning (D26). `main` holds everything. Every adopter still runs livedocs 0.2.2, and so does the user's global tool.
 - **What is new:** the stamps file stays small, hashes survive Python 3.15, the name asbuilt with every old name still read, config files bind by key, ambiguous names ask, code that arrives late binds, `asbuilt ack`, `"gate": "branch"`, `asbuilt brief`, claims that expire (*until* and a name), `asbuilt stamp --all`, a new README and guide. How each was built: [[Decision Log#Where the proposals stand (agent summary, 2026-10-23)]].
-- **Next: release asbuilt 0.5.0, soon.** The page of livedocs 0.2.3 on PyPI already sends people to `asbuilt`, which isn't there yet, and the name is anyone's until the first release. The steps, in order, are in [[2026-12-23 Building the Roadmap]]. Publishing, renaming the GitHub repository and moving other projects wait for the user.
+- **Next: swap the global tool, then move the adopters,** the private service first (its proposal is still to be written). Steps 5 to 7 in [[2026-12-23 Building the Roadmap]].
 - **Open for the user:** [[Decision Log#Open for the user (2026-12-23)]].
 - **Adopters** (eleven projects) need `asbuilt init` and `asbuilt rebind` once each. In four of them 13 notes had stopped being checked without a word; `verify` names them after the upgrade, so their CI goes red until somebody reads them. One private service asked that changes to its stamps file go to its owners as a proposal first.
 - **Note for agents:** develop in a worktree or on a branch here; the user's global tool is the PyPI release (D20), so neither reaches other projects' gates.
@@ -37,7 +37,7 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 - **[[Live Docs Design]] is at v0.3.** The product is a **guarantee**: an agent reading a note about code is told if that code is technically out of date. Scope is documentation of code only; Obsidian is the interface, not a dependency.
 - **Phase 1 measures whether the guarantee holds** with strict kill criteria ([[Live Docs Design#8. Plan]]). **Testbench: hpc-bridge**, a detached clone at `testbench/hpc-bridge` (gitignored). Its vault was created 249 commits before tip, so the replay window is vault-creation → tip.
 - **drift v0.10.1 is installed and smoke-tested** on the clone: it binds notes to Python symbols, flags body edits, ignores whitespace. Details in [[2026-09-22 Resolving the Review]].
-- **The repo is `GusEllerm/vault-drift` on GitHub, public since 2026-09-23** (D22; the vault called it private until 2026-10-24). The local folder is named `live-docs`.
+- **The repo is `GusEllerm/asbuilt` on GitHub** (`vault-drift` until 2026-12-23; GitHub redirects the old address), **public since 2026-09-23** (D22; the vault called it private until 2026-10-24). The local folder is named `live-docs`.
 - **[[Implementation Plan]] v0.2 is written and reviewed.** Order: M1 mentions+symbols → M2 stamp/check → M4 replay harness (the 1a number) → M3 hooks → M5 pre-commit.
 - **M1, M2 and M4 are done** (2026-09-23): `livedocs survey | stamp | check | replay | grade` work on the testbench.
 - **The first 1a run is graded** — [[1a Run 1]]. Recall passes (4.3% misses); flag precision fails (2.7%; 26% at note level). The hash is a high-recall trigger, not a staleness verdict.
