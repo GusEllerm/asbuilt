@@ -21,9 +21,9 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 
 *As of 2026-12-23.*
 
-- **Steps 1–4 of the [[Roadmap]] are built, and released as asbuilt 0.5.0** (2026-12-23, D27). livedocs 0.2.3, the last version under that name, went out the same morning (D26). `main` holds everything. Every adopter still runs livedocs 0.2.2, and so does the user's global tool.
+- **Steps 1–4 of the [[Roadmap]] are built, and released as asbuilt 0.5.0** (2026-12-23, D27). livedocs 0.2.3, the last version under that name, went out the same morning (D26). `main` holds everything. The user's global tool is asbuilt 0.5.0 (D28).
 - **What is new:** the stamps file stays small, hashes survive Python 3.15, the name asbuilt with every old name still read, config files bind by key, ambiguous names ask, code that arrives late binds, `asbuilt ack`, `"gate": "branch"`, `asbuilt brief`, claims that expire (*until* and a name), `asbuilt stamp --all`, a new README and guide. How each was built: [[Decision Log#Where the proposals stand (agent summary, 2026-10-23)]].
-- **Next: swap the global tool and move the adopters.** Not the swap alone: livedocs 0.2.2 crashes on stamps that asbuilt writes, and the personal website's CI pins it. The private service has a proposal (2026-12-23) and answers for itself. Steps 5 to 7 in [[2026-12-23 Building the Roadmap]].
+- **Next: merge the moves.** Nine adopters have a branch `asbuilt/0.5`, not merged or pushed; the personal website's first, because its CI pins livedocs 0.2.2, which crashes on stamps that asbuilt writes. Left: one private project, and the private service, which waits for one move later (GitHub's 100 MB limit is about February 2027). Then a 0.5.1; the list is in the session log. Steps 5 to 7 in [[2026-12-23 Building the Roadmap]].
 - **Open for the user:** [[Decision Log#Open for the user (2026-12-23)]].
 - **Adopters** (eleven projects) need `asbuilt init` and `asbuilt rebind` once each. In four of them 13 notes had stopped being checked without a word; `verify` names them after the upgrade, so their CI goes red until somebody reads them. One private service asked that changes to its stamps file go to its owners as a proposal first.
 - **Note for agents:** develop in a worktree or on a branch here; the user's global tool is the PyPI release (D20), so neither reaches other projects' gates.
