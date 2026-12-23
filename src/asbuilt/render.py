@@ -43,6 +43,8 @@ def render(r: Report, max_chars: int = 1500, show_warnings: bool = True, max_war
             body.append(f"{f.path}#{f.qualname}: no longer defined in the file. {loc}")
         elif f.kind == astdiff.ADDED:
             body.append(f"{f.path}#{f.qualname}: newly defined since last verified. {loc}")
+        elif f.kind == "arrived":
+            body.append(f"{f.target}: exists now, and the note says something isn't there until {f.detail} does. {loc}")
         elif f.kind == "unknown-base":
             body.append(f"{f.path}#{f.qualname}: changed (stamp not yet committed, so no 'was' available)\n  now: {astdiff.first_line(f.now)}\n{loc}")
         else:

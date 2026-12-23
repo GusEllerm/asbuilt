@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import functools
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -74,6 +76,7 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
     `refine=True` suppresses a drift flag when none of the mentioned members changed (run-2 mode:
     −40% flags, −25% real catches). Default is annotation: the flag stands, the findings say which
     mentioned members changed, or that the change is elsewhere in the class (D13).
+    `idx`: the tree's symbol index, or a function that makes it, called only for notes that need it.
     `git_repo` points at the repository for git operations when `repo` is a snapshot without .git
     (the pre-commit index snapshot).
     `compare_edited=True` compares a note edited since its stamp with what the stamp covered. For edits
@@ -102,10 +105,13 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
     if edited and not compare_edited:
         return Report(note, UNKNOWN, [EDITED], stamp=latest)
     stamp, odd = st.vouched(ours or note_stamps, lock, doc)
-    if edited and not stamp.bindings:
-        return Report(note, UNKNOWN, [EDITED], stamp=latest)
+    if not callable(idx):
+        idx = functools.cache(lambda given=idx: given or _index(repo))
+    arrived = _arrived(repo, doc, text, stamp, idx)
     if not stamp.bindings:
-        return Report(note, UNKNOWN, ["unbound"], stamp=stamp)
+        if arrived:
+            return Report(note, CHANGED, [EDITED] if edited else [], arrived, stamp)
+        return Report(note, UNKNOWN, [EDITED if edited else "unbound"], stamp=latest if edited else stamp)
 
     try:
         dj = drift_json if drift_json is not None else drift_io.check_json(repo)
@@ -116,9 +122,9 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
         return Report(note, UNKNOWN, ["doc-not-in-drift-output"], stamp=stamp)
     by_target = {a["identity"]: a for a in anchors or ()}
 
-    state = FRESH
+    state = CHANGED if arrived else FRESH
     reasons: list[str] = []
-    findings: list[Finding] = []
+    findings: list[Finding] = arrived
     refined: list[str] = []
     cfg = config.load(git_repo)
     for target, binding in stamp.bindings.items():
@@ -192,6 +198,11 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
     return report
 
 
+def _index(repo: Path):
+    from . import symbols as sy
+    return sy.index(repo, "WORKTREE")
+
+
 def _look(repo: Path, target: str) -> dict:
     """What `drift check` would say of a target that is missing from drift.lock."""
     path, _, symbol = target.partition("#")
@@ -216,7 +227,6 @@ def _find_move(repo: Path, target: str, binding: st.Binding, idx) -> str | None:
     """An anchor drift can't find any more: is each mentioned symbol, under its top-level name, somewhere
     else with identical member hashes? Then it moved (the run-1 'split server.py' case; a renamed
     component file). A whole-file anchor moves when every member it carries is found elsewhere."""
-    from . import symbols as sy
     old_path = target.split("#", 1)[0]
     if "#" in target:
         tops = [target.split("#", 1)[1]]
@@ -224,13 +234,11 @@ def _find_move(repo: Path, target: str, binding: st.Binding, idx) -> str | None:
         tops = sorted({q.split(".", 1)[0] for q in binding.members})
     else:
         return None
-    if idx is None:
-        idx = sy.index(repo, "WORKTREE")
     dests: set[str] = set()
     for top in tops:
         members = {q: h for q, h in binding.members.items() if q == top or q.startswith(top + ".")}
         hit = None
-        for cand in idx.by_qualname(top):
+        for cand in idx().by_qualname(top):
             if cand.path == old_path or cand.qualname != top:
                 continue
             src = (repo / cand.path).read_text(encoding="utf-8", errors="replace")
@@ -241,6 +249,27 @@ def _find_move(repo: Path, target: str, binding: st.Binding, idx) -> str | None:
             return None
         dests.add(hit)
     return ", ".join(sorted(dests)) or None
+
+
+ARRIVED = "arrived"  # the note says something isn't there until this name exists, and now it does
+_UNTIL = re.compile(r"\buntil\s+`([^`\n]+)`", re.I)
+
+
+def _arrived(repo: Path, doc: str, text: str, stamp: st.Stamp, idx) -> list[Finding]:
+    """Claims that expired (P49): "No export command yet, until `run_export()`" was true when it was stamped,
+    because the name resolved to nothing. Any other mention that starts to resolve is only bound (P44)."""
+    waiting = set(_UNTIL.findall(text)) & set(stamp.unresolved)
+    if not waiting:
+        return []
+    from . import mentions as mn, symbols as sy
+    out, seen = [], set()
+    for r in sy.resolve_note(doc, text, idx(), mn.mentions(text)):
+        if r.mention.raw in waiting and r.mention.raw not in seen and r.status not in (sy.UNRESOLVED, sy.AMBIGUOUS):
+            seen.add(r.mention.raw)
+            c = r.candidates[0]
+            lines = [i for i, l in enumerate(text.splitlines(), 1) if r.mention.raw in _UNTIL.findall(l)]
+            out.append(Finding(c.drift_target, c.path, c.qualname, ARRIVED, None, None, lines, None, f"`{r.mention.raw}`"))
+    return out
 
 
 MECHANICAL_KINDS = frozenset({astdiff.UNCHANGED, astdiff.COMMENT_ONLY, "moved"})

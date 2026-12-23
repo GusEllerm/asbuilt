@@ -15,6 +15,7 @@ user): additionalContext on Stop starts a new turn, so a failing hook would loop
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shlex
@@ -208,36 +209,66 @@ def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] =
 AGENTS_BLOCK = """
 ## Live documentation (asbuilt)
 
+Before you start, run `asbuilt brief`: where the project stands and how old that is, what changed since, which
+notes to trust and which to read. `asbuilt brief <words or paths>` finds the notes about a task.
+
 Notes under `{vault}/` are bound to the code they mention (names in backticks). A pre-commit gate blocks
 any commit that changes code a note mentions until the note is reconciled: edit the note and commit
 again (the commit stamps it), or if it is still right run `asbuilt ack <note> ... -m "<why>"` and commit.
 New and edited notes are stamped by the commit that contains them; nothing else to run. `asbuilt affected`
 lists the notes your uncommitted changes touch; `asbuilt coverage` shows which claims are checked.
+
 In notes, name the code a sentence is about: `getProjects()`, `Box.area`, `<ProjectCard />`,
 `package.json#scripts.build`. Where several files define a name, write `path/to/file.py#name`. A path to a
 module of up to 600 lines binds the whole file, so every change to it asks; a path to a larger one binds only
-its default export, and a path to a JSON or TOML file only says that the file exists.
+its default export, and a path to a JSON or TOML file only says that the file exists. When you write that
+something isn't there yet, say until when: "no export yet, until `run_export()`". The commit that adds it
+then asks about that line.
 """
 
+_BLOCK_HEADING = re.compile(r"^## Live documentation \((?:asbuilt|livedocs)\)\n", re.M)
+# What `init` wrote below the heading in 0.1 to 0.3: a hash of its words, with the vault's path and the tool's
+# name filled back in, and how many words. An upgrade replaces this text and nothing after it.
+_EARLIER_BLOCKS = {"b8066c22f14fcde2": 61, "a293c89401709f3b": 91, "2a267805718bde10": 124, "66332d9935262096": 131, "ad7512e45d85be44": 131}
 
-_OLD_HEADING = "## Live documentation (livedocs)"
+
+def _update_block(text: str, vault_rel: str) -> tuple[str, bool]:
+    """The file with its block brought up to date, and whether the block was still as `init` wrote it."""
+    m = _BLOCK_HEADING.search(text)
+    end = text.find("\n## ", m.end())
+    end = len(text) if end < 0 else end + 1
+    body = text[m.end():end]
+    now = AGENTS_BLOCK.format(vault=vault_rel).split("\n", 2)[2]
+    if now.strip() in body:
+        return text, True
+    generic = body.replace("livedocs", "asbuilt").replace(f"`{vault_rel}/", "`{vault}/")
+    ours = False
+    for digest, n in sorted(_EARLIER_BLOCKS.items(), key=lambda x: -x[1]):  # the shorter ones start the longer
+        words = list(re.finditer(r"\S+", generic))[:n]
+        if len(words) == n and hashlib.sha256(" ".join(w[0] for w in words).encode()).hexdigest()[:16] == digest:
+            rest = generic[words[-1].end():].replace("`{vault}/", f"`{vault_rel}/").strip("\n")
+            body, ours = now.rstrip("\n") + "\n" + (f"\n{rest.lstrip(' ')}\n" if rest.strip() else "") + ("\n" if end < len(text) else ""), True
+            break
+    return text[:m.start()] + "## Live documentation (asbuilt)\n" + body.replace("livedocs", "asbuilt") + text[end:], ours
 
 
 def install_agents_block(repo: Path, vault_rel: str, extra: str = "", w: Writer | None = None) -> Path | None:
-    """Append the instruction block to AGENTS.md or CLAUDE.md if one exists and doesn't have it (channel 3)."""
+    """The instruction block, in AGENTS.md or else CLAUDE.md, if one exists (channel 3)."""
     w = w or Writer(repo)
     for name in ("AGENTS.md", "CLAUDE.md"):
         p = repo / name
         text = w.read(p)
-        if text is not None:
-            if _OLD_HEADING in text:  # this block, written under the old name: same text, new name
-                start = text.index(_OLD_HEADING)
-                end = text.find("\n## ", start + 1)
-                end = len(text) if end < 0 else end
-                w.write(p, text[:start] + text[start:end].replace("livedocs", "asbuilt") + text[end:])
-            elif "asbuilt" not in text and "livedocs" not in text:
-                w.write(p, text.rstrip("\n") + "\n" + AGENTS_BLOCK.format(vault=vault_rel) + extra)
-            return p
+        if text is None:
+            continue
+        if _BLOCK_HEADING.search(text):
+            new, ours = _update_block(text, vault_rel)
+            w.write(p, new)
+            if not ours:
+                w.say(f"keep the wording of {name}'s section on live documentation: it was edited here. New since: `asbuilt brief` "
+                      "at the start of a session, `asbuilt ack <note> ... -m \"<why>\"` for a note that is still right")
+        elif "asbuilt" not in text and "livedocs" not in text:
+            w.write(p, text.rstrip("\n") + "\n" + AGENTS_BLOCK.format(vault=vault_rel) + extra)
+        return p
     return None
 
 

@@ -177,6 +177,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--version", action="version", version=f"asbuilt {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
+    s = sub.add_parser("brief", help="where the project stands, for an agent (or a person) starting work: status and its age, what changed "
+                       "since, decisions, which notes to trust, what to read")
+    _common(s)
+    s.add_argument("about", nargs="*", help="the task's words, or paths: list the notes about them instead of the reading order")
+    s.set_defaults(fn=cmd_brief)
+
     s = sub.add_parser("survey", help="resolve mentions across a vault and report counts")
     _common(s)
     s.add_argument("--ref", default="HEAD")
@@ -368,6 +374,16 @@ def cmd_verify(args: argparse.Namespace) -> int:
         print(f"asbuilt verify: nothing was checked ({failed.removeprefix(ck.CHECKER_ERROR + ': ')})", file=sys.stderr)
         return 2
     return 1 if bad else 0
+
+
+def cmd_brief(args: argparse.Namespace) -> int:
+    from . import affected as af, brief
+    try:
+        print(brief.brief(Path(args.repo), args.vault, args.about))
+    except af.CannotVerify as e:
+        print(f"asbuilt brief: {e}", file=sys.stderr)
+        return 2
+    return 0
 
 
 def cmd_coverage(args: argparse.Namespace) -> int:

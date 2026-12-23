@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 
 from . import check as ck, drift_io, gitx, stamps as st
@@ -43,7 +44,8 @@ def reports(repo: Path, vault_rel: str, notes: list[str], *, snapshot: str | Pat
     except drift_io.DriftError as e:
         return [ck.Report(n, ck.UNKNOWN, [f"{ck.CHECKER_ERROR}: {e}"]) for n in notes]
     all_stamps = st.load(files_root / vault_rel)
-    return [ck.check(files_root, vault_rel, n, drift_json=dj, all_stamps=all_stamps, refine=refine, git_repo=repo,
+    idx = functools.cache(lambda: ck._index(files_root))
+    return [ck.check(files_root, vault_rel, n, drift_json=dj, all_stamps=all_stamps, refine=refine, git_repo=repo, idx=idx,
                      compare_edited=snapshot is not None) for n in notes]
 
 
@@ -88,8 +90,9 @@ def verify(repo: str | Path, vault_rel: str, *, refine: bool = False, git_repo: 
         dj = drift_io.check_json(repo)
     except drift_io.DriftError as e:
         return [ck.Report(n, ck.UNKNOWN, [f"{ck.CHECKER_ERROR}: {e}"]) for n in notes]
+    idx = functools.cache(lambda: ck._index(repo))
     return [ck.check(repo, vault_rel, n, drift_json=dj, all_stamps=all_stamps, refine=refine,
-                     compare_edited=f"{vault_rel}/{n}" not in editing, git_repo=git_repo) for n in notes]
+                     compare_edited=f"{vault_rel}/{n}" not in editing, git_repo=git_repo, idx=idx) for n in notes]
 
 
 def _why(r: ck.Report) -> str:

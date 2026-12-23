@@ -1,9 +1,10 @@
 """`asbuilt new-vault`: scaffold an Obsidian vault for a project and wire asbuilt into the repo.
 
-Creates the vault (folders, Home, templates, minimal .obsidian/ so Obsidian opens it as a vault),
+Creates the vault (folders, Home with a status, a reading order and a session protocol, a Decision Log,
+templates, minimal .obsidian/ so Obsidian opens it as a vault: P48, what nine projects each added by hand),
 .asbuilt/config.json with sensible snapshot globs, the git ignore entries Obsidian needs, the gate
 and harness adapter (same as `asbuilt init`), and an AGENTS.md block — creating AGENTS.md if the
-project has none. With --scaffold-modules it also seeds one empty note per source module, without
+project has none, and a CLAUDE.md that imports it. With --scaffold-modules it also seeds one empty note per source module, without
 code mentions, so nothing binds until someone writes a claim.
 """
 
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 from pathlib import Path
 
 from . import install
@@ -21,6 +23,24 @@ HOME = """\
 This vault is the long-term memory for **{project}**. Agents and people write it as the code takes shape;
 `asbuilt` keeps the notes honest: every note that names code in backticks is bound to that code, and a
 commit that changes the code is blocked until the note is updated or acknowledged.
+
+## Current status
+
+*As of {today}.* The vault was just created. Say here what works, what is being built and what comes next, in
+a few dated lines, and move what is finished to a session log. `asbuilt brief` shows this section with its age.
+
+## Reading order for a fresh agent
+
+1. `asbuilt brief`, or `asbuilt brief <the task's words or paths>`.
+2. [[Decision Log]]: what was decided, by whom, and what is still open. Search it; don't read it through.
+3. The notes the brief names. Everything else: look it up when you need it.
+
+## Working here
+
+- **Start** a session with `asbuilt brief`. Where it says a note's code has changed, believe the code.
+- **While you work**, the commit asks about each note whose code changed. Keep decisions in the [[Decision Log]]:
+  the user's under *Accepted*, yours under *Agent decisions*, and what the user should settle under *Proposed*.
+- **End** it by adding a log to `Sessions/` (what was done, what is next) and updating *Current status* above.
 
 ## Where things go
 
@@ -41,20 +61,45 @@ commit that changes the code is blocked until the note is updated or acknowledge
   some_function()            a function
   SomeClass.method           a method or a field
   <SomeComponent />          a component
-  some.config.json#build     one key of a config file (the bare path binds the whole file)
+  path/to/file.py#name       the one you mean, where several files define the name
+  some.config.json#build     one key of a config file (the bare path only says that the file exists)
   ```
 
 - A path to a small code module binds the whole file (any change asks about the note); a large one
   (over 600 lines) binds only its default export, so name the functions and types you describe.
 - Commit the note; the commit stamps it. There is nothing else to run.
 - When a commit is blocked, the message shows *was / now* for the code that changed and the note lines
-  that mention it. Edit the note and commit again, or `asbuilt stamp <note> --ack --reason "…"` if the
-  note is still right.
+  that mention it. Edit the note and commit again, or `asbuilt ack <note> -m "why"` if it is still right.
+- When you write that something isn't there yet, say until when: the word *until*, then in backticks the
+  name that will make it false. The commit that adds the name asks about that line, so it can't stay
+  behind as a false statement.
 - Dated records go in `Sessions/` or are named `Reference/Review …`; they are snapshots and never block.
 
 ## Map
 
-- [[Modules]] · [[Concepts]] · [[Reference]] · [[Sessions]]
+- [[Decision Log]] · [[Modules]] · [[Concepts]] · [[Reference]] · [[Sessions]]
+"""
+
+DECISIONS = """\
+# Decision Log
+
+Every decision that would be costly to rediscover: what was decided, when, by whom, and why. An agent never
+moves a row to *Accepted*; only the user does.
+
+## Accepted (user)
+
+| Date | Decision | Why |
+|---|---|---|
+
+## Proposed (agent, awaiting the user)
+
+| Date | Proposal | Why, and the strongest alternative |
+|---|---|---|
+
+## Agent decisions (easy to undo; the user can overturn them)
+
+| Date | Decision | Why |
+|---|---|---|
 """
 
 MODULE_TEMPLATE = """\
@@ -130,6 +175,7 @@ GITIGNORE = """
 AGENTS_HEADER = """# Agent instructions
 
 """
+CLAUDE_MD = "@AGENTS.md\n"  # Claude Code reads CLAUDE.md
 
 
 def new_vault(repo: Path, vault_rel: str, *, name: str | None = None, scaffold_modules: bool = False,
@@ -147,7 +193,8 @@ def new_vault(repo: Path, vault_rel: str, *, name: str | None = None, scaffold_m
 
     for folder, blurb in FOLDERS.items():
         w(vault / folder / f"{folder}.md", FOLDER_NOTE.format(folder=folder, blurb=blurb))
-    w(vault / "Home.md", HOME.format(name=name, project=project))
+    w(vault / "Home.md", HOME.format(name=name, project=project, today=date.today().isoformat()))
+    w(vault / "Decision Log.md", DECISIONS)
     w(vault / "Templates" / "Module note.md", MODULE_TEMPLATE)
     w(vault / "Templates" / "Session log.md", SESSION_TEMPLATE)
     w(vault / "Templates" / "Concept.md", CONCEPT_TEMPLATE)
@@ -188,6 +235,7 @@ def new_vault(repo: Path, vault_rel: str, *, name: str | None = None, scaffold_m
     # AGENTS.md: append the block, creating the file if the project has none
     if out.read(repo / "AGENTS.md") is None and out.read(repo / "CLAUDE.md") is None:
         out.write(repo / "AGENTS.md", AGENTS_HEADER)
+        out.write(repo / "CLAUDE.md", CLAUDE_MD)
     install.install_agents_block(repo, vault_rel, w=out, extra=(
         f"Write notes in `{vault_rel}/` (see `{vault_rel}/Home.md` for the layout); commit them and they are "
         "stamped. Session logs go in `Sessions/` and are never checked.\n"))

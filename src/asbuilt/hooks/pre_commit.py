@@ -129,7 +129,7 @@ def _asks_later(repo: Path, cfg: dict) -> bool:
 
 
 def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: dict[str, list[str]], later: bool) -> int:
-    from .. import ack, affected as af, check as ck, render, stamp as stp, stamps as st, symbols as sy
+    from .. import ack, affected as af, brief, check as ck, render, stamp as stp, stamps as st, symbols as sy
     from ..staged import copy_records, stage_records
     index = functools.cache(lambda: sy.index(snap, "WORKTREE"))  # of the staged tree, for every stamp here
     # Notes being committed are vouched for at this commit: stamp any staged note whose text differs from
@@ -156,7 +156,7 @@ def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: 
             if now and not s.unchanged:
                 arrived.append(f"{r.note} ({', '.join(f'`{raw}`' for raw in now)})")
             wrote = wrote or not s.unchanged
-        elif r.note not in touched or r.state in (ck.FRESH, ck.UNKNOWN, ck.SNAPSHOT):
+        elif r.note not in touched and not any(f.kind == ck.ARRIVED for f in r.findings) or r.state in (ck.FRESH, ck.UNKNOWN, ck.SNAPSHOT):
             continue
         elif not benign:
             blocking.append(r)
@@ -176,6 +176,8 @@ def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: 
     for r in stamped:
         for line in stp.ambiguous_lines(r.stamp.note, r.news):
             print(f"asbuilt: {line}" if not line.startswith(" ") else line)
+    for note in brief.grown(repo, snap, vault_rel, [r.stamp.note for r in stamped]):
+        print(f"asbuilt: {note}")
     if not blocking:
         return 0
     if later:
