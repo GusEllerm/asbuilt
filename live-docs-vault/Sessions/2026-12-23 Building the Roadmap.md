@@ -74,7 +74,7 @@ How each proposal was built, and what was decided on the way: [[Decision Log#Whe
 ## The rollout (started 2026-12-23)
 
 - **livedocs 0.2.2 and older crash on stamps that asbuilt 0.5.0 has written** (`Stamp.__init__() got an unexpected keyword argument 'acks'`), in a project that hasn't moved. 0.2.3 reads them. The guide said an unmoved project "works as it is"; it now says to update pinned CI jobs, virtual environments and other machines first. Found by committing with 0.5.0 in a copy of the personal website, whose CI pins 0.2.2.
-- The global tool on this machine is now asbuilt 0.5.0 (D28). The website must not get a commit on another branch before its move is merged, or its CI breaks.
+- The global tool on this machine is now asbuilt 0.5.0 (D28). The website's move is merged (D31), so its other branches need `main` merged in before they get a commit made with 0.5.0.
 - **The private service waits.** I proposed 0.2.3 and `compact` now and asbuilt later. Its agent reports that the user chose to wait and move once, straight to asbuilt; no date. Its agent expects the 100 MB limit in early to mid February 2027 and will raise it before then. It has the steps. A branch with stamps from before a `compact` conflicts with it; keeping both sides and running `compact` again settles that.
 - **Nine of the other ten are moved,** made in clones, committed through each project's own gate, fetched in as `asbuilt/0.5` and fast-forwarded into the branch that was checked out (D28, D29). Only the website is pushed (D30). One private project is left out: it is in an organisation's account (all its commits are the user's).
 - **CI moved in the same commit** in the website, gravity-works and scheduler-dojo. Baesian's test of the real tool and an unpublished project's validator needed the new folder's name.
@@ -93,7 +93,7 @@ How each proposal was built, and what was decided on the way: [[Decision Log#Whe
 
 ## Decisions
 
-- **User (2026-12-22):** D24, the name; D25, the roadmap and the order. **(2026-12-23):** D26, the release of 0.2.3; D27, the new repository name and the release of 0.5.0; D28, the swap and the moves on branches; D29, their merge; D30, the website's push and pull request.
+- **User (2026-12-22):** D24, the name; D25, the roadmap and the order. **(2026-12-23):** D26, the release of 0.2.3; D27, the new repository name and the release of 0.5.0; D28, the swap and the moves on branches; D29, their merge; D30, the website's push and pull request; D31, its merge.
 - **Agent:** the table in [[Decision Log]], all within D25.
 
 ## Open threads / next steps
