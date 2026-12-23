@@ -1,6 +1,7 @@
 # Publish to PyPI on a version tag, via PyPI trusted publishing (no token stored anywhere).
-# One-time setup on PyPI: project asbuilt → Publishing → add GitHub publisher
-#   owner GusEllerm, repository asbuilt, workflow publish.yml, environment pypi.
+# One-time setup, before the first release: PyPI → your account → Publishing → add a pending GitHub publisher
+#   project asbuilt, owner GusEllerm, repository asbuilt, workflow publish.yml, environment pypi.
+#   The first release creates the project; until then the name is not reserved.
 # Release: bump `version` in pyproject.toml, commit, `git tag v0.1.1 && git push --tags`.
 name: publish
 on:

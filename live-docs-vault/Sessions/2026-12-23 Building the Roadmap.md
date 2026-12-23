@@ -32,7 +32,7 @@ How each proposal was built, and what was decided on the way: [[Decision Log#Whe
 
 - **The suite** passes on Python 3.12, 3.13, 3.14 and 3.15: @@TESTS@@.
 - **Independent reviews.** Each level was reviewed by agents that had not built it, and every confirmed finding was fixed with a test. @@REVIEW@@
-- **Real vaults.** On copies of six adopters, 0.2.3 and 0.5.0 give every note the same verdict, and take as long or less. Copies of nine were moved to asbuilt; three of them went all the way through `init`, `rebind`, `compact` and `verify`.
+- **Real vaults.** On copies of six adopters, 0.2.3 and 0.5.0 give every note the same verdict, and take as long or less. Copies of all eleven were moved to asbuilt; three of them went all the way through `init`, `rebind`, `compact` and `verify`.
 - **The quick starts** in the README were run as written, from a built package.
 - **No file in another project was changed.** Everything ran on copies.
 
@@ -48,7 +48,7 @@ How each proposal was built, and what was decided on the way: [[Decision Log#Whe
 
 1. **Release `livedocs` 0.2.3** from `fix/0.2.3`, before anything is renamed: PyPI's publisher for `livedocs` is tied to the repository's present name. Merge the branch to `main`, tag `v0.2.3`, push both.
 2. **Rename the repository** on GitHub, `vault-drift` to `asbuilt`. GitHub redirects the old address. The README's pictures use the new one, so they show only after this. Then `git remote set-url origin git@github.com:GusEllerm/asbuilt.git`.
-3. **Add a trusted publisher on PyPI** for the new project `asbuilt`: owner `GusEllerm`, repository `asbuilt`, workflow `publish.yml`, environment `pypi`.
+3. **Add a pending publisher on PyPI,** from the account's own Publishing page, because the project doesn't exist there yet: project `asbuilt`, owner `GusEllerm`, repository `asbuilt`, workflow `publish.yml`, environment `pypi`. The first release creates the project. Until then the name is free for anyone to take (it was still free on 2026-12-23).
 4. **Release `asbuilt` 0.5.0:** merge `brief/0.5` (it holds 0.3 and 0.4) to `main`, tag `v0.5.0`, push both. 0.3 and 0.4 need no release of their own.
 5. **Swap the tool:** `uv tool uninstall livedocs && uv tool install asbuilt`.
 6. **Move each adopter,** in its own time: `asbuilt init`, `asbuilt rebind`, `asbuilt compact` where the stamps file is large, commit, and change `livedocs` to `asbuilt` in its CI in the same commit. `init` lists the files. Then read the notes `verify` names: 11 in Baesian, 2 in gravity-works, 3 in the private service, and 1 or 2 elsewhere.

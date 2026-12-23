@@ -167,11 +167,16 @@ Made by agents under D25, within the roadmap. The user can overrule any of them.
 | After a merge | A note can have several stamps. The ones that fit `drift.lock` speak for it, together; a real change on one branch stays a change. |
 | *was* comes from checked commits | The commit used as "what it was" must have the code whose fingerprint the stamp holds. After a squash or in a shallow clone the first candidate often doesn't, and a real change read as none. |
 | `verify` passes what can't matter | A comment-only change no longer fails CI; the next commit records it. Exit 2 means "could not check". |
-| An unedited note keeps what it binds | An ack or a comment-only commit never drops or moves a binding because a rule changed or another file now has the name. `rebind` is where new rules and settings take effect. |
+| A name keeps the meaning it was bound with | An ack or a comment-only commit never drops or moves a binding because a rule changed or another file now has the name. Since the review, neither does editing the note: a method doesn't become the function that turned up later, and when a name is in two files an edit doesn't pick the one that stood still. `rebind` is where new rules and settings take effect. |
+| One of two copies removed is no move | A mention follows code that moved only when the place it left no longer has it. Deleting one of two copies used to read as a move to the other. |
+| A note put together by a merge | When git combines two branches' edits, no stamp has that text. What either branch checked still counts for the code it bound, `verify` names the note without failing, and `asbuilt ack` stamps it. |
+| A sparse checkout can't make stamps | Code that isn't checked out would be recorded as gone, so `stamp`, `stamp --all` and `rebind` refuse. Commits and `ack` work: they read the commit, not the folder. |
 | `rebind` vouches for nothing | A note whose code changed since its stamp is listed, not re-stamped. |
 | `stamp --all` vouches for nothing | It binds the notes that were there before asbuilt and records that nobody checked them; `brief` says so. Found on 2026-12-23: a vault committed before `init` was never bound, and `verify` passed on it. |
 | Plain words don't bind late | `result` in an old note doesn't bind when some later commit defines a `result`. Names with a dot, an underscore, a capital or brackets do. |
-| Every definition counts | A Python name defined more than once (overloads, `if`/`else`) hashes all of them: scheme `py3:`. |
+| Every definition counts | A Python name defined more than once (overloads, `if`/`else`) hashes all of them: scheme `py3:`. Older stamps hashed only the first; they stay good until any of the definitions changes. |
+| "Until the `x`" is no claim | Only *until* directly followed by the name is. With an article it is as often plain prose about the thing. |
+| 0.2.3 doesn't get the last fixes | What the two reviews of 23 December found is fixed in 0.5.0 only. 0.2.2 has the same faults, and 0.2.3 is there so that adopters can move from it. |
 | Paths that start with a dot bind | `.github/workflows/ci.yml` in a note was ignored. At most about 52 more questions over about 2,300 commits in nine adopters. |
 | A blocked commit writes nothing | The commit that passes makes the stamps. |
 | Acks are counted | A note acked five times or more since its last edit is named in `brief`: its general claims may have worn away one ack at a time. |
