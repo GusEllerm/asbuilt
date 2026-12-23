@@ -34,7 +34,7 @@ def _tree(source: str) -> ast.Module | None:
     """The parsed module, or None if it doesn't parse. Shared between callers, so never modified: checking
     a vault asks several questions of the same few files (117 notes came to 2,863 parses before this)."""
     try:
-        return ast.parse(source)
+        return ast.parse(source.removeprefix("\ufeff"))
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None
 
@@ -53,24 +53,27 @@ def _defines(n: ast.stmt, name: str) -> bool:
         return n.name == name
     if isinstance(n, ast.Assign):
         return any(isinstance(t, ast.Name) and t.id == name for t in n.targets)
-    return isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.target.id == name
+    return isinstance(n, (ast.AnnAssign, ast.AugAssign)) and isinstance(n.target, ast.Name) and n.target.id == name
 
 
 def _find_all(tree: ast.Module, qualname: str) -> list[ast.stmt]:
     """Every definition of a name in its scope: a property has a getter and a setter, an overloaded function
-    its overloads and then the one that runs."""
+    its overloads and then the one that runs, and `NAMES += [...]` is part of what NAMES is."""
     *outer, name = qualname.split(".")
     scope: list[ast.stmt] = tree.body
     for part in outer:
-        node = next((n for n in scope if _defines(n, part)), None)
-        if not isinstance(node, ast.ClassDef):
-            return []
-        scope = node.body
+        scope = [s for n in scope if isinstance(n, ast.ClassDef) and n.name == part for s in n.body]
     return [n for n in scope if _defines(n, name)]
 
 
 def _find(tree: ast.Module, qualname: str) -> ast.AST | None:
     return next(iter(_find_all(tree, qualname)), None)
+
+
+def definitions(source: str | None, qualname: str, *, path: str | None = None) -> int:
+    """How many times a Python name is defined in its scope; 1 for other languages."""
+    tree = _tree(source or "") if _lang(path) == "py" else None
+    return len(_find_all(tree, qualname)) if tree else 1
 
 
 def symbol_source(source: str, qualname: str, *, path: str | None = None) -> str | None:
@@ -79,6 +82,7 @@ def symbol_source(source: str, qualname: str, *, path: str | None = None) -> str
         return ts.symbol_source(path, source, qualname)
     if lang == "config":
         return configkeys.symbol_source(source, qualname, path)
+    source = source.removeprefix("\ufeff")
     tree = _tree(source)
     segs = [_segment(source, n) for n in _find_all(tree, qualname)] if tree else []
     return "\n".join(s for s in segs if s is not None) or None
@@ -272,13 +276,24 @@ def member_hash(source: str | None, qualname: str, *, path: str | None = None) -
     return PY + h if h else None
 
 
-def member_matches(stored: str, source: str | None, qualname: str, *, path: str | None = None) -> bool:
-    """Whether the member is unchanged since `stored` was taken, using the scheme that took it."""
+def covers_first_only(stored: str, source: str | None, qualname: str, *, path: str | None = None) -> bool:
+    """Whether `stored` can't say if the name changed: it is the hash of one definition (`py2:`), and there are
+    several. Another came since, or the stamp is from before 0.5, which hashed only the first."""
+    return stored.startswith(PY) and (member_hash(source, qualname, path=path) or "").startswith(PY_ALL)
+
+
+def member_matches(stored: str, source: str | None, qualname: str, *, path: str | None = None, first: bool = False) -> bool:
+    """Whether the member is unchanged since `stored` was taken, using the scheme that took it. `first`: whether
+    its first definition is, where the hash covers no more than that."""
     if ":" not in stored:
         # A 0.1 Python hash, spelt the way the Python that made it prints a tree. Read all of them: which
         # Python the tool runs on now (a reinstall picks a newer one) says nothing about the code.
         return any(_py_member_hash(source, qualname, s) == stored for s in _SCHEMES_0_1)
-    if member_hash(source, qualname, path=path) == stored or stored == PY + (_py_member_hash(source, qualname) or ""):
+    if member_hash(source, qualname, path=path) == stored:
+        return True
+    if not first and covers_first_only(stored, source, qualname, path=path):
+        return False
+    if stored == PY + (_py_member_hash(source, qualname) or ""):
         return True
     # 0.2.0 to 0.2.2 running on Python 3.15 hashed `is_lazy=0` into every import: the same code, spelt
     # differently. Read those stamps as what they mean instead of asking about each note once.

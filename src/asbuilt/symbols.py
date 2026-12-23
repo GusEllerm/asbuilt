@@ -22,7 +22,7 @@ import posixpath
 import re
 import subprocess
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -144,25 +144,26 @@ class SymbolIndex:
     def by_name(self, n: str) -> list[Symbol]:
         return list(self._by_name.get(n, ()))
 
-    def files_matching(self, suffix: str, whole: bool = True) -> list[str]:
-        """The files a path in a note may mean. `whole`: a file at exactly that path is the only one meant."""
+    def files_matching(self, suffix: str, whole: bool = True, within: Collection[str] | None = None) -> list[str]:
+        """The files a path in a note may mean. `whole`: a file at exactly that path is the only one meant.
+        `within`: as if there were no other files."""
         while suffix.startswith(("./", "../")):
             suffix = suffix[suffix.index("/") + 1:]
         suffix = suffix.lstrip("/")
-        hits = self._suffix_hits(suffix, whole)
+        hits = self._suffix_hits(suffix, whole, within)
         if not hits and self.ts_files:
             for alt in self._ts_forms(suffix):  # @/components/Header, src/world/world, src/components
-                hits = self._suffix_hits(alt, whole)
+                hits = self._suffix_hits(alt, whole, within)
                 if hits:
                     break
         return hits
 
-    def _suffix_hits(self, suffix: str, whole: bool = True) -> list[str]:
+    def _suffix_hits(self, suffix: str, whole: bool, within: Collection[str] | None) -> list[str]:
         code = is_code(suffix)
         pool = self.files if code else (self.all_files or self.files)
         if whole and suffix in pool:  # `package.json` is the root's, not every package's
             return [suffix]
-        hits = sorted(f for f in pool if f == suffix or f.endswith("/" + suffix))
+        hits = sorted(f for f in pool if (f == suffix or f.endswith("/" + suffix)) and (within is None or f in within))
         if len(hits) > 1 and code:  # prefer real code over test or docs copies
             src = [h for h in hits if not is_excluded(h)]
             hits = src or hits
@@ -191,7 +192,7 @@ def _git(repo: Path, *args: str) -> str:
 def _symbols_in_source(path: str, source: str) -> list[Symbol]:
     """Python symbols (TS and JSON go through their own modules in `index`)."""
     try:
-        tree = ast.parse(source)
+        tree = ast.parse(source.removeprefix("\ufeff"))
     except (SyntaxError, ValueError, RecursionError, MemoryError):  # the last two: nested beyond what Python parses
         return []
     out: list[Symbol] = []
@@ -584,22 +585,25 @@ class _LangView:
 
 
 class _FilesView:
-    """The index as if it held only these files."""
+    """The index as if it held only these files, and in each only these names (None: all it defines)."""
 
-    def __init__(self, idx: SymbolIndex, files: set[str]):
+    def __init__(self, idx: SymbolIndex, files: dict[str, set[str] | None]):
         self._idx, self._files = idx, files
 
     def __getattr__(self, name):
         return getattr(self._idx, name)
 
+    def _keep(self, cands: list[Symbol]) -> list[Symbol]:
+        return [s for s in cands if s.path in self._files and (self._files[s.path] is None or s.qualname in self._files[s.path])]
+
     def by_qualname(self, q: str) -> list[Symbol]:
-        return [s for s in self._idx.by_qualname(q) if s.path in self._files]
+        return self._keep(self._idx.by_qualname(q))
 
     def by_name(self, n: str) -> list[Symbol]:
-        return [s for s in self._idx.by_name(n) if s.path in self._files]
+        return self._keep(self._idx.by_name(n))
 
     def files_matching(self, suffix: str, whole: bool = True) -> list[str]:
-        return [f for f in self._idx.files_matching(suffix, whole=False) if f in self._files]
+        return self._idx.files_matching(suffix, whole=False, within=self._files)
 
 
 def note_language(idx: SymbolIndex, hints: list[str], first_pass: list[Resolution]) -> str | None:
@@ -626,38 +630,41 @@ def note_language(idx: SymbolIndex, hints: list[str], first_pass: list[Resolutio
 
 
 def resolve_note(note_path: str, note_text: str, idx: SymbolIndex, ms: list[Mention],
-                 before: dict[str, set[str]] | None = None, *, keep: bool = False,
-                 same: Callable[[str, Symbol], bool] | None = None) -> list[Resolution]:
-    """`before`: the files each mention meant when the note was last stamped (`Stamp.meant()`). `keep`: the
-    note says what it said then, so every mention still means those files, however many, as long as they
-    have it. `same(raw, symbol)`: whether a symbol is the code that mention meant, found somewhere else."""
+                 before: dict[str, dict[str, set[str]]] | None = None, *, keep: int = 0) -> list[Resolution]:
+    """`before`: what each mention meant when the note was last stamped (`Stamp.meant()`). `keep`: a mention
+    still means that, as long as the code is there, if it was in at most so many files."""
     before = before or {}
     rs = _resolve_note(note_path, note_text, idx, ms)
     if keep:
         hints = module_hints(note_path, note_text)
-        rs = [_kept(r, idx, before.get(r.mention.raw, set()) & idx.all_files, hints) for r in rs]
-    return _settle(rs, before, same or (lambda raw, c: False))
+        rs = [_kept(r, idx, before.get(r.mention.raw, {}), hints, keep) for r in rs]
+    return _settle(rs, before)
 
 
 KEPT = ":kept"
 
 
-def _kept(r: Resolution, idx: SymbolIndex, files: set[str], hints: list[str]) -> Resolution:
-    own = resolve(r.mention, _FilesView(idx, files), hints) if files else r  # type: ignore[arg-type]
-    return r if own is r or own.status == UNRESOLVED else Resolution(r.mention, own.status, own.candidates, own.rule + KEPT)
+def _kept(r: Resolution, idx: SymbolIndex, meant: dict[str, set[str]], hints: list[str], keep: int) -> Resolution:
+    """What the mention meant: the same names, else whatever it can mean in the same files. `load()` may have
+    been a method: a function of that name that appears next to it, or anywhere else, is not what it meant."""
+    here = {f: names for f, names in meant.items() if f in idx.all_files}
+    for files in (here, dict.fromkeys(here)) if here else ():
+        own = resolve(r.mention, _FilesView(idx, files), hints)  # type: ignore[arg-type]
+        if own.status != UNRESOLVED and len({c.path for c in own.candidates}) <= keep:
+            return Resolution(r.mention, own.status, own.candidates, own.rule + KEPT)
+    return r
 
 
-def _settle(rs: list[Resolution], before: dict[str, set[str]], same: Callable[[str, Symbol], bool]) -> list[Resolution]:
-    """A name that several files define means the one it meant before the others appeared, or that code where
-    it moved to, or the one in a file the note names by path; otherwise it is ambiguous. (Binding every
-    match asked about each of them, and 81% of those questions ended in an ack.)"""
+def _settle(rs: list[Resolution], before: dict[str, dict[str, set[str]]]) -> list[Resolution]:
+    """A name that several files define means the one it meant before the others appeared, or the one in a
+    file the note names by path; otherwise it is ambiguous. (Binding every match asked about each of them,
+    and 81% of those questions ended in an ack.)"""
     named = {c.path for r in rs if r.mention.kind == PATH and r.status == RESOLVED for c in r.candidates}
     out = []
     for r in rs:
         if r.status in (SUPERSET, CONSTANT_ONLY) and len({c.path for c in r.candidates}) > 1 and not r.rule.endswith(KEPT):
             raw = r.mention.raw
-            for means in (lambda c: c.path in before.get(raw, ()), lambda c: same(raw, c),
-                          lambda c: r.mention.kind != PATH and c.path in named):
+            for means in (lambda c: c.path in before.get(raw, ()), lambda c: r.mention.kind != PATH and c.path in named):
                 own = tuple(c for c in r.candidates if means(c))
                 if len({c.path for c in own}) == 1:
                     status = r.status if r.status == CONSTANT_ONLY else RESOLVED if len({c.drift_target for c in own}) == 1 else SUPERSET

@@ -139,3 +139,14 @@ def iter_mentions(text: str) -> Iterator[Mention]:
 
 def mentions(text: str) -> list[Mention]:
     return list(iter_mentions(text))
+
+
+_UNTIL = re.compile(r"\buntil\s+(?:\*\*|[*_])?`([^`\n]+)`", re.I)
+
+
+def awaited(text: str) -> dict[str, list[int]]:
+    """The names in "until `x`" → the lines they are on. Such a sentence is about code that isn't there yet."""
+    out: dict[str, list[int]] = {}
+    for m in _UNTIL.finditer(text):
+        out.setdefault(m[1], []).append(text.count("\n", 0, m.start(1)) + 1)
+    return out

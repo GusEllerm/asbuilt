@@ -27,7 +27,7 @@ def _stamp_staged_notes(repo: Path, snap: Path, vault_rel: str, staged: list[str
     """Stamp every staged vault note whose staged text no stamp covers. Returns what was stamped, whether
     the records changed (dropping a deleted note's changes them too), and the staged notes that have a stamp
     already: an earlier text put back, or `stamp` run by hand, so the check has to compare them."""
-    from .. import config, stamp as stp, stamps as st
+    from .. import config, gitx, stamp as stp, stamps as st
     prefix = f"{vault_rel}/"
     notes = [p[len(prefix):] for p in staged if p.startswith(prefix) and p.endswith(".md")
              and not p[len(prefix):].startswith(names.HIDDEN)]
@@ -36,7 +36,10 @@ def _stamp_staged_notes(repo: Path, snap: Path, vault_rel: str, staged: list[str
     all_stamps = st.load(snap / vault_rel)
     done: list[stp.StampResult] = []
     known: list[str] = []
-    gone = {n: s for n in notes if not (snap / vault_rel / n).exists() and (s := all_stamps.latest(n))}
+    gone: dict[str, set[str]] = {}  # deleted note → the texts it had, by hash: what a stamp covers, and what HEAD has
+    for n in notes:
+        if not (snap / vault_rel / n).exists() and (known_as := {s.note_hash for s in all_stamps.for_note(n)}):
+            gone[n] = known_as | {st.note_hash(gitx.blob_at(repo, "HEAD", prefix + n) or "")}
     changed = bool(gone)
     for note in notes:
         p = snap / vault_rel / note
@@ -47,7 +50,7 @@ def _stamp_staged_notes(repo: Path, snap: Path, vault_rel: str, staged: list[str
         if any(s.note_hash == text_hash and s.snapshot == record for s in all_stamps.for_note(note)):
             known.append(note)
             continue
-        was = next((n for n, s in gone.items() if s.note_hash == text_hash and s.snapshot == record), None)
+        was = next((n for n, texts in gone.items() if text_hash in texts and all_stamps.latest(n).snapshot == record), None)
         if was and not all_stamps.for_note(note):
             stp.renamed(snap, vault_rel, was, note)
             del gone[was]
@@ -111,9 +114,9 @@ def _gate(repo: Path, vault_rel: str, held: contextlib.ExitStack) -> int:
     if lock is None and not (repo / "drift.lock").exists() and (why := af.records_missing(None, all_stamps, vault_rel)):
         print(f"asbuilt: commit blocked: {why}: git checkout HEAD -- drift.lock")
         return 1
-    bound = {t.split("#", 1)[0] for (_d, t) in [*(lock or ()), *drift_io.lock(repo)]}
-    bound = bound.union(*(all_stamps.latest(n).paths() for n in all_stamps.notes()))
-    waiting = arrivals.notes(repo, relevant, all_stamps)
+    lock = {**drift_io.lock(repo), **(lock or {})}
+    bound = af.bound_files(repo, vault_rel, all_stamps, lock)
+    waiting = arrivals.notes(repo, vault_rel, relevant, all_stamps, lock)
     nothing = not staged_notes and not set(relevant) & bound and not waiting
     if nothing and not set(sg.records(repo, vault_rel)) & set(changed):
         return 0
@@ -152,25 +155,25 @@ def _asks_later(repo: Path, cfg: dict) -> bool:
 
 
 def _waited(repo: Path, snap: Path, vault_rel: str, changed: list[str]) -> list[tuple[str, list[str]]]:
-    """Edited notes that waited on changes made by earlier commits of this branch, with those changes. The
-    edit vouches for the whole note, so it must not settle them without a word."""
-    from .. import affected as af, check as ck
+    """Edited notes that waited on changes made before this commit, with those changes: by earlier commits of a
+    branch, or on the branch being merged. The edit, or the merge of two, vouches for the whole note, so it
+    must not settle them without a word. Where every commit asks, only a merge leaves a note waiting."""
+    from .. import affected as af, check as ck, config, gitx
+    merging = gitx.merging(repo)
+    if not merging and config.load(repo).get("gate") != "branch":
+        return []
     prefix = f"{vault_rel}/"
     edited = [p[len(prefix):] for p in changed if p.startswith(prefix) and p.endswith(".md") and (snap / p).exists()]
-    out = []
-    for r in af.reports(repo, vault_rel, edited, snapshot=snap):
-        targets = sorted({f"{f.path}#{f.qualname}" if f.qualname else f.path for f in r.findings if f.path not in changed}) \
-            if r.state in (ck.CHANGED, ck.BROKEN) and not ck.mechanically_benign(r) else []
-        if targets:
-            out.append((r.note, targets))
-    return out
+    out = [(r.note, ck.waited(repo, r, changed, ["HEAD", *merging])) for r in af.reports(repo, vault_rel, edited, snapshot=snap)
+           if r.state in (ck.CHANGED, ck.BROKEN) and not ck.mechanically_benign(r)]
+    return [(note, targets) for note, targets in out if targets]
 
 
 def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: dict[str, list[str]], later: bool) -> int:
     from .. import ack, affected as af, arrivals, brief, check as ck, render, stamp as stp, stamps as st, symbols as sy
     from ..staged import copy_records, stage_records
     index = functools.cache(lambda: sy.index(snap, "WORKTREE"))  # of the staged tree, for every stamp here
-    settled = _waited(repo, snap, vault_rel, changed) if later else []
+    settled = _waited(repo, snap, vault_rel, changed)
     # Notes being committed are vouched for at this commit: stamp any staged note whose text differs from
     # its last stamp (new notes included), in the snapshot, so it binds exactly the staged content.
     stamped, wrote, known = _stamp_staged_notes(repo, snap, vault_rel, changed, index)
@@ -187,10 +190,10 @@ def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: 
     acked: list[str] = []
     arrived: dict[str, list[str]] = {}
     told: list[str] = [line for r in stamped for line in stp.said(r)]
-    ack_it = lambda note, why, **kw: stp.stamp(snap, vault_rel, note, by="pre-commit", verdict=st.ACK, reason=why, idx=index(), **kw)
+    ack_it = lambda note, why, **kw: stp.vouch(snap, vault_rel, note, by="pre-commit", reason=why, idx=index(), **kw)
     for r in reports:
         benign = ck.mechanically_benign(r)
-        if r.note in late and (r.state == ck.FRESH or r.reasons == ["unbound"] or benign):
+        if r.note in late and (af.needs_nobody(r) or r.reasons == [ck.EDITED] or benign):
             s = ack_it(r.note, f"the code it names arrived: {', '.join(late[r.note])}", only_if_changed=not benign)
             now = [raw for raw in late[r.note] if raw in s.stamp.meant()]
             if not s.unchanged:

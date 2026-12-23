@@ -49,13 +49,13 @@ def render(r: Report, max_chars: int = 1500, show_warnings: bool = True, max_war
         elif f.kind == astdiff.ADDED:
             body.append(f"{f.path}#{f.qualname}: newly defined since last verified. {loc}")
         elif f.kind == "arrived":
-            body.append(f"{f.target}: exists now, and the note says something isn't there until {f.detail} does. {loc}")
+            body.append(f"{f.path + (f'#{f.qualname}' if f.qualname else '')}: exists now, and the note says something isn't there until {f.detail} does. {loc}")
         elif f.kind == "unknown-base":
             body.append(f"{f.path}#{f.qualname}: changed since its stamp (this clone's history doesn't have the code as it was then)\n  now: {astdiff.first_line(f.now)}\n{loc}")
         else:
             was, now = astdiff.first_line(f.was), astdiff.first_line(f.now)
-            line = f"{f.path}#{f.qualname}: {f.kind} changed"
-            if f.kind == astdiff.SIGNATURE or was != now:
+            line = f"{f.path}#{f.qualname}: {f.detail or f'{f.kind} changed'}"
+            if was != now or f.kind == astdiff.SIGNATURE and not f.detail:
                 line += f"\n  was: {was}\n  now: {now}"
             body.append(line + f"\n{loc}")
     out = head + "\n" + "\n".join(body) + warn

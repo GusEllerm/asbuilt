@@ -56,7 +56,9 @@ def tree(repo: Path, vault_rel: str):
     """A copy of the index, removed afterwards."""
     tmp = Path(tempfile.mkdtemp(prefix="asbuilt-index-"))
     try:
-        subprocess.run(["git", "-C", str(repo), "checkout-index", "-a", "--prefix", str(tmp) + "/"], check=True)
+        # A sparse checkout leaves files out here, not in the commit.
+        whole = ["--ignore-skip-worktree-bits"] if gitx.sparse(repo) else []
+        subprocess.run(["git", "-C", str(repo), "checkout-index", "-a", *whole, "--prefix", str(tmp) + "/"], check=True)
         # drift roots itself at the nearest .git or existing drift.lock; a snapshot has neither, and
         # without a lock at the root drift writes one next to the note. Seed an empty lock so every
         # binding made here lands at the snapshot root, where it is copied back from.

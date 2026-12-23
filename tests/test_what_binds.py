@@ -354,8 +354,8 @@ def test_every_definition_of_a_name_counts(repo, mention, code, a, b):
     _commit(repo)
     _sub(repo, "src/pkg/c.py", a, b + "  # changed")
     _commit(repo, blocked=True)
-    first = "py2:" + astdiff._py_member_hash(code, mention.removesuffix("()"))  # how stamps made before 0.5 have it
-    assert astdiff.member_matches(first, code.replace(a, b), mention.removesuffix("()"))
+    first, q, now = "py2:" + astdiff._py_member_hash(code, mention.removesuffix("()")), mention.removesuffix("()"), code.replace(a, b)
+    assert astdiff.member_matches(first, now, q, first=True) and not astdiff.member_matches(first, now, q)  # a stamp from before 0.5
 
 
 # --- more of what may arrive ---
@@ -440,4 +440,4 @@ def test_finding_arrivals_starts_few_processes_and_parses_only_what_may_matter(r
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: runs.append(a[0]) or real(*a, **k))
     monkeypatch.setattr(sy, "_symbols_in_source", lambda path, source: parsed.append(path) or [])
     staged = [f"src/pkg/m{i}.py" for i in range(30)] + [f"img{i}.png" for i in range(30)]
-    assert arrivals.notes(repo, staged, st.load(repo / V)) == {} and parsed == [] and len(runs) <= 4
+    assert arrivals.notes(repo, V, staged, st.load(repo / V), drift_io.lock(repo)) == {} and parsed == [] and len(runs) <= 4

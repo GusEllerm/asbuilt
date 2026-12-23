@@ -752,6 +752,7 @@ def alias_targets(spec: str, path_aliases) -> list[str]:
 def jsonc_loads(text: str):
     """JSON with comments and trailing commas (tsconfig.json, wrangler.jsonc)."""
     import json
+    text = text.removeprefix("\ufeff")
     out, i, n, in_str = [], 0, len(text), False
     comma = None  # where `out` has a comma with nothing but space after it yet
     while i < n:
@@ -800,7 +801,7 @@ def path_aliases(read) -> list[tuple[str, list[str]]]:
                 data = jsonc_loads(txt)
             except ValueError:
                 break
-            opts = data.get("compilerOptions") or {}
+            opts = {k: v for k, v in (data.get("compilerOptions") or {}).items() if v is not None}
             here = posixpath.dirname(cfg_path)
             if base_url is None and "baseUrl" in opts:
                 base_url = posixpath.normpath(posixpath.join(here, opts["baseUrl"]))

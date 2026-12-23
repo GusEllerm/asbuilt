@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import os
+import sys
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -137,9 +138,7 @@ def renamed(repo: str | Path, vault_rel: str, old: str, new: str) -> None:
         lock = repo / "drift.lock"
         if lock.exists():
             lock.write_text(lock.read_text(encoding="utf-8").replace(line(old), line(new)), encoding="utf-8")
-        s = st.load(vault).latest(old)
-        st.forget(vault, old)
-        st.put(vault, replace(s, note=new))
+        st.rename(vault, old, new)
 
 
 def compact(repo: str | Path, vault_rel: str) -> tuple[int, int]:
@@ -155,7 +154,8 @@ def compact(repo: str | Path, vault_rel: str) -> tuple[int, int]:
     out = st.compact(vault, drift_io.lock(repo), vault_rel, functools.partial(_fits, repo))
     kept = st.load(vault)
     for d, t in drift_io.lock(repo):  # versions before 0.1.3 left bindings to code a note no longer names
-        if d.startswith(prefix) and (s := kept.latest(d[len(prefix):])) and t not in s.bindings:
+        s = kept.latest(d[len(prefix):]) if d.startswith(prefix) else None
+        if s and t not in s.bindings and s.note_hash == st.note_hash((repo / d).read_text(encoding="utf-8")):
             drift_io.unlink(repo, d, t)
     return out
 
@@ -211,11 +211,18 @@ class Plan:
     ambiguous: list[sy.Resolution]  # names in several files that would bind if one of them were meant
     lost: list[tuple[str, int]]  # mentions that were bound, are still in the note, and bind nothing now
     dangling: list[str]
-    carried: dict[str, dict[str, str]]  # target → member hashes kept as they were: its file doesn't parse now
+    carried: dict[str, st.Binding]  # target → what it was: its file doesn't parse now
 
     @property
     def bound(self) -> set[str]:
         return {raw for raws in self.raws.values() for raw, _line in raws}
+
+
+def vouch(repo: Path, vault_rel: str, note: str, *, by: str, reason: str, idx: sy.SymbolIndex, only_if_changed: bool = False) -> StampResult:
+    """An ack, or the first stamp of this text: whoever says a note is right shouldn't have to know which."""
+    text_hash = st.note_hash((repo / vault_rel / note).read_text(encoding="utf-8"))
+    known = any(s.note_hash == text_hash for s in st.load(repo / vault_rel).for_note(note))
+    return stamp(repo, vault_rel, note, by=by, verdict=st.ACK if known else None, reason=reason, idx=idx, only_if_changed=only_if_changed)
 
 
 def _names_code(m: mn.Mention) -> bool:
@@ -224,29 +231,46 @@ def _names_code(m: mn.Mention) -> bool:
     return m.kind in (mn.PATH, mn.CAPS) or m.call or m.jsx or any(ch.isupper() or ch in "._" for ch in m.text)
 
 
+def _moved_to(idx: sy.SymbolIndex, path: str, q: str, h: str) -> str | None:
+    """The file that has a name now with the code it had in `path`, where it no longer is."""
+    if idx.at(path, q) or astdiff.member_hash(idx.read(path), q, path=path):
+        return None
+    return next((c.path for c in idx.by_qualname(q) if c.qualname == q and c.path != path
+                 and astdiff.member_matches(h, idx.read(c.path), q, path=c.path)), None)
+
+
 def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stamp | None, *, vault_rel: str | None = None,
-         file_anchors: bool = False, keep: bool = False) -> Plan:
-    """What `text` binds, given what the note bound before. `keep`: the text is the one that was stamped, so
-    what it bound stays bound where the code still is; a comment-only commit must not drop a binding because
-    a rule changed or another file now has the name."""
+         file_anchors: bool = False, ack: bool = False, rules: bool = False) -> Plan:
+    """What `text` binds, given what the note bound before. A mention that meant code in one file still means
+    that code: another file or function that has the name by now is not what it was about. In an `ack` the
+    whole text is the one that was stamped, so whatever it bound stays bound where the code still is; a
+    comment-only commit must not drop a binding because a rule changed. `rules`: bind by the rules alone."""
     mode = path_anchor_mode(repo, file_anchors)
     ms = mn.mentions(text)
+    awaited = mn.awaited(text)
     before = previous.meant() if previous else {}
-    was = {raw: [b for t, b in previous.bindings.items() if any(raw == r for r, _ in previous.mentions.get(t, []))]
-           for raw in before} if previous else {}
-    whole = {(raw, t) for t, b in previous.bindings.items() if "#" not in t and "" in b.qualnames
-             for raw, _ in previous.mentions.get(t, [])} if previous and keep else set()
-
-    def same(raw: str, c: sy.Symbol) -> bool:
-        return any(astdiff.member_matches(b.members[c.qualname], idx.read(c.path), c.qualname, path=c.path)
-                   for b in was.get(raw, ()) if c.qualname in b.members)
+    bindings = previous.bindings if previous else {}
+    broken = functools.cache(lambda path: path in idx.all_files and _hashable(path) and not astdiff.parses(idx.read(path), path=path))
+    for t, b in bindings.items():
+        path = t.split("#", 1)[0]
+        dests = {dest for q, h in b.members.items() if not broken(path) and (dest := _moved_to(idx, path, q, h))}
+        for raw, _line in previous.mentions.get(t, []) if dests else ():
+            before[raw].update({dest: set(b.qualnames) for dest in dests})
+    whole = {(raw, t) for t, b in bindings.items() if "#" not in t and "" in b.qualnames
+             for raw, _ in previous.mentions.get(t, [])} if ack else set()
 
     out = Plan(defaultdict(list), defaultdict(list), [], [], [], [], {})
     unresolved: dict[str, mn.Mention] = {}
-    for r in sy.resolve_note(doc, text, idx, ms, before, keep=keep, same=same):
+    for r in sy.resolve_note(doc, text, idx, ms, before, keep=sys.maxsize if ack else 0 if rules else 1):
         raw = r.mention.raw
-        if r.status == sy.UNRESOLVED or (keep and raw not in before and not _names_code(r.mention)):
+        if r.status == sy.UNRESOLVED:
             unresolved[raw] = r.mention
+        elif ack and raw not in before and raw not in awaited and not _names_code(r.mention):
+            # A word, and code that came later has it: it waits as before, if it did.
+            if raw in previous.unresolved:
+                unresolved[raw] = r.mention
+            elif raw in previous.ambiguous and r.status == sy.AMBIGUOUS:
+                out.ambiguous.append(r)
         elif r.status == sy.AMBIGUOUS:
             if any(binds(sy.Resolution(r.mention, sy.RESOLVED, (c,), r.rule), c, file_anchors, mode=mode, idx=idx, vault_rel=vault_rel)
                    for c in r.candidates):
@@ -261,14 +285,13 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
                 if q not in out.quals[t]:
                     out.quals[t].append(q)
                 out.raws[t].append([raw, r.mention.line])
-    broken = functools.cache(lambda path: path in idx.all_files and _hashable(path) and not astdiff.parses(idx.read(path), path=path))
-    for t, b in previous.bindings.items() if previous and keep else ():
+    for t, b in bindings.items():
         # A file that doesn't parse defines nothing: what was bound to it stays, as it was when it did.
         mine = [[m.raw, m.line] for m in ms if m.raw in unresolved and any(m.raw == r for r, _ in previous.mentions.get(t, []))]
         if (mine or t in out.quals) and broken(t.split("#", 1)[0]):
             out.quals[t] += [q for q in b.qualnames if mine and q not in out.quals[t]]
             out.raws[t] += mine
-            out.carried[t] = b.members
+            out.carried[t] = b
     bound = out.bound
     out.unresolved = sorted(unresolved.keys() - bound)
     out.dangling = _dangling(ms, set(out.unresolved), previous)
@@ -305,7 +328,7 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
     if previous is not None and previous.reason == st.FOUND and verdict == st.ACK and (rules or by in st.MECHANICAL):
         reason = st.FOUND  # still nobody has
 
-    p = plan(repo, doc, text, idx, previous, vault_rel=vault_rel, file_anchors=file_anchors, keep=verdict == st.ACK and not rules)
+    p = plan(repo, doc, text, idx, previous, vault_rel=vault_rel, file_anchors=file_anchors, ack=verdict == st.ACK and not rules, rules=rules)
     quals, raws = p.quals, p.raws
     sigs: dict[str, str] = {}
     failed: list[str] = []
@@ -317,6 +340,9 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
             raise  # nothing can bind: never record a silently unbound stamp
         except drift_io.DriftError as e:
             path = target.split("#", 1)[0]
+            if target in p.carried:
+                sigs[target] = p.carried[target].sig  # which drift.lock still has
+                continue
             if "#" in target and not path.endswith(".py") and "cannot compute fingerprint" in str(e):
                 # drift can't fingerprint this symbol (JSX in a .js file, a declaration form it doesn't
                 # parse): bind the file and let the member hashes carry the substance (P24's pattern).
@@ -340,14 +366,15 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
         deco = ""
         members: dict[str, str] = {}
         path = target.split("#", 1)[0]
+        was = p.carried.get(target)
         if _hashable(path) and (repo / path).exists():
             src = (repo / path).read_text(encoding="utf-8", errors="replace")
             if "#" in target:
-                deco = astdiff.decorator_hash(src, target.split("#", 1)[1], path=path)
+                deco = was.deco if was else astdiff.decorator_hash(src, target.split("#", 1)[1], path=path)
             for q in quals.get(target, []):
                 if not q:
                     continue
-                h = astdiff.member_hash(src, q, path=path) or p.carried.get(target, {}).get(q)
+                h = astdiff.member_hash(src, q, path=path) or (was and was.members.get(q))
                 if h:
                     members[q] = h
         bindings[target] = st.Binding(sig=sig, deco=deco, qualnames=quals.get(target, []), members=members)
@@ -402,6 +429,14 @@ def ambiguous_lines(note: str, ambiguous: list[sy.Resolution], limit: int = 8) -
     return out
 
 
+def whole(repo: str | Path) -> None:
+    """Refuse a sparse checkout: a stamp made from these files would say that the code left out is gone. The gate,
+    `ack` and `verify` read git's index instead, which has it all."""
+    if gitx.sparse(repo):
+        raise StampError("this checkout is sparse, so code that isn't here would be recorded as gone. Commits and `asbuilt ack` "
+                         "work here; for this, run `git sparse-checkout disable` first")
+
+
 def unstamped(repo: str | Path, vault_rel: str) -> list[str]:
     """Committed notes that nothing was ever recorded for: they were there before asbuilt, or came in past the
     gate. A commit stamps the notes it adds or edits, so no commit gets to these, and until 0.5 an existing
@@ -431,6 +466,7 @@ def stamp_all(repo: str | Path, vault_rel: str, *, by: str = "human") -> list[St
     notes = unstamped(repo, vault_rel)
     if not notes:
         return []
+    whole(repo)
     idx = sy.index(repo, "WORKTREE")
     with st.writing(repo / vault_rel):
         return [stamp(repo, vault_rel, n, by=by, reason=st.FOUND, idx=idx) for n in notes]
@@ -454,6 +490,7 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
     from . import affected as af, check as ck
     repo = Path(repo)
     vault = repo / vault_rel
+    whole(repo)
     reports = {r.note: r for r in af.verify(repo, vault_rel)}
     if any(x.startswith(ck.CHECKER_ERROR) for r in reports.values() for x in r.reasons):
         raise StampError("drift could not check the notes, so nothing says which of them are up to date")

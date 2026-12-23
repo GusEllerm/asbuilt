@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config, mentions as mn, names, stamp as stp, stamps as st, symbols as sy
+from . import config, drift_io, mentions as mn, names, stamp as stp, stamps as st, symbols as sy
 
 
 @dataclass
@@ -41,7 +41,7 @@ def coverage(repo: str | Path, vault_rel: str) -> list[NoteCoverage]:
     # New code that isn't `git add`ed yet is invisible to the index (stamping reads the committed tree), so
     # mentions of it read as unresolved. Resolve against the untracked files too, to say so.
     idx_u = sy.index(repo, "WORKTREE", untracked=True) if _has_untracked_code(repo) else None
-    all_stamps = st.load(vault)
+    all_stamps, lock = st.load(vault), drift_io.lock(repo)
     out: list[NoteCoverage] = []
     for p in sorted(vault.rglob("*.md")):
         if names.in_hidden(p.relative_to(vault)):
@@ -52,7 +52,7 @@ def coverage(repo: str | Path, vault_rel: str) -> list[NoteCoverage]:
             out.append(NoteCoverage(note, 0, 0, [], 0, True, 0))  # snapshots are out of scope by declaration
             continue
         ms = mn.mentions(text)
-        latest = st.latest(st.for_note(all_stamps, note))
+        latest = all_stamps.standing(vault, vault_rel, note, lock)
         before = latest.meant() if latest else None
         res = sy.resolve_note(f"{vault_rel}/{note}", text, idx, ms, before)
         # Anchored is what the gate checks: what the stamp binds, or, if there is none of this text, what it would.
@@ -69,7 +69,7 @@ def coverage(repo: str | Path, vault_rel: str) -> list[NoteCoverage]:
                     if files:
                         pending[r.mention.raw] = files
         ambiguous = stp.ambiguous_lines(note, stp.plan(repo, f"{vault_rel}/{note}", text, idx, latest, vault_rel=vault_rel,
-                                                       keep=stamped).ambiguous, limit=100)[1:]
+                                                       ack=stamped).ambiguous, limit=100)[1:]
         out.append(NoteCoverage(note, len(ms), anchored, dangling, len(unresolved) - len(dangling),
                                 stamped, len(latest.bindings) if latest else 0, [l.strip() for l in ambiguous],
                                 sorted(would - before.keys()) if stamped else [], pending))

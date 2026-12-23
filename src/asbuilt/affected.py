@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 from pathlib import Path
 
-from . import check as ck, drift_io, gitx, names, stamps as st
+from . import check as ck, drift_io, gitx, names, staged, stamps as st
 
 
 def affected_notes(repo: str | Path, vault_rel: str, changed: list[str]) -> list[str]:
@@ -15,13 +15,20 @@ def affected_notes(repo: str | Path, vault_rel: str, changed: list[str]) -> list
     changed_set = set(changed)
     notes: set[str] = set()
     prefix = f"{vault_rel}/" if vault_rel else ""
-    for (doc, target), _sig in drift_io.lock(repo).items():
+    lock = drift_io.lock(repo)
+    for doc, target in lock:
         if target.split("#", 1)[0] in changed_set and doc.startswith(prefix):
             notes.add(doc[len(prefix):])
     all_stamps = st.load(repo / vault_rel)
-    notes |= {n for n in all_stamps.notes() if n not in notes and changed_set & all_stamps.latest(n).paths()
-              and (repo / vault_rel / n).exists()}
+    notes |= {n for n in all_stamps.notes() if n not in notes
+              and changed_set & all_stamps.standing(repo / vault_rel, vault_rel, n, lock).paths() and (repo / vault_rel / n).exists()}
     return sorted(notes)
+
+
+def bound_files(repo: Path, vault_rel: str, all_stamps: st.Stamps, lock: dict) -> set[str]:
+    """Every file that a note is bound to, by drift.lock or by its stamp."""
+    return {t.split("#", 1)[0] for _, t in lock}.union(
+        *(all_stamps.standing(repo / vault_rel, vault_rel, n, lock).paths() for n in all_stamps.notes()))
 
 
 def affected(repo: str | Path, vault_rel: str, *, cached: bool = False, base: str = "HEAD",
@@ -84,6 +91,9 @@ def verify(repo: str | Path, vault_rel: str, *, refine: bool = False, git_repo: 
     """CI check: every stamped, non-snapshot note against the tree as checked out. Catches commits
     made with --no-verify, merges and rebases, which pre-commit never sees. `git_repo` as in `check`."""
     repo = Path(repo)
+    if git_repo is None and gitx.sparse(repo):  # code that isn't checked out isn't gone
+        with staged.tree(repo, vault_rel) as root:
+            return verify(root, vault_rel, refine=refine, git_repo=repo)
     vault = repo / vault_rel
     if not vault.is_dir():
         raise CannotVerify(f"there is no vault at {vault_rel}")
@@ -111,11 +121,25 @@ def verify(repo: str | Path, vault_rel: str, *, refine: bool = False, git_repo: 
                      compare_edited=f"{vault_rel}/{n}" not in editing, git_repo=git_repo, idx=idx) for n in notes]
 
 
+def needs_nobody(r: ck.Report) -> bool:
+    """Whether nothing is known against the note, though some file it names may not be readable now."""
+    return r.state == ck.FRESH or r.state == ck.UNKNOWN and all(x == "unbound" or x.startswith("parse-error") for x in r.reasons)
+
+
 def unbound(repo: Path, vault_rel: str, rs: list[ck.Report]) -> dict[str, list[str]]:
     """Notes that need nobody, and name code that nothing is bound to yet: note → the mentions."""
     from . import arrivals
-    fine = {r.note for r in rs if r.state == ck.FRESH or r.reasons == ["unbound"]}
+    fine = {r.note for r in rs if needs_nobody(r)}
     return arrivals.unbound(repo, vault_rel, st.load(repo / vault_rel), functools.cache(lambda: ck._index(repo)), only=fine)
+
+
+def uncovered(repo: str | Path, vault_rel: str, rs: list[ck.Report]) -> dict[str, str]:
+    """Committed notes that nothing is wrong with, except that no stamp is about them as they are now: a merge put
+    the text together, or it was committed past the gate. No commit is going to stamp those. Note → why."""
+    editing = set(gitx.changed_files(repo))
+    why = {ck.EDITED: "a merge put its text together, or it was committed past the gate", ck.WAS_DATED: st.FOUND}
+    return {r.note: why[r.reasons[0]] for r in rs if r.state == ck.UNKNOWN and r.reasons and r.reasons[0] in why
+            and f"{vault_rel}/{r.note}" not in editing}
 
 
 def unparsed(rs: list[ck.Report]) -> str | None:

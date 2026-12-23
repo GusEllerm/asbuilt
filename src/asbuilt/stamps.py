@@ -56,12 +56,13 @@ class Stamp:
     ambiguous: list[str] = field(default_factory=list)  # names in several files, so bound to none until the note says which
     acks: int = 0  # times someone has said this text is still right, instead of editing it
 
-    def meant(self) -> dict[str, set[str]]:
-        """Mention → the files it was bound to."""
-        out: dict[str, set[str]] = {}
+    def meant(self) -> dict[str, dict[str, set[str]]]:
+        """Mention → the files it was bound to → the names it can have meant there ("" is the whole file)."""
+        out: dict[str, dict[str, set[str]]] = {}
         for target, raws in self.mentions.items():
+            names_there = self.bindings[target].qualnames if target in self.bindings else ()
             for raw, _line in raws:
-                out.setdefault(raw, set()).add(target.split("#", 1)[0])
+                out.setdefault(raw, {}).setdefault(target.split("#", 1)[0], set()).update(names_there)
         return out
 
     def paths(self) -> set[str]:
@@ -194,6 +195,18 @@ class Stamps:
             self._latest[note] = self._parsed[note][-1] if note in self._parsed else Stamp.from_json(max(enumerate(lines), key=when)[1])
         return self._latest.get(note)
 
+    def standing(self, vault: Path, vault_rel: str, note: str, lock: dict[tuple[str, str], str]) -> Stamp | None:
+        """What the note, as its file is now, was checked as (`vouched`). After a merge the newest stamp may be
+        the other branch's, of another text: going by that one, until 0.5 the names and the code that this text
+        has and the other hasn't were forgotten."""
+        lines = self._lines.get(note, ())
+        if len(lines) < 2 or not (vault / note).is_file():
+            return self.latest(note)
+        text_hash = note_hash((vault / note).read_text(encoding="utf-8"))
+        own = [l for l in lines if text_hash.encode() in l] if len(lines) > MERGED else []  # the rest is history
+        stamps = sorted(map(Stamp.from_json, own), key=lambda s: s.stamped) if own else self.for_note(note)
+        return vouched(stamps, text_hash, lock, f"{vault_rel}/{note}")[0]
+
     def __iter__(self):
         return (s for n in self.notes() for s in self.for_note(n))
 
@@ -252,12 +265,12 @@ def _write(p: Path, lines: list[bytes]) -> None:
 
 
 def acked(stamps: list[Stamp], text_hash: str) -> int:
-    """How often someone has acked this text (`stamps`: one note's, oldest first). Mechanical acks and
-    `rebind` don't count: nobody looked."""
+    """How often someone has acked this text (`stamps`: one note's, oldest first). What the gate and a bare
+    `asbuilt ack` ack by themselves doesn't count, nor does `rebind`: nobody looked."""
     n = 0
     for s in stamps:
         if s.note_hash == text_hash:
-            by_hand = s.verdict == ACK and not s.reason.startswith(("mechanical", "rebind"))
+            by_hand = s.verdict == ACK and s.by not in MECHANICAL and not s.reason.startswith(("mechanical", "rebind"))
             n = max(s.acks, n + by_hand)  # the count a stamp carries includes its own ack
     return n
 
@@ -288,6 +301,18 @@ def forget(vault: str | Path, note: str) -> None:
         kept = [l for l in lines if _note_of(l) != note]
         if len(kept) != len(lines):
             _write(p, kept)
+
+
+def rename(vault: str | Path, old: str, new: str) -> None:
+    """Move a note's stamps to its new name: all of them, because after a merge it takes several to say what it
+    was checked as."""
+    p = stamps_path(vault)
+    with writing(vault):
+        lines = _lines(p)
+        moved = [replace(Stamp.from_json(l), note=new).to_json().encode() for l in lines if _note_of(l) == old]
+        kept = [l for l in lines if _note_of(l) != old]
+        at = next((i for i, l in enumerate(kept) if _note_of(l) > new), len(kept))
+        _write(p, kept[:at] + moved + kept[at:])
 
 
 def compact(vault: str | Path, lock: dict[tuple[str, str], str], vault_rel: str, fits=None) -> tuple[int, int]:
@@ -329,18 +354,21 @@ def vouched(stamps: list[Stamp], text_hash: str, lock: dict[tuple[str, str], str
     the stamp the code fits best (`fits`: higher is better; without it, the lock decides), out of the newest one of this text and those
     that agree with the lock: one branch's ack counts for the other branch's edit, and what either branch's
     note named stays bound. (Until 0.2.3 a binding the lock had otherwise made the whole note `unknown`,
-    and `unknown` passes.)
+    and `unknown` passes.) When both branches edited the note, no stamp has its text, and they speak for it
+    together: what any of them bound is bound, and a name waits for its code if any of them had it waiting.
 
     A file from before 0.2.3 holds every stamp the note ever had. Those of other texts are its past, not a
     branch's: one that happens to agree with the lock says nothing about this text."""
     ours = [s for s in reversed(stamps) if s.note_hash == text_hash]
     others = [s for s in reversed(stamps) if s.note_hash != text_hash]
-    merged = len(stamps) <= MERGED
-    order = [*ours, *others] if merged or not ours else ours
+    few = len(stamps) <= MERGED
+    order = [*ours, *others] if few or not ours else ours
     base = order[0]
     agrees = lambda s, t: t in s.bindings and s.bindings[t].sig == lock.get((doc, t))
     fits = fits or (lambda t, b: b.sig == lock.get((doc, t)))
-    named = [t for d, t in lock if d == doc and t not in base.bindings and any(t in s.bindings for s in order)] if merged else []
+    # A conflict in drift.lock settled for one side drops the other's bindings: its stamp still has them.
+    named = [t for t in dict.fromkeys(t for s in order for t in s.bindings)
+             if t not in base.bindings and ((doc, t) in lock or few and not ours)]
     bindings, mentions = {}, dict(base.mentions)
     for t in [*base.bindings, *named]:
         own = base.bindings.get(t)
@@ -358,9 +386,13 @@ def vouched(stamps: list[Stamp], text_hash: str, lock: dict[tuple[str, str], str
         if not own:
             mentions[t] = next(s for s in order if t in s.bindings).mentions.get(t, [])
     odd = {t for t, b in bindings.items() if lock.get((doc, t)) != b.sig}
-    if not named and all(bindings[t] is b for t, b in base.bindings.items()):
+    if len(order) == 1:
         return base, odd
-    return replace(base, bindings=bindings, mentions=mentions), odd
+    bound = {raw for raws in mentions.values() for raw, _line in raws}
+    speak = [base] if ours else order
+    left = lambda f: sorted({raw for s in speak for raw in getattr(s, f)} - bound)  # noqa: E731
+    whole = replace(base, bindings=bindings, mentions=mentions, **{f: left(f) for f in ("unresolved", "ambiguous", "dangling")})
+    return (base if whole == base else whole), odd
 
 
 def latest(note_stamps: list[Stamp]) -> Stamp | None:

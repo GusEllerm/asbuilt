@@ -79,6 +79,17 @@ def default_branches(repo: str | Path) -> set[str]:
     return {remote.split("/", 1)[1]} if "/" in remote else {"main", "master", "trunk", "develop"}
 
 
+def merging(repo: str | Path) -> list[str]:
+    """The commits being merged into HEAD, while a merge waits to be committed."""
+    p = Path(repo) / run(repo, "rev-parse", "--git-path", "MERGE_HEAD").strip()
+    return p.read_text().split() if p.is_file() else []
+
+
+def sparse(repo: str | Path) -> bool:
+    """Whether this checkout leaves out files that git tracks (`git sparse-checkout`)."""
+    return run(repo, "config", "--bool", "core.sparseCheckout", check=False).strip() == "true"
+
+
 def has_head(repo: str | Path) -> bool:
     return bool(run(repo, "rev-parse", "--verify", "-q", "HEAD", check=False).strip())
 

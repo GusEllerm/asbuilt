@@ -67,9 +67,8 @@ def run(repo: Path, vault_rel: str, asked: list[tuple[list[str], str]], *, by: s
     with st.writing(repo / vault_rel):
         # An ack belongs to a commit. Code that is staged is what the commit will contain, so that is what
         # the note is checked against; with none staged, it is the files as they are here.
-        all_stamps = st.load(repo / vault_rel)
-        bound = {t.split("#", 1)[0] for _, t in drift_io.lock(repo)}.union(*(all_stamps.latest(n).paths() for n in all_stamps.notes()))
-        if set(gitx.changed_files(repo, cached=True)) & bound:
+        bound = af.bound_files(repo, vault_rel, st.load(repo / vault_rel), drift_io.lock(repo))
+        if set(gitx.changed_files(repo, cached=True)) & bound or gitx.sparse(repo):
             with staged.tree(repo, vault_rel) as root:
                 staged.copy_records(repo, root, vault_rel)  # acks made here that nobody staged
                 rc = _ack(root, repo, vault_rel, named, by, not_staged)
@@ -88,7 +87,7 @@ def _ack(root: Path, repo: Path, vault_rel: str, named: list[tuple[list[str], st
     here: dict[str, list[str]] = {}  # file with changes that aren't staged → the notes that name it
     for notes, why in named:
         for note in notes:
-            r = _one(root, vault_rel, note, by, why, idx)
+            r = stp.vouch(root, vault_rel, note, by=by, reason=why, idx=idx, only_if_changed=True)
             (covered if r.unchanged else done).append(note)
             for path in sorted(r.stamp.paths() & not_staged):
                 here.setdefault(path, []).append(note)
@@ -108,13 +107,6 @@ def _ack(root: Path, repo: Path, vault_rel: str, named: list[tuple[list[str], st
     return 0
 
 
-def _one(root: Path, vault_rel: str, note: str, by: str, why: str, idx) -> stp.StampResult:
-    """An ack, or the first stamp of this text: whoever says a note is right shouldn't have to know which."""
-    text_hash = st.note_hash((root / vault_rel / note).read_text(encoding="utf-8"))
-    known = any(s.note_hash == text_hash for s in st.load(root / vault_rel).for_note(note))
-    return stp.stamp(root, vault_rel, note, by=by, verdict=st.ACK if known else None, reason=why, idx=idx, only_if_changed=True)
-
-
 def _benign(root: Path, repo: Path, vault_rel: str, idx) -> int:
     reports = af.verify(root, vault_rel, git_repo=repo)
     if failed := af.check_failed(reports):
@@ -125,6 +117,13 @@ def _benign(root: Path, repo: Path, vault_rel: str, idx) -> int:
     if benign:
         print("acked and staged, because nothing they say changed: " + ", ".join(r.note for r in benign))
     left = [r for r in reports if r.state in (ck.CHANGED, ck.BROKEN) and r not in benign]
+    unstamped = af.uncovered(repo, vault_rel, reports)
+    for note, why in unstamped.items():
+        for line in stp.said(stp.vouch(root, vault_rel, note, by="ack", reason=why, idx=idx)):
+            print(line)
+    if unstamped:
+        print("stamped and staged, because no stamp was about their text (a merge put it together, or it was committed past the gate): "
+              + ", ".join(unstamped))
     late = arrivals.unbound(root, vault_rel, st.load(root / vault_rel), lambda: idx, only={r.note for r in reports} - {r.note for r in left})
     for note, raws in late.items():
         r = stp.stamp(root, vault_rel, note, by="ack", verdict=st.ACK, reason=f"the code it names arrived: {', '.join(raws)}", idx=idx)

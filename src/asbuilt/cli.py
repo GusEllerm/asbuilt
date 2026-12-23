@@ -61,6 +61,7 @@ def cmd_stamp(args: argparse.Namespace) -> int:
     if args.all:
         return _stamp_all(args)
     try:
+        stp.whole(args.repo)
         args.note = stp.find_note(args.repo, args.vault, args.note)
         r = stp.stamp(Path(args.repo), args.vault, args.note, by=args.by, verdict=verdict,
                       reason=args.reason or "", file_anchors=args.file_anchors)
@@ -398,7 +399,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
     benign = [r for r in reports if ck.mechanically_benign(r)]
     bad = [r for r in reports if r.state in (ck.CHANGED, ck.BROKEN) and r not in benign]
     if args.json:
-        print(json.dumps([r.to_dict() for r in reports], indent=1))
+        late = af.unbound(Path(args.repo), args.vault, reports)
+        never = [ck.Report(n, ck.UNKNOWN, ["never-stamped"]) for n in stp.unchecked(args.repo, args.vault)]
+        print(json.dumps([r.to_dict() | {"waiting": late.get(r.note, [])} for r in [*reports, *never]], indent=1))
     else:
         counts = Counter(r.state for r in reports)
         print(f"asbuilt verify: {len(reports)} stamped note{'s' if len(reports) != 1 else ''}" + (" — " if counts else "") +
@@ -408,6 +411,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
             print("  " + line)
         if skipped := af.unparsed(reports):
             print("  " + skipped)
+        if texts := af.uncovered(args.repo, args.vault, reports):
+            print(f"  no stamp is about what {len(texts)} note{'s say' if len(texts) > 1 else ' says'} now, because a merge put the text together or it "
+                  f"was committed past the gate. `asbuilt ack` stamps {'them' if len(texts) > 1 else 'it'}: {', '.join(texts)}")
         if late := af.unbound(Path(args.repo), args.vault, reports):
             print(f"  not checked yet: code that {len(late)} note{'s' if len(late) > 1 else ''} already named is here now, as after a merge. "
                   "`asbuilt ack` binds it: " + arrivals.line(late))

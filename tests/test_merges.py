@@ -277,3 +277,266 @@ def test_a_file_that_does_not_parse_is_named(repo, capsys):
     _commit(repo)
     assert "not checked, because src/pkg/a.py can't be parsed: A.md, B.md" in capsys.readouterr().out
     assert _verify() == 0 and "can't be parsed" in capsys.readouterr().out
+
+
+# --- what a note was checked as, when the newest stamp is the other branch's ---
+
+PAD = "One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive."
+
+
+def _later(r, value=1):
+    (r / "src/pkg/later.py").write_text(f"def later():\n    return {value}\n")
+
+
+def _older_than_the_rest(r, note="N.md"):
+    """Stamps made in one second have no order; give the branch's own the earlier time."""
+    p = r / STAMPS
+    p.write_text("".join(l + "\n" for l in p.read_text().splitlines() if l).replace("T", "T", 1))
+    s = st.load(r / V).latest(note)
+    s.stamped = "2026-01-01T00:00:00Z"
+    st.put(r / V, s)
+
+
+@pytest.fixture
+def two_branches(repo):
+    """N on `side` also names `later()`; on main, which acked N since for `foo`, `later()` has arrived."""
+    _note(repo, "N.md", f"Uses `foo()`.\n\n{PAD}")
+    _commit(repo)
+    _git(repo, "checkout", "-qb", "side")
+    _sub(repo, f"{V}/N.md", "Five.", "Five calls `later()`.")
+    _commit(repo)
+    _older_than_the_rest(repo)
+    _commit(repo)
+    _git(repo, "checkout", "-q", "main")
+    return repo
+
+
+def test_a_name_one_branch_waits_for_and_the_other_brings(two_branches, capsys):
+    r = two_branches
+    _later(r)
+    _sub(r, "src/pkg/a.py", "return x", "return x + 1")
+    for n in ("A.md", "N.md"):
+        _ack(r, n)
+    _commit(r)
+    _merge(r)
+    assert st.load(r / V).latest("N.md").unresolved == [] and _verify() == 0
+    assert "`asbuilt ack` binds it: N.md (`later()`)" in capsys.readouterr().out
+    assert cli.main(["ack"]) == 0
+    _later(r, 2)
+    _commit(r, blocked=True)
+
+
+def test_a_name_that_arrives_after_the_merge(two_branches):
+    r = two_branches
+    _sub(r, "src/pkg/a.py", "return x", "return x + 1")
+    for n in ("A.md", "N.md"):
+        _ack(r, n)
+    _commit(r)
+    _merge(r)
+    _later(r)
+    _commit(r)
+    assert "src/pkg/later.py#later" in st.load(r / V).latest("N.md").bindings
+
+
+@pytest.mark.parametrize("bare_ack", [True, False])
+def test_a_text_that_two_branches_wrote_together(two_branches, capsys, bare_ack):
+    r = two_branches
+    _sub(r, f"{V}/N.md", "# N.md", "# N, on main")
+    _commit(r)
+    _merge(r)
+    assert _verify() == 0 and "no stamp is about what 1 note says now" in capsys.readouterr().out
+    if bare_ack:
+        assert cli.main(["ack"]) == 0 and "stamped and staged, because no stamp was about their text" in capsys.readouterr().out
+        assert _state(r, "N.md").state == ck.FRESH and st.load(r / V).latest("N.md").acks == 0
+        _commit(r)
+    _later(r)
+    _commit(r)
+    assert _state(r, "N.md").state == ck.FRESH and "src/pkg/later.py#later" in st.load(r / V).latest("N.md").bindings
+
+
+def test_code_that_only_the_older_stamp_binds(repo, capsys):
+    """drift.lock settled for one side: the other side's stamp is the only record left of what it bound."""
+    _later(repo)
+    _note(repo, "N.md", f"Uses `foo()`.\n\n{PAD}")
+    _commit(repo)
+    _git(repo, "checkout", "-qb", "side")
+    _sub(repo, f"{V}/N.md", "Five.", "Five calls `later()`.")
+    _commit(repo)
+    _older_than_the_rest(repo)
+    _commit(repo)
+    _git(repo, "checkout", "-q", "main")
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    for n in ("A.md", "N.md"):
+        _ack(repo, n)
+    _commit(repo)
+    ours = (repo / "drift.lock").read_text()
+    subprocess.run(["git", "merge", "-q", "side", "-m", "m"], capture_output=True)
+    (repo / "drift.lock").write_text(ours)
+    _git(repo, "add", "-A")
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "m", "--no-verify"], capture_output=True)
+    assert _verify() == 0
+    _later(repo, 2)
+    capsys.readouterr()
+    _commit(repo, blocked=True)
+    assert "src/pkg/later.py#later: " in capsys.readouterr().out
+
+
+@pytest.fixture
+def four_branches(repo):
+    """Each names one more function in N, and all merge without a conflict: what N bound before stands between
+    the four new bindings in drift.lock."""
+    n = range(4)
+    for i in n:
+        (repo / f"src/pkg/m{i}.py").write_text("".join(f"def {f}{i}():\n    return {i}\n\n\n" for f in ("aa", "fn", "zz")))
+    _note(repo, "N.md", "\n\n".join(f"Part {i}.\n\nText.\n\n`aa{i}()` and `zz{i}()`.\n\nText." for i in n))
+    _commit(repo)
+    for i in n:
+        _git(repo, "checkout", "-qb", f"b{i}", "main")
+        _sub(repo, f"{V}/N.md", f"Part {i}.", f"Part {i} is `fn{i}()`.")
+        _commit(repo)
+    _git(repo, "checkout", "-q", "main")
+    for i in n:
+        _merge(repo, f"b{i}")
+    return repo
+
+
+@pytest.mark.parametrize("compacted", [False, True])
+def test_four_branches_that_each_bound_something(four_branches, compacted):
+    r = four_branches
+    assert len(st.load(r / V).for_note("N.md")) == 4
+    if compacted:
+        stp.compact(r, V)
+        assert len(st.load(r / V).for_note("N.md")) == 1
+        _commit(r)
+    for i in range(4):
+        _sub(r, f"src/pkg/m{i}.py", f"def fn{i}():\n    return {i}", f"def fn{i}():\n    return {i} + 1")
+        _commit(r, blocked=True)
+        _git(r, "checkout", "HEAD", "--", f"src/pkg/m{i}.py")
+
+
+def test_a_binding_that_only_the_lock_has(repo, capsys):
+    """stamps.jsonl settled for one side, drift.lock with both: something bound this, and nothing says to what."""
+    _note(repo, "N.md", "Uses `foo()`.")
+    _commit(repo)
+    _note(repo, "N.md", "Uses `foo()` and `bar()`.")
+    drift_io.link(repo, f"{V}/N.md", "src/pkg/a.py#bar")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "as a merge leaves it")
+    assert _verify() == 1 and "drift.lock binds it, but its stamp is missing" in capsys.readouterr().out
+    stp.compact(repo, V)
+    assert _verify() == 1  # which must not tidy the evidence away
+    assert cli.main(["ack", "N.md", "-m", "read it"]) == 0 and _verify() == 0
+
+
+def test_a_rename_after_a_merge_keeps_both_stamps(repo):
+    _note(repo, "N.md", "Uses `foo()` and `bar()`.")
+    _commit(repo)
+    _git(repo, "checkout", "-qb", "side")
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    for n in ("A.md", "N.md"):
+        _ack(repo, n)
+    _commit(repo)
+    _git(repo, "checkout", "-q", "main")
+    _sub(repo, "src/pkg/a.py", "return y", "return y + 1")
+    for n in ("B.md", "N.md"):
+        _ack(repo, n)
+    _commit(repo)
+    _merge(repo)
+    assert _verify() == 0
+    _git(repo, "mv", f"{V}/N.md", f"{V}/M.md")
+    _commit(repo)
+    assert _verify() == 0 and st.load(repo / V).for_note("N.md") == [] and len(st.load(repo / V).for_note("M.md")) == 2
+
+
+def test_a_rename_of_a_text_no_stamp_has_vouches_for_nothing(two_branches):
+    r = two_branches
+    _sub(r, f"{V}/N.md", "# N.md", "# N, on main")
+    _commit(r)
+    _merge(r)
+    _sub(r, "src/pkg/a.py", "return x", "return x + 1")
+    _git(r, "commit", "-qam", "past the gate")
+    assert _state(r, "N.md").state != ck.FRESH
+    _git(r, "mv", f"{V}/N.md", f"{V}/M.md")
+    _git(r, "add", "-A")
+    pre_commit.main()
+    assert ck.check(r, V, "M.md", compare_edited=True).state == ck.CHANGED
+
+
+def test_an_expired_until_that_one_branch_answered(repo):
+    (repo / "src/pkg/m.py").write_text("def mid():\n    return 1\n")
+    _note(repo, "N.md", "No report until `m.py#later`. Uses `foo()` and `mid()`.")
+    _commit(repo)
+    _git(repo, "checkout", "-qb", "side")
+    (repo / "src/pkg/m.py").write_text("def mid():\n    return 1\n\n\ndef later():\n    return 1\n")
+    _ack(repo, "N.md")
+    _commit(repo)
+    _older_than_the_rest(repo)
+    _commit(repo)
+    _git(repo, "checkout", "-q", "main")
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    for n in ("A.md", "N.md"):
+        _ack(repo, n)
+    _commit(repo)
+    _git(repo, "merge", "-q", "side", "-m", "m")
+    assert _verify() == 0 and st.load(repo / V).latest("N.md").unresolved == ["m.py#later"]
+
+
+# --- a merge, or a branch that is asked once ---
+
+def test_an_edit_settles_nothing_in_silence(repo, capsys):
+    """`gate: branch`: the note waits for `foo`, and is edited in a commit that changes that file elsewhere."""
+    (repo / ".asbuilt/config.json").write_text('{"vault": "docs/vault", "gate": "branch"}')
+    _commit(repo)
+    _git(repo, "checkout", "-qb", "side")
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _commit(repo)
+    _sub(repo, "src/pkg/a.py", "return y", "return y + 1")
+    _sub(repo, f"{V}/A.md", "Uses", "It uses")
+    capsys.readouterr()
+    _commit(repo)
+    assert "A.md was waiting on src/pkg/a.py#foo, and its edit counts as the answer" in capsys.readouterr().out
+    _sub(repo, "src/pkg/a.py", "return x + 1", "return x + 2")
+    _sub(repo, f"{V}/A.md", "It uses", "It also uses")
+    _commit(repo)
+    assert "was waiting" not in capsys.readouterr().out  # that change is this commit's own
+
+
+def test_a_merge_commit_settles_nothing_in_silence(repo, capsys):
+    (repo / ".asbuilt/config.json").write_text('{"vault": "docs/vault", "gate": "branch"}')
+    (repo / "x.txt").write_text("a\n")
+    (repo / V / "A.md").unlink()
+    _note(repo, "N.md", f"Uses `foo()`.\n\n{PAD}")
+    _commit(repo)
+    _git(repo, "checkout", "-qb", "side")
+    _sub(repo, f"{V}/N.md", "Five.", "Five, on side.")
+    (repo / "x.txt").write_text("b\n")
+    _commit(repo)
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _commit(repo)  # N waits
+    _git(repo, "checkout", "-q", "main")
+    _sub(repo, f"{V}/N.md", "# N.md", "# N, on main")
+    (repo / "x.txt").write_text("c\n")
+    _commit(repo)
+    subprocess.run(["git", "merge", "-q", "side"], capture_output=True)  # a conflict in x.txt
+    (repo / "x.txt").write_text("d\n")
+    _git(repo, "add", "-A")
+    capsys.readouterr()
+    pre_commit.main()
+    assert "N.md was waiting on src/pkg/a.py#foo" in capsys.readouterr().out
+
+
+# --- a sparse checkout ---
+
+def test_code_left_out_of_a_sparse_checkout_is_not_gone(repo, capsys):
+    (repo / "lib").mkdir()
+    (repo / "lib/b.py").write_text("def far():\n    return 1\n")
+    _note(repo, "N.md", "Uses `far()` and `foo()`.")
+    _commit(repo)
+    _git(repo, "sparse-checkout", "set", "src", "docs", ".asbuilt")
+    assert not (repo / "lib").exists() and _verify() == 0
+    _sub(repo, "src/pkg/a.py", "c1", "c2")
+    _commit(repo)
+    assert cli.main(["ack", "N.md", "-m", "read it"]) == 0
+    assert set(st.load(repo / V).latest("N.md").bindings) == {"lib/b.py#far", "src/pkg/a.py#foo"} and _verify() == 0
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 2 and "this checkout is sparse" in capsys.readouterr().err

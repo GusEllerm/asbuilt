@@ -101,8 +101,8 @@ archive or a lockfile.
 
 If two files define `load`, a note that says `load` binds neither, and the commit that contains the note says what to write
 instead: `` `src/shop/sessions.py#load` ``. A note prefers its own module (one titled `# src/shop/sessions.py`, say, or
-named after it), the files it names elsewhere, and what it was bound to before. `asbuilt coverage` lists the names nothing
-checks.
+named after it), and the files it names elsewhere. Once a name is bound, it keeps that meaning: another `load` that turns
+up later changes nothing. `asbuilt coverage` lists the names nothing checks.
 
 ### Code that isn't there yet
 
@@ -158,7 +158,8 @@ for one.
 
 **The records** are `drift.lock` at the root of the repo, and `.asbuilt/stamps.jsonl` in the vault: one line per note, with
 the hashes it was checked against, when, and why. Commit both. Branches that touched different notes merge cleanly. After a
-conflict in either file, keep the lines of both sides, and `asbuilt verify` says which notes need another look.
+conflict in either file, keep the lines of both sides, and `asbuilt verify` says which notes need another look. When a merge
+combines two edits of one note, `asbuilt ack` stamps the result.
 
 ### Asking once per branch
 
@@ -211,7 +212,8 @@ jobs:
 ```
 
 `verify` exits with 1 if a note needs somebody, and 2 if it could not check, for instance because drift is missing. It also
-names, without failing, notes that were committed without the gate and notes whose code arrived in a merge.
+names, without failing, notes that were committed without the gate, that a merge put together, or whose code arrived in a
+merge.
 
 With the [pre-commit](https://pre-commit.com) framework, the gate is:
 
