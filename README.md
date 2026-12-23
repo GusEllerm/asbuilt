@@ -1,8 +1,8 @@
-# livedocs
+# asbuilt
 
-Notes that know when the code moved on.
+Notes that know when the code moved on. (Called `livedocs` until 0.3: see [Coming from livedocs](#coming-from-livedocs).)
 
-`livedocs` binds Markdown notes (an Obsidian vault, or any folder of `.md` files inside a repo) to the
+`asbuilt` binds Markdown notes (an Obsidian vault, or any folder of `.md` files inside a repo) to the
 code they mention, and makes the git commit the place where notes and code are reconciled. It is a
 thin layer over [Fiberplane drift](https://github.com/fiberplane/drift) (which fingerprints symbols)
 that adds what an agent-written vault needs:
@@ -25,11 +25,11 @@ it holds for Claude Code, Codex, a human at a terminal, or anything else that co
 ## New project? One command
 
 ```sh
-livedocs new-vault docs/vault --scaffold-modules
+asbuilt new-vault docs/vault --scaffold-modules
 ```
 
 creates an Obsidian vault (`Home.md`, `Modules/ Concepts/ Reference/ Sessions/ Templates/`, a minimal
-`.obsidian/`), one empty note per source module, the livedocs config (sessions, reviews and templates
+`.obsidian/`), one empty note per source module, the asbuilt config (sessions, reviews and templates
 are snapshots), the git gate, the Claude Code adapter, and an `AGENTS.md` block — then commit. Open the
 folder in Obsidian as a vault. From there: write notes, commit, reconcile when the gate says so.
 
@@ -39,34 +39,34 @@ folder in Obsidian as a vault. From there: write notes, commit, reconcile when t
 brew install fiberplane/tap/drift          # or: curl -fsSL https://drift.fp.dev/install.sh | sh
 ```
 
-Then `livedocs` itself, from PyPI (its only dependencies are the tree-sitter TypeScript parser wheels):
+Then `asbuilt` itself, from PyPI (its only dependencies are the tree-sitter TypeScript parser wheels):
 
 ```sh
-uv tool install livedocs                   # or: pipx install livedocs
+uv tool install asbuilt                   # or: pipx install asbuilt
 ```
 
-To hack on it: `uv tool install --editable /path/to/vault-drift`. Every repository's gate then runs
+To hack on it: `uv tool install --editable /path/to/asbuilt`. Every repository's gate then runs
 whatever that checkout holds, half-finished branches included, so develop in a separate worktree or
 keep the editable install off your everyday PATH.
 
 Then, in the repository that holds the vault:
 
 ```sh
-livedocs init --vault docs/vault           # git gate (.githooks + core.hooksPath), .livedocs/config.json,
+asbuilt init --vault docs/vault           # git gate (.githooks + core.hooksPath), .asbuilt/config.json,
                                            # Claude Code Stop heads-up (settings.local.json), AGENTS.md block
 ```
 
 That is the whole setup. Notes are stamped by the commit that adds or edits them: write a note, commit
 it, and the gate binds its code mentions and records the stamp in the same commit. For an existing vault,
-`git add` the notes and commit once (or run `livedocs stamp <note>` per note to see what each binds).
+`git add` the notes and commit once (or run `asbuilt stamp <note>` per note to see what each binds).
 Each clone activates the versioned hook with `git config core.hooksPath .githooks` (`init` does it).
 
 **Committing from Obsidian or another GUI app.** Apps like the Obsidian Git plugin run hooks with a minimal
-PATH (`/usr/bin:/bin`). `init` records where `livedocs` and `drift` live in the clone's own git config
-(`livedocs.launcher`, `livedocs.drift`; never versioned), and the hook also looks in `~/.local/bin`,
+PATH (`/usr/bin:/bin`). `init` records where `asbuilt` and `drift` live in the clone's own git config
+(`asbuilt.launcher`, `asbuilt.drift`; never versioned), and the hook also looks in `~/.local/bin`,
 `/opt/homebrew/bin` and `/usr/local/bin`. A commit that touches nothing a note is bound to (site content,
 an asset, a new file no note mentions yet) passes without running anything. In a clone set up by an
-older livedocs, run `livedocs init` once more and commit the updated `.githooks/pre-commit`. `init` replaces
+older asbuilt, run `asbuilt init` once more and commit the updated `.githooks/pre-commit`. `init` replaces
 only the text it wrote: other tools' lines, a hook of your own and an existing hooks folder stay as they are,
 and it says so if that leaves the gate inactive. `--dry-run` lists what it would do.
 `--repo` defaults to the current git repository and `--vault` to the configured one, so inside the repo
@@ -81,25 +81,25 @@ edit code ──► git commit
               │                                                   new or edited notes stamped)
               └─ some ──► "CHANGED: <note> … was: … now: … note lines 13, 30"
                           edit the note and commit again          (the commit stamps it)
-                          or, still correct:  livedocs stamp <note> --ack --reason "…"; git add -A; commit
+                          or, still correct:  asbuilt stamp <note> --ack --reason "…"; git add -A; commit
 ```
 
-`livedocs affected` lists the notes your uncommitted changes touch before you get there.
+`asbuilt affected` lists the notes your uncommitted changes touch before you get there.
 
 ## Commands
 
 | Command | Does |
 |---|---|
-| `livedocs new-vault <path> [--scaffold-modules]` | scaffold an Obsidian vault and wire everything in |
-| `livedocs init --vault <path> [--read-gate] [--shared]` | install the gate, config and harness adapter for an existing vault |
-| `livedocs stamp <note> [--ack --reason R]` | bind a note's mentions with drift and record a stamp |
-| `livedocs check <note> [--json]` | one note's state: `fresh`, `changed`, `broken`, `unknown`, `snapshot` |
-| `livedocs affected [--cached]` | notes bound to files changed in the working tree (or the index) |
-| `livedocs verify` | CI: every stamped note against the checked-out tree; exit 1 on changed/broken |
-| `livedocs coverage` | per-note anchored / dangling mentions, and mentions waiting on files not yet `git add`ed |
-| `livedocs rebind` | after an upgrade: re-stamp every unedited note under the current binding rules |
-| `livedocs signatures [--cached \| --rev C] [--json]` | exported API signatures changed, added or removed: staged against HEAD, or commit `C` against its first parent |
-| `livedocs survey` | resolution statistics over a vault (diagnostics) |
+| `asbuilt new-vault <path> [--scaffold-modules]` | scaffold an Obsidian vault and wire everything in |
+| `asbuilt init --vault <path> [--read-gate] [--shared]` | install the gate, config and harness adapter for an existing vault |
+| `asbuilt stamp <note> [--ack --reason R]` | bind a note's mentions with drift and record a stamp |
+| `asbuilt check <note> [--json]` | one note's state: `fresh`, `changed`, `broken`, `unknown`, `snapshot` |
+| `asbuilt affected [--cached]` | notes bound to files changed in the working tree (or the index) |
+| `asbuilt verify` | CI: every stamped note against the checked-out tree; exit 1 on changed/broken |
+| `asbuilt coverage` | per-note anchored / dangling mentions, and mentions waiting on files not yet `git add`ed |
+| `asbuilt rebind` | after an upgrade: re-stamp every unedited note under the current binding rules |
+| `asbuilt signatures [--cached \| --rev C] [--json]` | exported API signatures changed, added or removed: staged against HEAD, or commit `C` against its first parent |
+| `asbuilt survey` | resolution statistics over a vault (diagnostics) |
 
 ## Languages
 
@@ -124,11 +124,11 @@ comments and formatting, flags the note. A larger module binds only its default 
 `defineConfig({…})` object) by path, so name the functions and types a note describes. On one
 TypeScript project, whole-file anchors on every named module cost 931 hand reconciliations in 338
 commits, half of them from a single 1,600-line hub; at a 600-line limit the gate asked 362 times and
-still caught 5 of the 6 sampled note-invalidating changes that a default-export-only rule missed. Set `"path_anchors"` in `.livedocs/config.json` to a different line
+still caught 5 of the 6 sampled note-invalidating changes that a default-export-only rule missed. Set `"path_anchors"` in `.asbuilt/config.json` to a different line
 limit, to `"file"` (every named file binds whole) or to `"default-export"` (never the whole file). A
 path to a Python file binds nothing by itself, as before; paths to config files, styles, scripts and
 docs bind the file. A path never binds another note in the vault, an image or other media, a font, an
-archive or a lockfile. To take a directory out of livedocs' scope entirely (site content an editor
+archive or a lockfile. To take a directory out of asbuilt' scope entirely (site content an editor
 commits from Obsidian, generated data), list it in `"ignore_paths": ["content/**"]`: nothing in it is
 indexed or bound, and a commit that touches only those paths passes the gate untouched.
 
@@ -145,14 +145,14 @@ In a repository with both Python and TypeScript, a note resolves in the language
 it is named after, or most of what it names) before falling back to both.
 
 **Upgrading from 0.1.x** in a TypeScript project: notes stamped by 0.1 hold whole-file anchors. Run
-`livedocs rebind`, then commit `drift.lock` and the stamps file. Every unedited note is acked under the
+`asbuilt rebind`, then commit `drift.lock` and the stamps file. Every unedited note is acked under the
 new rules; edited notes are re-bound by the commit that contains them. In any project, 0.1 stamps keep
 working, but their Python member hashes depend on the CPython minor version (a stamp made on 3.13 read as
 changed in CI on 3.12); 0.2's are stable across versions, and `rebind` moves existing notes to them.
 
 ## API signature changes
 
-`livedocs signatures --cached --json` lists the exported API a staged commit changes (`--rev <commit>`:
+`asbuilt signatures --cached --json` lists the exported API a staged commit changes (`--rev <commit>`:
 that commit against its first parent), for tools that gate API changes:
 
 ```json
@@ -171,7 +171,7 @@ field values never count. The exit status is 0 whatever is found, and nonzero on
 ## Snapshot notes
 
 Dated records — reviews, session logs, reports — describe the code as it *was*. Mark them with
-`livedocs: snapshot` in the frontmatter, or list globs in `.livedocs/config.json`:
+`asbuilt: snapshot` in the frontmatter, or list globs in `.asbuilt/config.json`:
 
 ```json
 { "vault": "docs/vault", "snapshot_globs": ["Reference/Review *", "Sessions/*"] }
@@ -179,9 +179,24 @@ Dated records — reviews, session logs, reports — describe the code as it *wa
 
 They bind nothing, report `snapshot`, and never block.
 
+## Coming from livedocs
+
+`asbuilt` is `livedocs` 0.2 under a new name. Swap the tool, then move each project when it suits you:
+
+```sh
+uv tool uninstall livedocs && uv tool install asbuilt
+cd your-repo && asbuilt init --vault docs/vault --dry-run    # what it would do; run it again without --dry-run
+git add -A && git commit
+```
+
+Until then a project works as it is: `.livedocs/` folders, `livedocs: snapshot` notes, hooks and scripts that
+call `livedocs` (the command is still there) and the old git settings are all still read. `init` moves the two
+folders, updates the text it wrote (hook, Claude Code setting, `AGENTS.md` block), and names any other file that
+points into `.livedocs/`. Move a project's CI in the same commit: `livedocs` 0.2 can't read a moved project.
+
 ## Secret scanners
 
-`drift.lock` and `<vault>/.livedocs/stamps.jsonl` hold fingerprints — hashes of your own code's syntax
+`drift.lock` and `<vault>/.asbuilt/stamps.jsonl` hold fingerprints — hashes of your own code's syntax
 trees. Anyone who can read them can read the code they were computed from; they grant access to
 nothing. Secret scanners can still misread a hash next to a name like `get_access_token` as a leaked
 token. Since 0.1.3, stamps tag every fingerprint (`drift:…`, `ast:…`) and store members as pairs so they
@@ -196,8 +211,8 @@ bare `sig = "<hex>"` values.
 Pre-commit is skipped by `--no-verify`, merges and rebases. Run the same check in CI:
 
 ```yaml
-# .github/workflows/livedocs.yml
-name: livedocs
+# .github/workflows/asbuilt.yml
+name: asbuilt
 on: [push, pull_request]
 jobs:
   verify:
@@ -206,16 +221,16 @@ jobs:
       - uses: actions/checkout@v4
       - run: curl -fsSL https://drift.fp.dev/install.sh | sh && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - uses: astral-sh/setup-uv@v5
-      - run: uv tool install livedocs
-      - run: livedocs verify --repo . --vault docs/vault
+      - run: uv tool install asbuilt
+      - run: asbuilt verify --repo . --vault docs/vault
 ```
 
 Or with the [pre-commit](https://pre-commit.com) framework, add to `.pre-commit-config.yaml`:
 
 ```yaml
-- repo: https://github.com/GusEllerm/vault-drift
-  rev: v0.2.1
-  hooks: [{ id: livedocs-gate }]
+- repo: https://github.com/GusEllerm/asbuilt
+  rev: v0.3.0
+  hooks: [{ id: asbuilt-gate }]
 ```
 
 ## What it can and cannot guarantee
@@ -223,7 +238,7 @@ Or with the [pre-commit](https://pre-commit.com) framework, add to `.pre-commit-
 - It guarantees that a *committed* note has been vouched for against the code it mentions, at that
   commit. A read-time `changed` means the working tree has moved since.
 - It sees code the note names in backticks. A prose claim with nothing to anchor ("tokens rotate every
-  15 minutes") is reported `unknown`, never `fresh`. `livedocs coverage` shows how much of each note that is.
+  15 minutes") is reported `unknown`, never `fresh`. `asbuilt coverage` shows how much of each note that is.
 - It does not follow the call graph: a note's claim about what a function *does* can go stale when a
   callee changes. That is the residual miss class: 1 of the 23 note-invalidating changes an anchor could
   have caught on the Python reference history (hpc-bridge, run 1). On the TypeScript one (gravity-works)
@@ -234,14 +249,14 @@ Or with the [pre-commit](https://pre-commit.com) framework, add to `.pre-commit-
   parsed. YAML and TOML files bind as whole files.
 - Code is discovered wherever it lives — `src/`, `benchmark/src/`, a flat package — excluding tests,
   environments, build output and docs. To pin it, set `"code_roots": ["lib", "services/api"]` in
-  `.livedocs/config.json`.
+  `.asbuilt/config.json`.
 
 ## Background
 
 Design, decisions and the measurements behind every choice live in the vault at `live-docs-vault/`
 (start at `Start Here.md`). The short version:
 
-- **Python** (hpc-bridge, 141 commits, livedocs before its first release; `Results/1a Run 1.md` and
+- **Python** (hpc-bridge, 141 commits, asbuilt before its first release; `Results/1a Run 1.md` and
   `1a Run 2.md`): the hash flagged 22 of the 23 note-invalidating changes an anchor covered, but only
   2.7% of its flags (22 of 830) marked a change that made a note wrong in run 1, and 5.1% after run 2's
   fixes. That is why the signal is a fact delivered at commit time to the agent that has the context,
