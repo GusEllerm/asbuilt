@@ -26,8 +26,8 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config, configkeys, gitx, ts
-from .mentions import CAPS, DOTTED, NAME, PATH, Mention
+from . import config, configkeys, gitx, names, ts
+from .mentions import CAPS, DOTTED, NAME, PATH, Mention, mentions
 
 FUNCTION, CLASS, METHOD, ATTRIBUTE, CONSTANT, FILE = "function", "class", "method", "attribute", "constant", "file"
 INTERFACE, TYPE, ENUM, NAMESPACE, KEY, COMPONENT, LOCAL = ts.INTERFACE, ts.TYPE, ts.ENUM, ts.NAMESPACE, ts.KEY, ts.COMPONENT, ts.LOCAL
@@ -163,7 +163,10 @@ class SymbolIndex:
         pool = self.files if code else (self.all_files or self.files)
         if whole and suffix in pool:  # `package.json` is the root's, not every package's
             return [suffix]
-        hits = sorted(f for f in pool if (f == suffix or f.endswith("/" + suffix)) and (within is None or f in within))
+        # `config.json` in a note is not this tool's own, unless the note says so.
+        own = names.in_hidden(suffix)
+        hits = sorted(f for f in pool if (f == suffix or f.endswith("/" + suffix)) and (within is None or f in within)
+                      and (own or not names.in_hidden(f)))
         if len(hits) > 1 and code:  # prefer real code over test or docs copies
             src = [h for h in hits if not is_excluded(h)]
             hits = src or hits
@@ -274,7 +277,7 @@ def index(repo: str | Path, ref: str = "HEAD", roots: tuple[str, ...] | None = N
         all_files = {str(p.relative_to(repo)) for p in repo.rglob("*") if p.is_file()}
     elif ref == "WORKTREE":
         extra = ("--others", "--exclude-standard") if untracked else ()  # not yet committed, not ignored
-        all_files = set(gitx.paths(repo, "ls-files", "--cached", *extra))
+        all_files = set(gitx.paths(repo, "ls-files", "--cached", *extra)) - set(gitx.paths(repo, "ls-files", "--deleted"))
     else:
         all_files = set(gitx.paths(repo, "ls-tree", "-r", "--name-only", ref))
     cfg = config.load(repo)
@@ -630,28 +633,81 @@ def note_language(idx: SymbolIndex, hints: list[str], first_pass: list[Resolutio
 
 
 def resolve_note(note_path: str, note_text: str, idx: SymbolIndex, ms: list[Mention],
-                 before: dict[str, dict[str, set[str]]] | None = None, *, keep: int = 0) -> list[Resolution]:
+                 before: dict[str, dict[str, set[str]]] | None = None, *, keep: int = 0, was_text: str | None = None) -> list[Resolution]:
     """`before`: what each mention meant when the note was last stamped (`Stamp.meant()`). `keep`: a mention
-    still means that, as long as the code is there, if it was in at most so many files."""
-    before = before or {}
+    still means that, as long as the code is there, if it was in at most so many files. `was_text`: the note
+    before the edit that is being stamped; what the edit says about where a name is comes first."""
+    before = _respelled(ms, before or {})
     rs = _resolve_note(note_path, note_text, idx, ms)
     if keep:
         hints = module_hints(note_path, note_text)
-        rs = [_kept(r, idx, before.get(r.mention.raw, {}), hints, keep) for r in rs]
+        pointed = _pointed(note_path, note_text, was_text, idx, ms) if was_text is not None else {}
+        rs = [_kept(r, idx, before.get(r.mention.raw, {}), hints, keep, *pointed.get(id(r.mention), ((), ()))) for r in rs]
     return _settle(rs, before)
 
 
 KEPT = ":kept"
 
 
-def _kept(r: Resolution, idx: SymbolIndex, meant: dict[str, set[str]], hints: list[str], keep: int) -> Resolution:
+def _respelled(ms: list[Mention], before: dict[str, dict[str, set[str]]]) -> dict[str, dict[str, set[str]]]:
+    """`before`, with what `load(path)` meant also under `load(path, strict)` when an edit made one into the other."""
+    now = {m.raw for m in ms}
+    was: dict[tuple[str, str | None], dict[str, set[str]]] = {}
+    for raw in before.keys() - now:
+        for m in mentions(f"`{raw}`"):
+            for f, names in before[raw].items():
+                was.setdefault((m.text, m.symbol), {}).setdefault(f, set()).update(names)
+    return {**{m.raw: was[m.text, m.symbol] for m in ms if (m.text, m.symbol) in was}, **before}
+
+
+_BLOCK = re.compile(r"^\s*(?:$|[-*+]\s|\d+[.)]\s|#|\||>|```)")
+
+
+def _pointed(note_path: str, text: str, was: str, idx: SymbolIndex, ms: list[Mention]) -> dict[int, tuple[Collection[str], Collection[str]]]:
+    """Mention (by id) → the files that its paragraph or the note's title names, and those among them that they
+    did not name before the edit: "`load()` in `src/a.py`", corrected to `src/b.py`, is about another `load`."""
+    old_hints = module_hints(note_path, was)
+    hints = [h for h in module_hints(note_path, text)[:-1] if h not in old_hints]
+    titled = {f for h in hints for f in idx.files if _hint_matches(f, h)}
+    files = lambda m: set(idx.files_matching(m.text)) if m.kind == PATH and not m.symbol else set()  # noqa: E731
+    old = {m.text for m in mentions(was)}
+    if not titled and all(m.text in old or not files(m) for m in ms if m.kind == PATH):
+        return {}
+    block, blocks = 0, []
+    for line in text.split("\n"):
+        block += bool(_BLOCK.match(line))
+        blocks.append(block)
+    of = lambda m: blocks[min(m.line, len(blocks)) - 1]  # noqa: E731
+    named: dict[int, set[str]] = {}
+    new: dict[int, set[str]] = {}
+    for m in ms:
+        if found := files(m):
+            named.setdefault(of(m), set()).update(found)
+            if m.text not in old:
+                new.setdefault(of(m), set()).update(found)
+    return {id(m): (named.get(of(m), set()) | titled, new.get(of(m), set()) | titled) for m in ms}
+
+
+def _kept(r: Resolution, idx: SymbolIndex, meant: dict[str, set[str]], hints: list[str], keep: int,
+          named: Collection[str] = (), new: Collection[str] = ()) -> Resolution:
     """What the mention meant: the same names, else whatever it can mean in the same files. `load()` may have
     been a method: a function of that name that appears next to it, or anywhere else, is not what it meant."""
     here = {f: names for f, names in meant.items() if f in idx.all_files}
+    within = lambda files: resolve(r.mention, _FilesView(idx, files), hints)  # type: ignore[arg-type]  # noqa: E731
+    if new and here and r.mention.kind != PATH and not named & here.keys():
+        own = within(dict.fromkeys(new))
+        if own.status != UNRESOLVED and len({c.path for c in own.candidates}) == 1:
+            return Resolution(r.mention, own.status, own.candidates, own.rule + ":named" + KEPT)
     for files in (here, dict.fromkeys(here)) if here else ():
-        own = resolve(r.mention, _FilesView(idx, files), hints)  # type: ignore[arg-type]
-        if own.status != UNRESOLVED and len({c.path for c in own.candidates}) <= keep:
-            return Resolution(r.mention, own.status, own.candidates, own.rule + KEPT)
+        own = within(files)
+        if own.status == UNRESOLVED or len({c.path for c in own.candidates}) > keep:
+            continue
+        if files is not here and r.status != UNRESOLVED and not {c.path for c in r.candidates} & here.keys():
+            # `run()` was a function, and the only `run` left here is a method: the function is elsewhere now.
+            inside = {"." in n for names in here.values() for n in names if n}
+            if inside and not inside & {"." in c.qualname for c in own.candidates}:
+                continue
+        return Resolution(r.mention, own.status, own.candidates, own.rule + KEPT)
     return r
 
 

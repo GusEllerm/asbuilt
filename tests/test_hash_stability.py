@@ -57,7 +57,8 @@ engine:
 '''
 
 # Made on Python 3.12. If one changes, every note that names such code reads as changed after an upgrade:
-# add a new scheme (a new tag) instead of changing what `py2:` means.
+# add a new scheme (a new tag) instead of changing what `py3:` means. `py2:` was the same hash, of only the
+# first definition of a name: stamps from 0.2 to 0.4 have it.
 GOLDEN = {
     "f": "py2:52eb6c0bc9c018d6", "generic": "py2:acd12e98ff927b1f", "C": "py2:de696f0d9f4a3234",
     "C.m": "py2:2505b826b587f4ff", "C.a": "py2:41e258e8f287943d", "C.b": "py2:6bc252b8348654bf",
@@ -67,7 +68,8 @@ GOLDEN = {
 
 @pytest.mark.parametrize("name", GOLDEN)
 def test_hashes_do_not_depend_on_the_python(name):
-    assert astdiff.member_hash(SOURCE, name) == GOLDEN[name]
+    assert astdiff.member_hash(SOURCE, name) == GOLDEN[name].replace("py2:", "py3:") == astdiff.current_tag(GOLDEN[name])
+    assert astdiff.member_matches(GOLDEN[name], SOURCE, name)
 
 
 def test_stamps_made_on_python_3_15_by_earlier_versions_still_match():

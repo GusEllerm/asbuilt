@@ -50,7 +50,7 @@ def test_class_shell_hash_ignores_method_bodies_but_not_members_or_fields():
 
 def test_member_hashes_are_tagged_and_python_version_stable():
     h = astdiff.member_hash(SRC, "f")
-    assert h.startswith("py2:")
+    assert h.startswith("py3:")
     assert "posonlyargs" not in astdiff._stable_dump(__import__("ast").parse(SRC).body[1])  # no empty fields
     legacy = astdiff._py_member_hash(SRC, "f", "0.1 on 3.13")  # a 0.1 stamp's bare hash
     assert astdiff.member_matches(legacy, SRC, "f") and astdiff.member_matches(h, SRC, "f")

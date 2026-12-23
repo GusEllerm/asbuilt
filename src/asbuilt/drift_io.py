@@ -118,7 +118,44 @@ def parse_lock(text: str) -> dict[tuple[str, str], str]:
     try:
         return {(b["doc"], b["target"]): b["sig"] for b in tomllib.loads(text).get("bindings", ())}
     except (tomllib.TOMLDecodeError, KeyError) as e:
-        raise DriftError(f"drift.lock can't be read ({e}). If it has conflict markers, keep the lines of both sides") from None
+        raise DriftError(f"drift.lock can't be read ({e}). If that is from a merge conflict, `asbuilt ack` keeps the bindings of both "
+                         "sides") from None
+
+
+_KEY = re.compile(r'^(doc|target|sig) = "(.*)"$')
+
+
+def joined(repo: Path, text: str) -> str | None:
+    """A drift.lock that can't be read after a merge, with the bindings of both sides; None if it can be read, or
+    isn't that. git puts only the lines that differ between its markers, so a binding of either side may
+    share its `doc` line with the other's. Where both have the same binding, the one the code fits stays."""
+    try:
+        tomllib.loads(text)
+        return None
+    except tomllib.TOMLDecodeError:
+        pass
+    found: dict[tuple[str, str], list[str]] = {}
+    now: dict[str, str] = {}
+    base = False  # git can also show what both sides started from (merge.conflictStyle = diff3)
+    for line in text.splitlines():
+        if line.startswith("|||||||"):
+            base = True
+        elif line.startswith("======="):
+            base = False
+        elif line.strip() == "[[bindings]]" and not base:
+            now = {}
+        elif (m := _KEY.match(line)) and not base:
+            now[m[1]] = m[2]
+            if m[1] == "sig" and len(now) == 3:
+                found.setdefault((now["doc"], now["target"]), []).append(m[2])
+        elif line.strip() and not base and not line.startswith(("<<<<<<<", ">>>>>>>", "version", "#")):
+            return None
+    out = "version = 1\n"
+    for (doc, target), sigs in found.items():
+        p = repo / target.split("#", 1)[0]
+        fits = [s for s in sigs if len(set(sigs)) > 1 and p.is_file() and fingerprint(target, p.read_bytes()) == s]
+        out += f'\n[[bindings]]\ndoc = "{doc}"\ntarget = "{target}"\nsig = "{(fits or sigs)[0]}"\n'
+    return out
 
 
 _LOCKS: dict[str, tuple[tuple[int, int, int], dict[tuple[str, str], str]]] = {}

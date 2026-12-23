@@ -174,11 +174,21 @@ def test_an_ack_says_which_code_it_does_not_cover(repo, capsys):
 
 @pytest.mark.parametrize("file", ["drift.lock", "docs/vault/.asbuilt/stamps.jsonl"])
 def test_records_with_conflict_markers_are_an_error_with_a_way_out(repo, file, capsys):
-    (repo / file).write_text("<<<<<<< HEAD\n" + (repo / file).read_text())
-    for command in (["ack"], ["verify"], ["affected"], ["ack", "A.md", "-m", "x"]):
-        assert cli.main(command) == 2 and "conflict markers" in capsys.readouterr().err
+    was = (repo / file).read_text()
+    (repo / file).write_text("<<<<<<< HEAD\n" + was + "=======\n>>>>>>> feat\n")
+    for command in (["verify"], ["affected"]):
+        assert cli.main(command) == 2 and "`asbuilt ack` keeps" in capsys.readouterr().err
     _git(repo, "add", "-A")
-    assert pre_commit.main() == 1 and "conflict markers" in capsys.readouterr().out
+    assert pre_commit.main() == 1 and "`asbuilt ack` keeps" in capsys.readouterr().out
+    assert cli.main(["ack"]) == 0 and f"kept the records of both branches in {file}" in capsys.readouterr().out
+    assert [l for l in (repo / file).read_text().splitlines() if l] == [l for l in was.splitlines() if l]
+    assert cli.main(["verify"]) == 0 and pre_commit.main() == 0
+
+
+def test_a_drift_lock_that_is_broken_otherwise_stays(repo, capsys):
+    (repo / "drift.lock").write_text("no table at all\n")
+    assert cli.main(["ack"]) == 2 and "drift.lock can't be read" in capsys.readouterr().err
+    assert (repo / "drift.lock").read_text() == "no table at all\n"
 
 
 def test_init_says_that_asking_per_branch_needs_ci(repo, capsys):

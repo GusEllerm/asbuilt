@@ -58,6 +58,8 @@ def command(notes: list[str]) -> str:
 
 def run(repo: Path, vault_rel: str, asked: list[tuple[list[str], str]], *, by: str = "human") -> int:
     repo = Path(repo)
+    if joined := staged.join(repo, vault_rel):
+        print(f"kept the records of both branches in {' and '.join(joined)}")
     named = [([stp.find_note(repo, vault_rel, n) for n in notes], why) for notes, why in asked]
     prefix = f"{vault_rel}/"
     not_staged = set(gitx.unstaged_files(repo)) | set(gitx.paths(repo, "ls-files", "--others", "--exclude-standard", "--", vault_rel))
@@ -87,7 +89,7 @@ def _ack(root: Path, repo: Path, vault_rel: str, named: list[tuple[list[str], st
     here: dict[str, list[str]] = {}  # file with changes that aren't staged → the notes that name it
     for notes, why in named:
         for note in notes:
-            r = stp.vouch(root, vault_rel, note, by=by, reason=why, idx=idx, only_if_changed=True)
+            r = stp.vouch(root, vault_rel, note, by=by, reason=why, idx=idx, only_if_changed=True, git_repo=repo)
             (covered if r.unchanged else done).append(note)
             for path in sorted(r.stamp.paths() & not_staged):
                 here.setdefault(path, []).append(note)
@@ -113,20 +115,21 @@ def _benign(root: Path, repo: Path, vault_rel: str, idx) -> int:
         raise AckError(f"nothing was checked: {failed}")
     benign = [r for r in reports if ck.mechanically_benign(r)]
     for r in benign:
-        stp.stamp(root, vault_rel, r.note, by="ack", verdict=st.ACK, reason=ck.mechanical_reason(r), idx=idx)
+        stp.stamp(root, vault_rel, r.note, by="ack", verdict=st.ACK, reason=ck.mechanical_reason(r), idx=idx, git_repo=repo)
     if benign:
         print("acked and staged, because nothing they say changed: " + ", ".join(r.note for r in benign))
     left = [r for r in reports if r.state in (ck.CHANGED, ck.BROKEN) and r not in benign]
     unstamped = af.uncovered(repo, vault_rel, reports)
     for note, why in unstamped.items():
-        for line in stp.said(stp.vouch(root, vault_rel, note, by="ack", reason=why, idx=idx)):
+        for line in stp.said(stp.vouch(root, vault_rel, note, by="ack", reason=why, idx=idx, git_repo=repo)):
             print(line)
     if unstamped:
         print("stamped and staged, because no stamp was about their text (a merge put it together, or it was committed past the gate): "
               + ", ".join(unstamped))
     late = arrivals.unbound(root, vault_rel, st.load(root / vault_rel), lambda: idx, only={r.note for r in reports} - {r.note for r in left})
     for note, raws in late.items():
-        r = stp.stamp(root, vault_rel, note, by="ack", verdict=st.ACK, reason=f"the code it names arrived: {', '.join(raws)}", idx=idx)
+        r = stp.stamp(root, vault_rel, note, by="ack", verdict=st.ACK, reason=f"the code it names arrived: {', '.join(raws)}", idx=idx,
+                      git_repo=repo)
         for line in stp.said(r):
             print(line)
     if late:

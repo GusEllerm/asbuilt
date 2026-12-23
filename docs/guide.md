@@ -102,7 +102,8 @@ archive or a lockfile.
 If two files define `load`, a note that says `load` binds neither, and the commit that contains the note says what to write
 instead: `` `src/shop/sessions.py#load` ``. A note prefers its own module (one titled `# src/shop/sessions.py`, say, or
 named after it), and the files it names elsewhere. Once a name is bound, it keeps that meaning: another `load` that turns
-up later changes nothing. `asbuilt coverage` lists the names nothing checks.
+up later changes nothing. To say that a name is somewhere else now, name the file in the same paragraph, or in the title; the
+commit confirms it. `asbuilt coverage` lists the names nothing checks.
 
 ### Code that isn't there yet
 
@@ -157,9 +158,10 @@ lists the notes that need you. There is no way to ack everything at once.
 for one.
 
 **The records** are `drift.lock` at the root of the repo, and `.asbuilt/stamps.jsonl` in the vault: one line per note, with
-the hashes it was checked against, when, and why. Commit both. Branches that touched different notes merge cleanly. After a
-conflict in either file, keep the lines of both sides, and `asbuilt verify` says which notes need another look. When a merge
-combines two edits of one note, `asbuilt ack` stamps the result.
+the hashes it was checked against, when, and why. Commit both. Branches that touched different notes merge cleanly. If git
+reports a conflict in either file, settle the ones in your code and notes first, then run `asbuilt ack`: it keeps the records
+of both sides, and lists the notes that need another look. When a merge combines two edits of one note, `asbuilt ack` stamps
+the result.
 
 ### Asking once per branch
 

@@ -40,12 +40,14 @@ def affected(repo: str | Path, vault_rel: str, *, cached: bool = False, base: st
     repo = Path(repo)
     if changed is None:
         changed = gitx.changed_files(repo, cached=cached, base=base)
-    files_root = Path(snapshot) if snapshot else repo
-    return reports(repo, vault_rel, affected_notes(files_root, vault_rel, changed), snapshot=snapshot, refine=refine)
+    if snapshot:
+        return reports(repo, vault_rel, affected_notes(snapshot, vault_rel, changed), snapshot=snapshot, refine=refine)
+    with staged.complete(repo, vault_rel) as root:
+        return reports(repo, vault_rel, affected_notes(root, vault_rel, changed), snapshot=root, refine=refine, compare_edited=False)
 
 
 def reports(repo: Path, vault_rel: str, notes: list[str], *, snapshot: str | Path | None = None,
-            refine: bool = False) -> list[ck.Report]:
+            refine: bool = False, compare_edited: bool = True) -> list[ck.Report]:
     """`affected`, for notes already picked."""
     files_root = Path(snapshot) if snapshot else repo
     if not notes:
@@ -57,7 +59,7 @@ def reports(repo: Path, vault_rel: str, notes: list[str], *, snapshot: str | Pat
     all_stamps = st.load(files_root / vault_rel)
     idx = functools.cache(lambda: ck._index(files_root))
     return [ck.check(files_root, vault_rel, n, drift_json=dj, all_stamps=all_stamps, refine=refine, git_repo=repo, idx=idx,
-                     compare_edited=snapshot is not None) for n in notes]
+                     compare_edited=snapshot is not None and compare_edited) for n in notes]
 
 
 class CannotVerify(RuntimeError):
@@ -92,7 +94,7 @@ def verify(repo: str | Path, vault_rel: str, *, refine: bool = False, git_repo: 
     made with --no-verify, merges and rebases, which pre-commit never sees. `git_repo` as in `check`."""
     repo = Path(repo)
     if git_repo is None and gitx.sparse(repo):  # code that isn't checked out isn't gone
-        with staged.tree(repo, vault_rel) as root:
+        with staged.complete(repo, vault_rel) as root:
             return verify(root, vault_rel, refine=refine, git_repo=repo)
     vault = repo / vault_rel
     if not vault.is_dir():

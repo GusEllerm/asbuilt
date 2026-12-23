@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import gitx, names, stamps as st
+from . import drift_io, gitx, names, stamps as st
 
 
 def records(root: Path, vault_rel: str) -> list[str]:
@@ -74,6 +74,38 @@ def tree(repo: Path, vault_rel: str):
         yield tmp
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+@contextlib.contextmanager
+def complete(repo: Path, vault_rel: str):
+    """The files as they are here, with the ones that a sparse checkout leaves out: that code isn't gone."""
+    if not gitx.sparse(repo):
+        yield repo
+        return
+    with tree(repo, vault_rel) as root:
+        for p in {*gitx.unstaged_files(repo), *gitx.paths(repo, "ls-files", "--others", "--exclude-standard")}:
+            if (repo / p).is_file():
+                (root / p).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(repo / p, root / p)
+            else:
+                (root / p).unlink(missing_ok=True)
+        yield root
+
+
+def join(repo: Path, vault_rel: str) -> list[str]:
+    """Settle a merge conflict in the records by keeping what both sides have. By hand that is easy to get wrong:
+    git's conflict covers only the lines that differ, so in drift.lock both sides together often aren't a
+    table any more. Returns the files that had one."""
+    done = []
+    for rel in records(repo, vault_rel):
+        p = repo / rel
+        text = p.read_text(encoding="utf-8") if p.is_file() else ""
+        new = drift_io.joined(repo, text) if rel == "drift.lock" else st.joined(text)
+        if new is not None:
+            p.write_text(new, encoding="utf-8")
+            gitx.run(repo, "add", "--", rel)
+            done.append(rel)
+    return done
 
 
 def copy_records(src: Path, dst: Path, vault_rel: str) -> None:

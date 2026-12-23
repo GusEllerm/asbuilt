@@ -33,7 +33,7 @@ def _stamp_staged_notes(repo: Path, snap: Path, vault_rel: str, staged: list[str
              and not p[len(prefix):].startswith(names.HIDDEN)]
     if not notes:
         return [], False, []
-    all_stamps = st.load(snap / vault_rel)
+    all_stamps = st.load(snap / vault_rel, as_written=True)  # under the names that this commit may be changing
     done: list[stp.StampResult] = []
     known: list[str] = []
     gone: dict[str, set[str]] = {}  # deleted note → the texts it had, by hash: what a stamp covers, and what HEAD has
@@ -56,7 +56,7 @@ def _stamp_staged_notes(repo: Path, snap: Path, vault_rel: str, staged: list[str
             del gone[was]
             continue
         try:
-            done.append(stp.stamp(snap, vault_rel, note, by="pre-commit", idx=index()))
+            done.append(stp.stamp(snap, vault_rel, note, by="pre-commit", idx=index(), git_repo=repo))
         except stp.StampError:
             continue
     for note in gone:
@@ -156,16 +156,17 @@ def _asks_later(repo: Path, cfg: dict) -> bool:
 
 def _waited(repo: Path, snap: Path, vault_rel: str, changed: list[str]) -> list[tuple[str, list[str]]]:
     """Edited notes that waited on changes made before this commit, with those changes: by earlier commits of a
-    branch, or on the branch being merged. The edit, or the merge of two, vouches for the whole note, so it
-    must not settle them without a word. Where every commit asks, only a merge leaves a note waiting."""
-    from .. import affected as af, check as ck, config, gitx
+    branch, on the branch being merged, or by a merge since, which no gate saw. The edit, or the merge of
+    two, vouches for the whole note, so it must not settle them without a word."""
+    from .. import affected as af, check as ck, gitx, stamps as st
     merging = gitx.merging(repo)
-    if not merging and config.load(repo).get("gate") != "branch":
-        return []
     prefix = f"{vault_rel}/"
     edited = [p[len(prefix):] for p in changed if p.startswith(prefix) and p.endswith(".md") and (snap / p).exists()]
+    if not merging and edited:
+        all_stamps = st.load(repo / vault_rel)
+        edited = [n for n in edited if ck.was_waiting(repo, vault_rel, n, all_stamps)]
     out = [(r.note, ck.waited(repo, r, changed, ["HEAD", *merging])) for r in af.reports(repo, vault_rel, edited, snapshot=snap)
-           if r.state in (ck.CHANGED, ck.BROKEN) and not ck.mechanically_benign(r)]
+           if r.state in (ck.CHANGED, ck.BROKEN) and ck.EDITED in r.reasons and not ck.mechanically_benign(r)]  # a rename settles nothing
     return [(note, targets) for note, targets in out if targets]
 
 
@@ -190,7 +191,7 @@ def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: 
     acked: list[str] = []
     arrived: dict[str, list[str]] = {}
     told: list[str] = [line for r in stamped for line in stp.said(r)]
-    ack_it = lambda note, why, **kw: stp.vouch(snap, vault_rel, note, by="pre-commit", reason=why, idx=index(), **kw)
+    ack_it = lambda note, why, **kw: stp.vouch(snap, vault_rel, note, by="pre-commit", reason=why, idx=index(), git_repo=repo, **kw)
     for r in reports:
         benign = ck.mechanically_benign(r)
         if r.note in late and (af.needs_nobody(r) or r.reasons == [ck.EDITED] or benign):

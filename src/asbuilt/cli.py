@@ -122,7 +122,7 @@ def cmd_rebind(args: argparse.Namespace) -> int:
     except (stp.StampError, af.CannotVerify, st.Busy) as e:
         print(f"asbuilt rebind: {e}", file=sys.stderr)
         return 2
-    print(f"rebound {len(r.done)} notes; {r.unchanged} already bind what they should"
+    print(f"rebound {len(r.done)} note{'' if len(r.done) == 1 else 's'}; {r.unchanged} already bind what they should"
           + (f"; {len(r.edited)} edited since their stamp, left for their commit: " + ", ".join(r.edited) if r.edited else ""))
     if r.changed:
         print(f"{len(r.changed)} left as they are, because code they name changed (or does not parse) and nobody has reconciled them "
@@ -130,6 +130,8 @@ def cmd_rebind(args: argparse.Namespace) -> int:
     if r.ambiguous:
         print(f"{sum(r.ambiguous.values())} names in {len(r.ambiguous)} notes are defined in several files, so nothing checks them; "
               "`asbuilt coverage` lists them, with what to write")
+    if r.turned:
+        print("These names are bound to another file than before:\n  " + "\n  ".join(r.turned))
     if r.done:
         print(f"Then: git add drift.lock {st.stamps_rel(args.repo, args.vault)} && git commit")
     return 0
@@ -165,13 +167,14 @@ def cmd_signatures(args: argparse.Namespace) -> int:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    from . import check as ck, render, stamp as stp
+    from . import check as ck, render, staged, stamp as stp
     try:
         args.note = stp.find_note(args.repo, args.vault, args.note)
     except stp.StampError as e:
         print(f"asbuilt check: {e}", file=sys.stderr)
         return 2
-    rep = ck.check(Path(args.repo), args.vault, args.note)
+    with staged.complete(Path(args.repo), args.vault) as root:
+        rep = ck.check(root, args.vault, args.note, git_repo=args.repo)
     if args.json:
         print(json.dumps(rep.to_dict(), indent=1))
     else:
@@ -441,8 +444,9 @@ def cmd_brief(args: argparse.Namespace) -> int:
 
 
 def cmd_coverage(args: argparse.Namespace) -> int:
-    from . import coverage as cov
-    print(cov.report(cov.coverage(Path(args.repo), args.vault), as_json=args.json))
+    from . import coverage as cov, staged
+    with staged.complete(Path(args.repo), args.vault) as root:
+        print(cov.report(cov.coverage(root, args.vault), as_json=args.json))
     return 0
 
 

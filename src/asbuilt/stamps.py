@@ -18,6 +18,7 @@ import time
 from dataclasses import dataclass, field, fields, asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Protocol
 
 from . import names
 from .mentions import frontmatter_end
@@ -30,6 +31,7 @@ except ImportError:  # Windows: no lock
 INITIAL, UPDATE, ACK = "initial", "update", "ack"
 FOUND = "bound as it was found: nobody checked it"  # the reason of a first stamp that no commit of the note made
 MECHANICAL = ("ack", "pre-commit")  # who acks what can't have made a note wrong, without anybody reading it
+VERSION = 3  # of the stamp format. 2 brought type tags; 3 says that the stamp took the place of the note's earlier ones
 
 
 @dataclass
@@ -55,6 +57,7 @@ class Stamp:
     snapshot: bool = False  # P25: a dated record; binds nothing, never blocks
     ambiguous: list[str] = field(default_factory=list)  # names in several files, so bound to none until the note says which
     acks: int = 0  # times someone has said this text is still right, instead of editing it
+    v: int = field(default=VERSION, compare=False)
 
     def meant(self) -> dict[str, dict[str, set[str]]]:
         """Mention → the files it was bound to → the names it can have meant there ("" is the whole file)."""
@@ -70,7 +73,7 @@ class Stamp:
         return {t.split("#", 1)[0] for t in self.bindings}
 
     def to_json(self) -> str:
-        """Stamp format v2. Every fingerprint carries a type tag (`drift:`, `ast:`) and members are
+        """Since format v2 every fingerprint carries a type tag (`drift:`, `ast:`) and members are
         stored as [qualname, fingerprint] pairs, never as a `"name": "<hex>"` mapping: a documented
         function called `get_access_token` next to a bare hex value reads to secret scanners as an
         access token (GitGuardian flagged exactly that on a user's repo, 2026-09-28)."""
@@ -79,12 +82,12 @@ class Stamp:
         for optional in ("ambiguous", "acks"):
             if not d[optional]:
                 del d[optional]
-        return json.dumps({"v": 2, **d}, separators=(",", ":"))
+        return json.dumps({"v": max(d.pop("v"), 2), **d}, separators=(",", ":"))  # a v1 line gets the tags of v2
 
     @classmethod
     def from_json(cls, line: str) -> "Stamp":
         d = json.loads(line)
-        d.pop("v", None)  # v1 lines have no version; both formats read the same way
+        d.setdefault("v", 1)  # every format reads the same way
         d["bindings"] = {k: _binding_in(v) for k, v in d["bindings"].items()}
         known = {f.name for f in fields(cls)}  # a later version may add fields
         return cls(**{k: v for k, v in d.items() if k in known})
@@ -148,6 +151,8 @@ def stamps_rel(repo: str | Path, vault_rel: str) -> str:
 
 _STAMPED_FIELD = re.compile(rb'"stamped":"([^"]*)"')  # inside a string its quotes would be escaped
 _NOTE_FIELD = re.compile(rb'^\{(?:"v":\d+,)?"note":("(?:[^"\\]|\\.)*")')
+_HASH_FIELD = re.compile(rb'"note_hash":"([^"]*)"')
+_VERSION_FIELD = re.compile(rb'^\{"v":(\d+),')
 
 
 def _note_of(line: bytes) -> str:
@@ -156,12 +161,19 @@ def _note_of(line: bytes) -> str:
     try:
         return json.loads(m.group(1)) if m else json.loads(line)["note"]
     except (ValueError, KeyError, TypeError):
-        raise Unreadable(f"stamps.jsonl has a line that is no stamp: {line[:40].decode(errors='replace')!r}. If it has conflict markers, "
-                         "delete those and keep the lines of both sides") from None
+        raise Unreadable(f"stamps.jsonl has a line that is no stamp: {line[:40].decode(errors='replace')!r}. If that is from a "
+                         "merge conflict, `asbuilt ack` keeps the stamps of both sides") from None
 
 
 class Unreadable(RuntimeError):
     pass
+
+
+def joined(text: str) -> str | None:
+    """A stamps file with a merge conflict in it, with the stamps of both sides; None if it has none."""
+    lines = text.splitlines()
+    kept = [l for l in lines if l.startswith("{") or not l.strip()]
+    return "\n".join(kept) + "\n" if len(kept) < len(lines) and any(l.startswith("<<<<<<<") for l in lines) else None
 
 
 def _lines(p: Path) -> list[bytes]:
@@ -203,7 +215,7 @@ class Stamps:
         if len(lines) < 2 or not (vault / note).is_file():
             return self.latest(note)
         text_hash = note_hash((vault / note).read_text(encoding="utf-8"))
-        own = [l for l in lines if text_hash.encode() in l] if len(lines) > MERGED else []  # the rest is history
+        own = [] if _merged([_version(l) for l in lines]) else [l for l in lines if text_hash.encode() in l]  # the rest is history
         stamps = sorted(map(Stamp.from_json, own), key=lambda s: s.stamped) if own else self.for_note(note)
         return vouched(stamps, text_hash, lock, f"{vault_rel}/{note}")[0]
 
@@ -211,8 +223,42 @@ class Stamps:
         return (s for n in self.notes() for s in self.for_note(n))
 
 
-def load(vault: str | Path) -> Stamps:
-    return Stamps(_lines(stamps_path(vault)))
+def _version(line: bytes) -> int:
+    return int(m[1]) if (m := _VERSION_FIELD.match(line)) else 1
+
+
+def load(vault: str | Path, *, as_written: bool = False) -> Stamps:
+    """`as_written`: without the stamps that a note finds under its former name (`_former`)."""
+    lines = _lines(stamps_path(vault))
+    for i, note in () if as_written else _former(Path(vault), lines):
+        lines[i] = replace(Stamp.from_json(lines[i]), note=note).to_json().encode()
+    return Stamps(lines)
+
+
+def _former(vault: Path, lines: list[bytes]) -> list[tuple[int, str]]:
+    """Lines that are about a note under another name than it has now: one branch renamed it and the other edited
+    it, so the merge has the stamp of its text under a name that is gone. Left there, a change to what
+    the edit named passed. Files from before format 3 also have the stamps of notes deleted long ago."""
+    gone = {n for n in {_note_of(l) for l in lines if _version(l) >= VERSION} if not (vault / n).is_file()}
+    orphans = {m[1].decode(): i for i, l in enumerate(lines) if _version(l) >= VERSION and (m := _HASH_FIELD.search(l)) and _note_of(l) in gone}
+    if not orphans:
+        return []
+    known = {(_note_of(l), m[1].decode()) for l in lines if (m := _HASH_FIELD.search(l))}
+    out = []
+    for p in sorted(vault.rglob("*.md")):
+        note = p.relative_to(vault).as_posix()
+        if names.in_hidden(note) or not p.is_file():
+            continue
+        h = note_hash(p.read_text(encoding="utf-8", errors="replace"))
+        if h in orphans and (note, h) not in known:
+            out.append((orphans.pop(h), note))
+    return out
+
+
+def former_names(vault: str | Path, note: str) -> list[str]:
+    """Names that are gone and still have stamps which `note` goes by."""
+    lines = _lines(stamps_path(vault))
+    return [_note_of(lines[i]) for i, n in _former(Path(vault), lines) if n == note]
 
 
 LOCK_WAIT_S = 60
@@ -315,7 +361,7 @@ def rename(vault: str | Path, old: str, new: str) -> None:
         _write(p, kept[:at] + moved + kept[at:])
 
 
-def compact(vault: str | Path, lock: dict[tuple[str, str], str], vault_rel: str, fits=None) -> tuple[int, int]:
+def compact(vault: str | Path, lock: dict[tuple[str, str], str], vault_rel: str, code: Code | None = None) -> tuple[int, int]:
     """Keep one stamp for each existing note: what it is compared with, which after a merge may be put
     together from several. Returns (stamps before, stamps kept)."""
     vault = Path(vault)
@@ -329,8 +375,8 @@ def compact(vault: str | Path, lock: dict[tuple[str, str], str], vault_rel: str,
                 continue
             stamps = all_stamps.for_note(note)
             text_hash = note_hash(f.read_text(encoding="utf-8"))
-            now, _odd = vouched(stamps, text_hash, lock, f"{vault_rel}/{note}" if vault_rel else note, fits)
-            out.append(replace(now, acks=acked(stamps, now.note_hash)).to_json().encode())
+            now, _odd = vouched(stamps, text_hash, lock, f"{vault_rel}/{note}" if vault_rel else note, code)
+            out.append(replace(now, acks=acked(stamps, now.note_hash), v=VERSION).to_json().encode())
         if before:
             _write(stamps_path(vault), out)
     return before, len(out)
@@ -342,52 +388,67 @@ def for_note(all_stamps: "Stamps | list[Stamp]", note: str) -> list[Stamp]:
     return [s for s in all_stamps if s.note == note]
 
 
-MERGED = 3  # as many stamps as a merge leaves a note with; more come from a file written before 0.2.3
+MERGED = 3  # as many stamps as a merge usually leaves a note with; more of an older format are its history
+
+
+def _merged(versions: list[int]) -> bool:
+    """Whether one note's stamps are what merged branches each made of it, and not what it was over time."""
+    return len(versions) <= MERGED or min(versions) >= VERSION
+
+
+class Code(Protocol):
+    """What the code is now, for `vouched` to tell which of several stamps knew it."""
+    def sig(self, target: str, sig: str) -> bool: ...
+    def deco(self, target: str, deco: str) -> bool: ...
+    def member(self, target: str, qualname: str, h: str) -> bool: ...
 
 
 def vouched(stamps: list[Stamp], text_hash: str, lock: dict[tuple[str, str], str], doc: str,
-            fits=None) -> tuple[Stamp, set[str]]:
+            code: Code | None = None) -> tuple[Stamp, set[str]]:
     """What `stamps` (one note's, oldest first) vouch for, and the targets that drift.lock has otherwise.
 
-    Normally that is the newest stamp of the note's text, with nothing left over. A merge can leave the note
-    with a stamp from each branch, and drift.lock with some bindings of either. A binding then comes from
-    the stamp the code fits best (`fits`: higher is better; without it, the lock decides), out of the newest one of this text and those
-    that agree with the lock: one branch's ack counts for the other branch's edit, and what either branch's
-    note named stays bound. (Until 0.2.3 a binding the lock had otherwise made the whole note `unknown`,
-    and `unknown` passes.) When both branches edited the note, no stamp has its text, and they speak for it
-    together: what any of them bound is bound, and a name waits for its code if any of them had it waiting.
+    Normally that is the newest stamp of the note's text, with nothing left over. A merge leaves the note with a
+    stamp from each branch, and drift.lock with some bindings of either. What a name was checked as is then taken
+    from whichever knew the code as it is (`code`; without it, from the first): out of the stamps of this
+    text, and of the others those that drift.lock agrees with. So one branch's ack counts for the other
+    branch's edit, and two branches that each acked one name of a file both count. (Until 0.2.3 a binding the
+    lock had otherwise made the whole note `unknown`, and `unknown` passes.)
+
+    When both branches edited the note, no stamp has its text, and they speak for it together: every name that
+    any of them bound is bound, and a name waits for its code if any of them had it waiting. (Until 0.5 only the
+    newest one's names in a file counted, and a change to the others passed.)
 
     A file from before 0.2.3 holds every stamp the note ever had. Those of other texts are its past, not a
     branch's: one that happens to agree with the lock says nothing about this text."""
     ours = [s for s in reversed(stamps) if s.note_hash == text_hash]
     others = [s for s in reversed(stamps) if s.note_hash != text_hash]
-    few = len(stamps) <= MERGED
-    order = [*ours, *others] if few or not ours else ours
+    merged = _merged([s.v for s in stamps])
+    order = [*ours, *others] if merged or not ours else ours
     base = order[0]
-    agrees = lambda s, t: t in s.bindings and s.bindings[t].sig == lock.get((doc, t))
-    fits = fits or (lambda t, b: b.sig == lock.get((doc, t)))
-    # A conflict in drift.lock settled for one side drops the other's bindings: its stamp still has them.
-    named = [t for t in dict.fromkeys(t for s in order for t in s.bindings)
-             if t not in base.bindings and ((doc, t) in lock or few and not ours)]
-    bindings, mentions = {}, dict(base.mentions)
-    for t in [*base.bindings, *named]:
-        own = base.bindings.get(t)
-        found = [own] if own else []
-        for s in order:
-            if not agrees(s, t):
-                continue
-            b = s.bindings[t]
-            if own:  # the members this text names: as the other stamp knows them, else as stamped here
-                b = replace(b, qualnames=own.qualnames, members={q: b.members.get(q, h) for q, h in own.members.items()})
-            if b not in found:
-                found.append(b)
-        found = found or [next(s for s in order if t in s.bindings).bindings[t]]
-        bindings[t] = max(found, key=lambda b: fits(t, b)) if len(found) > 1 else found[0]
-        if not own:
-            mentions[t] = next(s for s in order if t in s.bindings).mentions.get(t, [])
-    odd = {t for t, b in bindings.items() if lock.get((doc, t)) != b.sig}
     if len(order) == 1:
-        return base, odd
+        return base, {t for t, b in base.bindings.items() if lock.get((doc, t)) != b.sig}
+    bindings, mentions = {}, dict(base.mentions)
+    for t in dict.fromkeys(t for s in order for t in s.bindings):
+        own = base.bindings.get(t) if ours or not merged else None
+        # A conflict in drift.lock settled for one side drops the other's bindings: its stamp still has them.
+        if not own and (doc, t) not in lock and not (merged and not ours):
+            continue
+        having = [s for s in order if t in s.bindings]
+        trusted = [s.bindings[t] for s in having
+                   if s is base and own or merged and s.note_hash == text_hash or s.bindings[t].sig == lock.get((doc, t))]
+        every = [s.bindings[t] for s in having]
+        first = (trusted or every)[0]
+        quals = own.qualnames if own else list(dict.fromkeys(q for b in every for q in b.qualnames))
+        known = lambda q: [b.members[q] for b in trusted if q in b.members] or [b.members[q] for b in every if q in b.members]  # noqa: E731, B023
+        pick = lambda options, fits: next((x for x in options if len(set(options)) > 1 and fits(x)), options[0])  # noqa: E731
+        bindings[t] = Binding(
+            sig=pick([b.sig for b in trusted] or [first.sig], lambda x: code.sig(t, x) if code else x == lock.get((doc, t))),  # noqa: B023
+            deco=pick([b.deco for b in trusted] or [first.deco], lambda x: code and code.deco(t, x)),  # noqa: B023
+            qualnames=quals,
+            members={q: pick(hs, lambda h: code and code.member(t, q, h)) for q in (own.members if own else quals) if (hs := known(q))})  # noqa: B023
+        if not own:
+            mentions[t] = list({raw: [raw, line] for s in reversed(having) for raw, line in s.mentions.get(t, [])}.values())
+    odd = {t for t, b in bindings.items() if lock.get((doc, t)) != b.sig}
     bound = {raw for raws in mentions.values() for raw, _line in raws}
     speak = [base] if ours else order
     left = lambda f: sorted({raw for s in speak for raw in getattr(s, f)} - bound)  # noqa: E731

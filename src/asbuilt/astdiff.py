@@ -255,13 +255,13 @@ def _classify_other(old_source: str | None, new_source: str | None, qualname: st
 
 # Member hash schemes. The tag is stored with the hash, so a stamp is always compared with the function
 # that made it: bare hex (stored `ast:`) is the 0.1 Python hash, which depends on the CPython minor.
-PY, TS, JSON = "py2:", "ts1:", "json1:"
-PY_ALL = "py3:"  # of a name defined more than once: every definition. Until 0.5 only the first was hashed (`py2:`)
+PY, TS, JSON = "py3:", "ts1:", "json1:"  # Python: every definition of the name
+PY_FIRST = "py2:"  # until 0.5: the first definition only. The same hash as `py3:` for a name that has one
 _SCHEMES_0_1 = {"0.1 on 3.12": 12, "0.1 on 3.13": 13, "0.1 on 3.15": 15}  # one per spelling of ast.dump
 
 
 def member_hash(source: str | None, qualname: str, *, path: str | None = None) -> str | None:
-    """The current scheme's member hash, tagged: `py2:…` (Python), `ts1:…` (TS/JS/Astro), `json1:…`."""
+    """The current scheme's member hash, tagged: `py3:…` (Python), `ts1:…` (TS/JS/Astro), `json1:…`."""
     lang = _lang(path)
     if lang == "ts":
         h = ts.member_hash(path, source, qualname)
@@ -269,35 +269,39 @@ def member_hash(source: str | None, qualname: str, *, path: str | None = None) -
     if lang == "config":
         h = configkeys.member_hash(source, qualname, path)
         return JSON + h if h else None
-    tree = _tree(source) if source is not None else None
-    if tree and len(_find_all(tree, qualname)) > 1:
-        return PY_ALL + _py_member_hash(source, qualname, "all")
-    h = _py_member_hash(source, qualname)
+    h = _py_member_hash(source, qualname, "all")
     return PY + h if h else None
 
 
+def current_tag(h: str) -> str:
+    """`h` with today's tag, to compare hashes by: a `py2:` one is the same as the `py3:` one if there is one definition."""
+    return PY + h.removeprefix(PY_FIRST) if h.startswith(PY_FIRST) else h
+
+
 def covers_first_only(stored: str, source: str | None, qualname: str, *, path: str | None = None) -> bool:
-    """Whether `stored` can't say if the name changed: it is the hash of one definition (`py2:`), and there are
-    several. Another came since, or the stamp is from before 0.5, which hashed only the first."""
-    return stored.startswith(PY) and (member_hash(source, qualname, path=path) or "").startswith(PY_ALL)
+    """Whether `stored` can't say if the name changed: it is the hash of its first definition, as every stamp from
+    before 0.5 has it, and there are several."""
+    return (":" not in stored or stored.startswith(PY_FIRST)) and definitions(source, qualname, path=path) > 1
 
 
 def member_matches(stored: str, source: str | None, qualname: str, *, path: str | None = None, first: bool = False) -> bool:
     """Whether the member is unchanged since `stored` was taken, using the scheme that took it. `first`: whether
     its first definition is, where the hash covers no more than that."""
+    if not first and covers_first_only(stored, source, qualname, path=path):
+        return False
     if ":" not in stored:
         # A 0.1 Python hash, spelt the way the Python that made it prints a tree. Read all of them: which
         # Python the tool runs on now (a reinstall picks a newer one) says nothing about the code.
         return any(_py_member_hash(source, qualname, s) == stored for s in _SCHEMES_0_1)
     if member_hash(source, qualname, path=path) == stored:
         return True
-    if not first and covers_first_only(stored, source, qualname, path=path):
+    if not stored.startswith(PY_FIRST):
         return False
-    if stored == PY + (_py_member_hash(source, qualname) or ""):
+    if stored == PY_FIRST + (_py_member_hash(source, qualname) or ""):
         return True
     # 0.2.0 to 0.2.2 running on Python 3.15 hashed `is_lazy=0` into every import: the same code, spelt
     # differently. Read those stamps as what they mean instead of asking about each note once.
-    return stored.startswith(PY) and stored == PY + (_py_member_hash(source, qualname, "lazy") or "")
+    return stored == PY_FIRST + (_py_member_hash(source, qualname, "lazy") or "")
 
 
 @functools.lru_cache(maxsize=8192)
@@ -340,7 +344,7 @@ def _payload(node: ast.stmt, scheme: str) -> str:
                 parts.append(f"def {n.name}")
             elif isinstance(n, ast.ClassDef):
                 parts.append(f"class {n.name}")
-            elif isinstance(n, (ast.Assign, ast.AnnAssign)):
+            elif isinstance(n, (ast.Assign, ast.AnnAssign)) or scheme == "all" and isinstance(n, ast.AugAssign):
                 parts.append(dump(n))
         payload = "\n".join(parts)
     else:

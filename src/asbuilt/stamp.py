@@ -99,6 +99,7 @@ class StampResult:
     ambiguous: list[sy.Resolution] = field(default_factory=list)  # names in several files: not bound (P43)
     news: list[sy.Resolution] = field(default_factory=list)  # those of them the note's last stamp didn't have
     lost: list[tuple[str, int]] = field(default_factory=list)  # (mention, line) bound until now, and still in the note
+    turned: list[tuple[str, int, str, str]] = field(default_factory=list)  # (mention, line, the files it meant, the ones it means now)
 
 
 def find_note(repo: str | Path, vault_rel: str, arg: str) -> str:
@@ -150,8 +151,8 @@ def compact(repo: str | Path, vault_rel: str) -> tuple[int, int]:
             for d, t in drift_io.lock(repo):
                 if d == prefix + note:
                     drift_io.unlink(repo, d, t)
-    from .check import _fits
-    out = st.compact(vault, drift_io.lock(repo), vault_rel, functools.partial(_fits, repo))
+    from .check import Now
+    out = st.compact(vault, drift_io.lock(repo), vault_rel, Now(repo))
     kept = st.load(vault)
     for d, t in drift_io.lock(repo):  # versions before 0.1.3 left bindings to code a note no longer names
         s = kept.latest(d[len(prefix):]) if d.startswith(prefix) else None
@@ -161,19 +162,20 @@ def compact(repo: str | Path, vault_rel: str) -> tuple[int, int]:
 
 
 def _says_the_same(a: st.Stamp, b: st.Stamp) -> bool:
-    says = lambda s: (s.note_hash, s.bindings, s.mentions, s.unresolved, s.ambiguous, s.dangling)  # noqa: E731
+    hashes = lambda b: replace(b, members={q: astdiff.current_tag(h) for q, h in b.members.items()})  # noqa: E731
+    says = lambda s: (s.note_hash, {t: hashes(b) for t, b in s.bindings.items()}, s.mentions, s.unresolved, s.ambiguous, s.dangling)  # noqa: E731
     return says(a) == says(b)
 
 
 def _previous(repo: Path, vault_rel: str, note: str, text_hash: str) -> st.Stamp | None:
     """What this note was last checked as: the newest stamp of this text, else the newest of all, and after a
     merge what the branches' stamps say together."""
-    from .check import _fits
+    from .check import Now
     stamps = st.load(repo / vault_rel).for_note(note)
     if len(stamps) < 2:
         return st.latest(stamps)
     doc = f"{vault_rel}/{note}" if vault_rel else note
-    return st.vouched(stamps, text_hash, drift_io.lock(repo), doc, functools.partial(_fits, repo))[0]
+    return st.vouched(stamps, text_hash, drift_io.lock(repo), doc, Now(repo))[0]
 
 
 def _refuse(previous: st.Stamp | None, current: str, verdict: str | None, reason: str) -> None:
@@ -190,8 +192,9 @@ def _refuse(previous: st.Stamp | None, current: str, verdict: str | None, reason
 
 def stamp(repo: str | Path, vault_rel: str, note: str, *, by: str, verdict: str | None = None,
           reason: str = "", file_anchors: bool = False, idx: sy.SymbolIndex | None = None,
-          only_if_changed: bool = False, rules: bool = False) -> StampResult:
-    """`rules`: bind by the current rules, even where the note's last stamp has it otherwise (`rebind`)."""
+          only_if_changed: bool = False, rules: bool = False, git_repo: str | Path | None = None) -> StampResult:
+    """`rules`: bind by the current rules, even where the note's last stamp has it otherwise (`rebind`).
+    `git_repo`: the repository, when `repo` is a copy of what is staged."""
     repo = Path(repo)
     text = (repo / vault_rel / note).read_text(encoding="utf-8")
     if not config.is_snapshot(repo, note, text):
@@ -199,7 +202,7 @@ def stamp(repo: str | Path, vault_rel: str, note: str, *, by: str, verdict: str 
         _refuse(_previous(repo, vault_rel, note, current), current, verdict, reason)
         idx = idx or sy.index(repo, "WORKTREE")  # the slow part: before the lock, so parallel acks share it
     with st.writing(repo / vault_rel):
-        return _stamp(repo, vault_rel, note, by, verdict, reason, file_anchors, idx, only_if_changed, rules)
+        return _stamp(repo, vault_rel, note, by, verdict, reason, file_anchors, idx, only_if_changed, rules, Path(git_repo or repo))
 
 
 @dataclass
@@ -212,17 +215,20 @@ class Plan:
     lost: list[tuple[str, int]]  # mentions that were bound, are still in the note, and bind nothing now
     dangling: list[str]
     carried: dict[str, st.Binding]  # target → what it was: its file doesn't parse now
+    moved_to: set[str]  # files that code the note is bound to moved to, unchanged
 
     @property
     def bound(self) -> set[str]:
         return {raw for raws in self.raws.values() for raw, _line in raws}
 
 
-def vouch(repo: Path, vault_rel: str, note: str, *, by: str, reason: str, idx: sy.SymbolIndex, only_if_changed: bool = False) -> StampResult:
+def vouch(repo: Path, vault_rel: str, note: str, *, by: str, reason: str, idx: sy.SymbolIndex, only_if_changed: bool = False,
+          git_repo: Path | None = None) -> StampResult:
     """An ack, or the first stamp of this text: whoever says a note is right shouldn't have to know which."""
     text_hash = st.note_hash((repo / vault_rel / note).read_text(encoding="utf-8"))
     known = any(s.note_hash == text_hash for s in st.load(repo / vault_rel).for_note(note))
-    return stamp(repo, vault_rel, note, by=by, verdict=st.ACK if known else None, reason=reason, idx=idx, only_if_changed=only_if_changed)
+    return stamp(repo, vault_rel, note, by=by, verdict=st.ACK if known else None, reason=reason, idx=idx,
+                 only_if_changed=only_if_changed, git_repo=git_repo)
 
 
 def _names_code(m: mn.Mention) -> bool:
@@ -231,41 +237,40 @@ def _names_code(m: mn.Mention) -> bool:
     return m.kind in (mn.PATH, mn.CAPS) or m.call or m.jsx or any(ch.isupper() or ch in "._" for ch in m.text)
 
 
-def _moved_to(idx: sy.SymbolIndex, path: str, q: str, h: str) -> str | None:
-    """The file that has a name now with the code it had in `path`, where it no longer is."""
-    if idx.at(path, q) or astdiff.member_hash(idx.read(path), q, path=path):
-        return None
-    return next((c.path for c in idx.by_qualname(q) if c.qualname == q and c.path != path
-                 and astdiff.member_matches(h, idx.read(c.path), q, path=c.path)), None)
-
-
 def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stamp | None, *, vault_rel: str | None = None,
-         file_anchors: bool = False, ack: bool = False, rules: bool = False) -> Plan:
+         file_anchors: bool = False, ack: bool = False, rules: bool = False, git_repo: Path | None = None) -> Plan:
     """What `text` binds, given what the note bound before. A mention that meant code in one file still means
     that code: another file or function that has the name by now is not what it was about. In an `ack` the
     whole text is the one that was stamped, so whatever it bound stays bound where the code still is; a
     comment-only commit must not drop a binding because a rule changed. `rules`: bind by the rules alone."""
+    from . import check as ck
+    git_repo = git_repo or repo
     mode = path_anchor_mode(repo, file_anchors)
     ms = mn.mentions(text)
     awaited = mn.awaited(text)
     before = previous.meant() if previous else {}
     bindings = previous.bindings if previous else {}
-    broken = functools.cache(lambda path: path in idx.all_files and _hashable(path) and not astdiff.parses(idx.read(path), path=path))
+    broken = functools.cache(lambda path: _hashable(path) and (src := idx.read(path)) is not None and not astdiff.parses(src, path=path))
+    moved_to: set[str] = set()
     for t, b in bindings.items():
         path = t.split("#", 1)[0]
-        dests = {dest for q, h in b.members.items() if not broken(path) and (dest := _moved_to(idx, path, q, h))}
+        gone = {q for q in b.members if not broken(path) and not idx.at(path, q) and not astdiff.member_hash(idx.read(path), q, path=path)}
+        dests = {dest for top, dest in (ck.moves(git_repo, doc, t, b, lambda: idx).items() if gone else ())
+                 if dest and any(q == top or q.startswith(top + ".") for q in gone)}
+        moved_to |= dests
         for raw, _line in previous.mentions.get(t, []) if dests else ():
             before[raw].update({dest: set(b.qualnames) for dest in dests})
     whole = {(raw, t) for t, b in bindings.items() if "#" not in t and "" in b.qualnames
              for raw, _ in previous.mentions.get(t, [])} if ack else set()
 
-    out = Plan(defaultdict(list), defaultdict(list), [], [], [], [], {})
+    out = Plan(defaultdict(list), defaultdict(list), [], [], [], [], {}, moved_to)
     unresolved: dict[str, mn.Mention] = {}
-    for r in sy.resolve_note(doc, text, idx, ms, before, keep=sys.maxsize if ack else 0 if rules else 1):
+    was_text = None if ack or rules or previous is None else gitx.blob_at(git_repo, "HEAD", doc)
+    for r in sy.resolve_note(doc, text, idx, ms, before, keep=sys.maxsize if ack else 0 if rules else 1, was_text=was_text):
         raw = r.mention.raw
         if r.status == sy.UNRESOLVED:
             unresolved[raw] = r.mention
-        elif ack and raw not in before and raw not in awaited and not _names_code(r.mention):
+        elif ack and raw not in before and not _names_code(r.mention) and not (raw in awaited and ck.expired(r)):
             # A word, and code that came later has it: it waits as before, if it did.
             if raw in previous.unresolved:
                 unresolved[raw] = r.mention
@@ -302,7 +307,7 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
 
 
 def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, reason: str, file_anchors: bool,
-           idx: sy.SymbolIndex | None, only_if_changed: bool, rules: bool) -> StampResult:
+           idx: sy.SymbolIndex | None, only_if_changed: bool, rules: bool, git_repo: Path) -> StampResult:
     vault = repo / vault_rel
     doc = f"{vault_rel}/{note}" if vault_rel else note
     text = (vault / note).read_text(encoding="utf-8")
@@ -328,7 +333,9 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
     if previous is not None and previous.reason == st.FOUND and verdict == st.ACK and (rules or by in st.MECHANICAL):
         reason = st.FOUND  # still nobody has
 
-    p = plan(repo, doc, text, idx, previous, vault_rel=vault_rel, file_anchors=file_anchors, ack=verdict == st.ACK and not rules, rules=rules)
+    # A dated record binds nothing, so acking a note that was one binds it for the first time.
+    ack = verdict == st.ACK and not rules and not (previous and previous.snapshot)
+    p = plan(repo, doc, text, idx, previous, vault_rel=vault_rel, file_anchors=file_anchors, ack=ack, rules=rules, git_repo=git_repo)
     quals, raws = p.quals, p.raws
     sigs: dict[str, str] = {}
     failed: list[str] = []
@@ -395,14 +402,27 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
     first_look = previous is not None and previous.reason == st.FOUND != reason
     if only_if_changed and previous is not None and _says_the_same(previous, s) and not first_look:
         return StampResult(previous, len(bindings), failed, True, p.ambiguous)
+    for old in st.former_names(vault, note):
+        forget(repo, vault_rel, old)
     st.put(vault, s)
     told = set(previous.ambiguous) if previous else set()  # said once, when it was written; coverage keeps listing it
-    return StampResult(s, len(bindings), failed, False, p.ambiguous, [r for r in p.ambiguous if r.mention.raw not in told], p.lost)
+    return StampResult(s, len(bindings), failed, False, p.ambiguous, [r for r in p.ambiguous if r.mention.raw not in told], p.lost,
+                       _turned(previous, s, p.moved_to))
+
+
+def _turned(before: st.Stamp | None, now: st.Stamp, moved_to: set[str]) -> list[tuple[str, int, str, str]]:
+    """Mentions that mean code in another file than they did, other than by following it there."""
+    was, means = before.meant() if before else {}, now.meant()
+    first = {raw: line for raws in now.mentions.values() for raw, line in reversed(raws)}
+    return [(raw, first[raw], *(", ".join(sorted(files)) for files in (was[raw], means[raw]))) for raw in sorted(was.keys() & means.keys())
+            if not was[raw].keys() & means[raw].keys() and not means[raw].keys() & moved_to]
 
 
 def said(r: StampResult) -> list[str]:
     """What whoever makes or causes a stamp has to be told about it, as whole lines."""
     out = ambiguous_lines(r.stamp.note, r.news)
+    out += [f"{r.stamp.note}: `{raw}` (line {line}) means the one in {now} from here on; it was bound to {was}. If that is wrong, write the "
+            "path with it" for raw, line, was, now in r.turned]
     if r.lost:
         out.append(f"{r.stamp.note}: nothing checks {', '.join(f'`{raw}` (line {line})' for raw, line in r.lost)} any more, because the code "
                    "it named is gone. Correct the note if it still says so")
@@ -478,6 +498,7 @@ class Rebound(NamedTuple):
     changed: list[str]  # code they name changed and nobody has looked: left for a person
     unchanged: int  # already bind what they would bind
     ambiguous: dict[str, int]  # note → names that several files define, so that nothing checks
+    turned: list[str]  # what a mention means now, where that is another file than before
 
 
 def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") -> Rebound:
@@ -495,7 +516,7 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
     if any(x.startswith(ck.CHECKER_ERROR) for r in reports.values() for x in r.reasons):
         raise StampError("drift could not check the notes, so nothing says which of them are up to date")
     idx = sy.index(repo, "WORKTREE")
-    out = Rebound([], [], [], 0, {})
+    out = Rebound([], [], [], 0, {}, [])
     for note in st.load(vault).notes():
         p = vault / note
         if not p.exists():
@@ -520,4 +541,5 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
             out = out._replace(unchanged=out.unchanged + 1)
         else:
             out.done.append(note)
+            out.turned.extend(f"{note}: `{raw}` (line {line}): {now}, was {was}" for raw, line, was, now in r.turned)
     return out

@@ -177,7 +177,7 @@ def install_gitguardian(repo: Path, vault_rel: str, extra: tuple[str, ...] = (),
     return p, w.write(p, ("" if re.search(r"(asbuilt|livedocs):", text) else _GG_COMMENT) + "".join(lines))
 
 
-ATTRIBUTES = """# One line per note. When two branches stamped notes, keep both sides: the newer stamp of a note counts.
+ATTRIBUTES = """# One line per note. After a merge a note can have one from each branch, and asbuilt reads them together.
 stamps.jsonl merge=union
 """
 

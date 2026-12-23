@@ -27,8 +27,9 @@ def _main() -> int:
         note = in_vault(path, repo, vault_rel)
         if note is None:
             return 0
-        from .. import check as ck, render
-        rep = ck.check(repo, vault_rel, note)
+        from .. import check as ck, render, staged
+        with staged.complete(repo, vault_rel) as root:
+            rep = ck.check(root, vault_rel, note, git_repo=repo)
         emit(EVENT, render.render(rep))
         return 0
     except Exception as e:  # fail closed
