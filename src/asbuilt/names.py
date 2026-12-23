@@ -13,7 +13,7 @@ from pathlib import Path
 
 TOOL, OLD_TOOL = "asbuilt", "livedocs"
 FOLDER, OLD_FOLDER = ".asbuilt", ".livedocs"
-HIDDEN = (FOLDER, OLD_FOLDER, ".obsidian")  # folders in a vault that hold no notes
+HIDDEN = (FOLDER, OLD_FOLDER, ".obsidian", ".trash")  # folders in a vault that hold no notes (Obsidian moves deleted ones to .trash)
 
 # Git tracks these, so they say which folder a checkout uses. A folder alone doesn't: the untracked cache
 # stays behind when its folder is moved, or when an older branch is checked out.
