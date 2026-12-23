@@ -29,7 +29,13 @@ def affected(repo: str | Path, vault_rel: str, *, cached: bool = False, base: st
     if changed is None:
         changed = gitx.changed_files(repo, cached=cached, base=base)
     files_root = Path(snapshot) if snapshot else repo
-    notes = affected_notes(files_root, vault_rel, changed)
+    return reports(repo, vault_rel, affected_notes(files_root, vault_rel, changed), snapshot=snapshot, refine=refine)
+
+
+def reports(repo: Path, vault_rel: str, notes: list[str], *, snapshot: str | Path | None = None,
+            refine: bool = False) -> list[ck.Report]:
+    """`affected`, for notes already picked."""
+    files_root = Path(snapshot) if snapshot else repo
     if not notes:
         return []
     try:
@@ -56,9 +62,14 @@ def records_missing(lock: dict | None, all_stamps: st.Stamps, vault_rel: str) ->
     return None
 
 
-def verify(repo: str | Path, vault_rel: str, *, refine: bool = False) -> list[ck.Report]:
+def check_failed(rs: list[ck.Report]) -> str | None:
+    """Why the check could not run, if it could not: such a report says nothing about its note."""
+    return next((x.removeprefix(ck.CHECKER_ERROR + ": ") for r in rs for x in r.reasons if x.startswith(ck.CHECKER_ERROR)), None)
+
+
+def verify(repo: str | Path, vault_rel: str, *, refine: bool = False, git_repo: str | Path | None = None) -> list[ck.Report]:
     """CI check: every stamped, non-snapshot note against the tree as checked out. Catches commits
-    made with --no-verify, merges and rebases, which pre-commit never sees."""
+    made with --no-verify, merges and rebases, which pre-commit never sees. `git_repo` as in `check`."""
     repo = Path(repo)
     vault = repo / vault_rel
     if not vault.is_dir():
@@ -70,7 +81,7 @@ def verify(repo: str | Path, vault_rel: str, *, refine: bool = False) -> list[ck
     if not notes:
         return []
     try:
-        editing = set(gitx.changed_files(repo))  # an edit in progress: the commit that contains it stamps it
+        editing = set(gitx.changed_files(git_repo or repo))  # an edit in progress: the commit that contains it stamps it
     except gitx.GitError:
         editing = set()
     try:
@@ -78,7 +89,7 @@ def verify(repo: str | Path, vault_rel: str, *, refine: bool = False) -> list[ck
     except drift_io.DriftError as e:
         return [ck.Report(n, ck.UNKNOWN, [f"{ck.CHECKER_ERROR}: {e}"]) for n in notes]
     return [ck.check(repo, vault_rel, n, drift_json=dj, all_stamps=all_stamps, refine=refine,
-                     compare_edited=f"{vault_rel}/{n}" not in editing) for n in notes]
+                     compare_edited=f"{vault_rel}/{n}" not in editing, git_repo=git_repo) for n in notes]
 
 
 def _why(r: ck.Report) -> str:

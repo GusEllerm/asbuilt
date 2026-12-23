@@ -20,7 +20,9 @@ _RE_DOTTED = re.compile(rf"^{_IDENT}(\.{_IDENT})+$")
 _RE_PATH = re.compile(r"^@?[A-Za-z0-9_./-]+$")  # a leading @ is a tsconfig alias: @/lib/x, @components/Card
 _RE_LINE_HINT = re.compile(r":\d+$")
 _RE_CALL = re.compile(r"\((.*)\)$")
-_RE_HASH_SYMBOL = re.compile(rf"^(?P<path>[^#]+)#(?P<sym>{_IDENT}(\.{_IDENT})*)$")
+_RE_HASH_SYMBOL = re.compile(rf"^(?P<path>[^#]+)#(?P<sym>{_IDENT}(\.{_IDENT})*|\*)$")  # `path#*`: the whole file
+_KEY = r"[A-Za-z0-9_@/:+-]+"  # a key of a JSON or TOML file is rarely an identifier: requires-python, test:unit
+_RE_HASH_KEY = re.compile(rf"^(?P<path>[^#]+\.(jsonc?|toml))#(?P<sym>{_KEY}(\.{_KEY})*)$")
 _CODE_EXTS = (".py", ".toml", ".json", ".yaml", ".yml", ".sh", ".cfg", ".ini",
               ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".astro", ".jsonc")
 # TypeScript forms, normalised to the name they mention:
@@ -88,7 +90,7 @@ def _normalise_flags(span: str) -> tuple[str, str, bool, bool] | None:
     if s[0] in "\"'-<>$" or any(ch in s for ch in " \t$=<>{}|,;\"'"):
         return None
     if "#" in s:
-        m = _RE_HASH_SYMBOL.match(s)
+        m = _RE_HASH_SYMBOL.match(s) or _RE_HASH_KEY.match(s)
         return (s, PATH, False, False) if m else None
     if "/" in s or s.endswith(_CODE_EXTS):
         return (s, PATH, False, False) if _RE_PATH.match(s) else None

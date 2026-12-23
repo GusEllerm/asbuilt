@@ -42,6 +42,12 @@ def blob_at(repo: str | Path, ref: str, path: str) -> str | None:
     return p.stdout if p.returncode == 0 else None
 
 
+def default_branches(repo: str | Path) -> set[str]:
+    """The branch others merge into: what the remote says, else what is usually called that."""
+    remote = run(repo, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD", check=False).strip()
+    return {remote.split("/", 1)[1]} if "/" in remote else {"main", "master", "trunk"}
+
+
 def has_head(repo: str | Path) -> bool:
     return bool(run(repo, "rev-parse", "--verify", "-q", "HEAD", check=False).strip())
 

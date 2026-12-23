@@ -22,6 +22,7 @@ class NoteCoverage:
     unresolved: int
     stamped: bool
     bindings: int
+    ambiguous: list[str] = field(default_factory=list)  # names in several files, so not anchored: what to write instead
     untracked: dict[str, list[str]] = field(default_factory=dict)  # mention → files git doesn't track yet that resolve it
 
     @property
@@ -50,22 +51,24 @@ def coverage(repo: str | Path, vault_rel: str) -> list[NoteCoverage]:
             out.append(NoteCoverage(note, 0, 0, [], 0, True, 0))  # snapshots are out of scope by declaration
             continue
         ms = mn.mentions(text)
-        res = sy.resolve_note(f"{vault_rel}/{note}", text, idx, ms)
+        latest = st.latest(st.for_note(all_stamps, note))
+        before = latest.meant() if latest else None
+        res = sy.resolve_note(f"{vault_rel}/{note}", text, idx, ms, before)
         # Anchored = stamping would bind it (the same rule), so the number is what the gate checks.
         anchored = sum(1 for r in res if any(stp.binds(r, c, mode=mode, idx=idx, vault_rel=vault_rel) for c in r.candidates))
         unresolved = [r for r in res if r.status == sy.UNRESOLVED]
         dangling = sorted({r.mention.raw for r in unresolved if stp._code_like(r.mention)})
         pending: dict[str, list[str]] = {}
         if idx_u is not None and unresolved:
-            for r, r2 in zip(res, sy.resolve_note(f"{vault_rel}/{note}", text, idx_u, ms)):
+            for r, r2 in zip(res, sy.resolve_note(f"{vault_rel}/{note}", text, idx_u, ms, before)):
                 if r.status == sy.UNRESOLVED and r2.status != sy.UNRESOLVED:
                     files = sorted({c.path for c in r2.candidates if c.path not in idx.files and c.path not in idx.all_files})
                     if files:
                         pending[r.mention.raw] = files
-        latest = st.latest(st.for_note(all_stamps, note))
+        ambiguous = stp.ambiguous_lines(note, [r for r in res if r.status == sy.AMBIGUOUS], limit=100)[1:]
         out.append(NoteCoverage(note, len(ms), anchored, dangling, len(unresolved) - len(dangling),
                                 latest is not None and latest.note_hash == st.note_hash(text),
-                                len(latest.bindings) if latest else 0, pending))
+                                len(latest.bindings) if latest else 0, [l.strip() for l in ambiguous], pending))
     return out
 
 
@@ -87,6 +90,12 @@ def report(rows: list[NoteCoverage], as_json: bool = False) -> str:
         lines.append(f"{r.mentions:5} {r.anchored:5} {r.ratio:5.0%} {len(r.dangling):5} {'yes' if r.stamped else 'no':>5}  {r.note}")
         tm += r.mentions; ta += r.anchored
     lines.append(f"{tm:5} {ta:5} {ta / tm if tm else 0:5.0%} {'':5} {'':5}  TOTAL")
+    amb = [(r.note, a) for r in rows for a in r.ambiguous]
+    if amb:
+        lines.append(f"\n{len(amb)} name(s) defined in several files, so nothing checks them. Write the one you mean:")
+        lines += [f"  {n} {a}" for n, a in amb[:40]]
+        if len(amb) > 40:
+            lines.append(f"  … {len(amb) - 40} more")
     pending = {(r.note, m): fs for r in rows for m, fs in r.untracked.items()}
     dang = [(r.note, d) for r in rows for d in r.dangling if (r.note, d) not in pending]
     if dang:

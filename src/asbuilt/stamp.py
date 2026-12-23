@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
@@ -67,9 +67,9 @@ def binds(r: sy.Resolution, c: sy.Symbol, file_anchors: bool = False, *, mode=PA
     hub. At a 600-line limit the gate asked 362 times instead of 931 and still flagged 5 of the 6 sampled
     misses that a default-export-only rule let through (TS Run 1; the limit is D18). Constants
     bind the file too (drift can't hash them) but carry their own member hash."""
-    if r.status == sy.UNRESOLVED:
+    if r.status in (sy.UNRESOLVED, sy.AMBIGUOUS):
         return False
-    if c.kind != sy.FILE:
+    if c.kind != sy.FILE or r.mention.symbol == "*":  # a symbol, a key, or a file asked for whole
         return True
     if r.mention.kind != mn.PATH:
         return file_anchors or mode == "file"
@@ -85,7 +85,7 @@ def binds(r: sy.Resolution, c: sy.Symbol, file_anchors: bool = False, *, mode=PA
 
 
 def _hashable(path: str) -> bool:
-    return sy.is_code(path) or configkeys.is_config(path)
+    return sy.is_code(path) or configkeys.keyed(path)
 
 
 @dataclass
@@ -94,6 +94,8 @@ class StampResult:
     linked: int
     failed: list[str]
     unchanged: bool = False  # only_if_changed: the note's latest stamp already says this, so nothing was written
+    ambiguous: list[sy.Resolution] = field(default_factory=list)  # names in several files: not bound (P43)
+    news: list[sy.Resolution] = field(default_factory=list)  # those of them the note's last stamp didn't leave unbound
 
 
 def find_note(repo: str | Path, vault_rel: str, arg: str) -> str:
@@ -199,14 +201,15 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
 
     mode = path_anchor_mode(repo, file_anchors)
     ms = mn.mentions(text)
-    resolutions = sy.resolve_note(doc, text, idx, ms)
+    resolutions = sy.resolve_note(doc, text, idx, ms, previous.meant() if previous else None)
 
     # drift target → qualnames mentioned under it, and the raw mentions with lines
     quals: dict[str, list[str]] = defaultdict(list)
     raws: dict[str, list[list]] = defaultdict(list)
     unresolved: list[str] = []
+    ambiguous = [r for r in resolutions if r.status == sy.AMBIGUOUS]
     for r in resolutions:
-        if r.status == sy.UNRESOLVED:
+        if r.status in (sy.UNRESOLVED, sy.AMBIGUOUS):
             unresolved.append(r.mention.raw)
             continue
         for c in r.candidates:
@@ -278,11 +281,31 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
     s = st.Stamp(note=note, note_hash=current, bindings=bindings,
                  mentions={t: raws[t] for t in bindings}, unresolved=sorted(unresolved_set),
                  stamped=st.now_iso(), by=by, verdict=verdict, reason=reason,
-                 dangling=_dangling(ms, unresolved_set, previous))
+                 dangling=_dangling(ms, unresolved_set - {r.mention.raw for r in ambiguous}, previous))
     if only_if_changed and previous is not None and _says_the_same(previous, s):
-        return StampResult(previous, len(bindings), failed, unchanged=True)
+        return StampResult(previous, len(bindings), failed, True, ambiguous)
     st.put(vault, s)
-    return StampResult(s, len(bindings), failed)
+    told = set(previous.unresolved) if previous else set()  # said once, when it was written; coverage keeps listing it
+    return StampResult(s, len(bindings), failed, False, ambiguous, [r for r in ambiguous if r.mention.raw not in told])
+
+
+def ambiguous_lines(note: str, ambiguous: list[sy.Resolution], limit: int = 8) -> list[str]:
+    """What a commit says about names it could not tie to one file: each once, with what to write."""
+    seen: dict[str, sy.Resolution] = {}
+    for r in ambiguous:
+        seen.setdefault(r.mention.raw, r)
+    if not seen:
+        return []
+    out = [f"{note}: {len(seen)} name{'s are' if len(seen) > 1 else ' is'} defined in several files, so nothing "
+           "checks them. Write the one you mean:" if len(seen) > 1 else
+           f"{note}: a name is defined in several files, so nothing checks it. Write the one you mean:"]
+    for raw, r in list(seen.items())[:limit]:
+        ways = sorted({c.path + (f"#{c.qualname}" if c.qualname else "") for c in r.candidates})
+        out.append(f"  line {r.mention.line} `{raw}`: " + ", ".join(f"`{w}`" for w in ways[:3])
+                   + (f" or {len(ways) - 3} more" if len(ways) > 3 else ""))
+    if len(seen) > limit:
+        out.append(f"  and {len(seen) - limit} more (asbuilt coverage lists them)")
+    return out
 
 
 class Rebound(NamedTuple):
@@ -290,6 +313,7 @@ class Rebound(NamedTuple):
     edited: list[str]  # since their stamp: left for the commit that contains the edit
     changed: list[str]  # code they name changed and nobody has looked: left for a person
     unchanged: int  # already bind what they would bind
+    ambiguous: dict[str, int]  # note → names that several files define, so that nothing checks
 
 
 def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") -> Rebound:
@@ -306,7 +330,7 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
     if any(x.startswith(ck.CHECKER_ERROR) for r in reports.values() for x in r.reasons):
         raise StampError("drift could not check the notes, so nothing says which of them are up to date")
     idx = sy.index(repo, "WORKTREE")
-    out = Rebound([], [], [], 0)
+    out = Rebound([], [], [], 0, {})
     for note in st.load(vault).notes():
         p = vault / note
         if not p.exists():
@@ -321,7 +345,10 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
         if reports[note].state in (ck.CHANGED, ck.BROKEN) and not ck.mechanically_benign(reports[note]):
             out.changed.append(note)
             continue
-        if stamp(repo, vault_rel, note, by=by, verdict=st.ACK, reason=reason, idx=idx, only_if_changed=True).unchanged:
+        r = stamp(repo, vault_rel, note, by=by, verdict=st.ACK, reason=reason, idx=idx, only_if_changed=True)
+        if r.ambiguous:
+            out.ambiguous[note] = len({x.mention.raw for x in r.ambiguous})
+        if r.unchanged:
             out = out._replace(unchanged=out.unchanged + 1)
         else:
             out.done.append(note)

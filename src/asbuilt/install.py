@@ -181,12 +181,15 @@ def move_old_folders(repo: Path, vault_rel: str, w: Writer) -> None:
         w.say(f"CHECK these files: they mention {names.OLD_FOLDER}/, which is now {names.FOLDER}/: " + ", ".join(filter(None, hits)))
 
 
-def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] = (), w: Writer | None = None) -> Path:
+def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] = (), w: Writer | None = None,
+                   gate: str | None = None) -> Path:
     w = w or Writer(repo)
     move_old_folders(repo, vault_rel, w)
     p = repo / names.FOLDER / "config.json"
     cfg = json.loads(w.read(p) or "{}")
     cfg["vault"] = vault_rel
+    if gate:
+        cfg["gate"] = gate
     # P25: dated records bind nothing. Add vault-relative globs here (or `asbuilt: snapshot` in a
     # note's frontmatter); e.g. ["Reference/Review *", "Sessions/*"].
     globs = cfg.get("snapshot_globs", [])
@@ -207,12 +210,13 @@ AGENTS_BLOCK = """
 
 Notes under `{vault}/` are bound to the code they mention (names in backticks). A pre-commit gate blocks
 any commit that changes code a note mentions until the note is reconciled: edit the note and commit
-again (the commit stamps it), or if the note is still correct run
-`asbuilt stamp <note> --ack --reason "<why>"`, `git add -A`, and commit. New and edited notes are stamped
-by the commit that contains them; nothing else to run. `asbuilt affected` lists the notes your
-uncommitted changes touch; `asbuilt coverage` shows which claims are anchored. In notes, name symbols
-(`getProjects()`, `Box.area`, `<ProjectCard />`): a path to a large module (over 600 lines) binds only
-its default export, and a path to a small one binds the whole file, so every change to it asks again.
+again (the commit stamps it), or if it is still right run `asbuilt ack <note> ... -m "<why>"` and commit.
+New and edited notes are stamped by the commit that contains them; nothing else to run. `asbuilt affected`
+lists the notes your uncommitted changes touch; `asbuilt coverage` shows which claims are checked.
+In notes, name the code a sentence is about: `getProjects()`, `Box.area`, `<ProjectCard />`,
+`package.json#scripts.build`. Where several files define a name, write `path/to/file.py#name`. A path to a
+module of up to 600 lines binds the whole file, so every change to it asks; a path to a larger one binds only
+its default export, and a path to a JSON or TOML file only says that the file exists.
 """
 
 

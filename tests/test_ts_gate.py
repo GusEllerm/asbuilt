@@ -117,9 +117,9 @@ def test_astro_templates_and_props(ts_repo):
 
 def test_only_the_named_config_key_counts(ts_repo):
     _stamp_all(ts_repo)
-    # Config keys: a sibling key or a comment is benign; the mentioned key's value is not.
+    # Config keys: a sibling key or a comment is no news; the mentioned key's value is (P42).
     _edit(ts_repo, "wrangler.jsonc", '"404-page"', '"none"')
-    assert ck.mechanically_benign(ck.check(ts_repo, V, "Concepts/deploy.md"))
+    assert ck.check(ts_repo, V, "Concepts/deploy.md").state == ck.FRESH
     _edit(ts_repo, "wrangler.jsonc", "./dist", "./build")
     rep = ck.check(ts_repo, V, "Concepts/deploy.md")
     assert not ck.mechanically_benign(rep) and ("assets.directory", "body") in {(f.qualname, f.kind) for f in rep.findings}
@@ -243,14 +243,14 @@ def test_rebind_replaces_whole_file_anchors_and_drops_orphans(ts_repo):
     assert ("vault/Modules/util.md", "src/lib/util.ts") in drift_io.lock(ts_repo)
     cfg.write_text('{"vault": "vault", "path_anchors": "default-export"}\n')  # a rule under which it doesn't
     _git(ts_repo, "add", "-A"); _git(ts_repo, "commit", "-qm", "old-style stamps")
-    assert stp.rebind(ts_repo, V, reason="rebind") == (["Modules/util.md"], [], [], 0)
+    assert stp.rebind(ts_repo, V, reason="rebind") == (["Modules/util.md"], [], [], 0, {})
     lock = drift_io.lock(ts_repo)
     assert ("vault/Modules/util.md", "src/lib/util.ts") not in lock  # orphan unlinked
     assert ("vault/Modules/util.md", "src/lib/util.ts#add") in lock
     latest = st.latest(st.for_note(st.load(ts_repo / V), "Modules/util.md"))
     assert latest.verdict == st.ACK and latest.reason == "rebind" and "src/lib/util.ts" not in latest.bindings
     (ts_repo / "vault/Modules/util.md").write_text("# src/lib/util.ts\n\nNow only `mul`.\n")  # edited: left for its commit
-    assert stp.rebind(ts_repo, V, reason="rebind") == ([], ["Modules/util.md"], [], 0)
+    assert stp.rebind(ts_repo, V, reason="rebind") == ([], ["Modules/util.md"], [], 0, {})
 
 
 def test_a_move_is_benign_unless_the_note_names_the_old_file(ts_repo):

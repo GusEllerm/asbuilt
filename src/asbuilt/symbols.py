@@ -6,8 +6,11 @@ Resolution rules (Implementation Plan §4.2):
   2. exact qualname (TS: also export aliases, re-export renames and a default export's file name)
   3. the note's own module
   4. unique top-level name under src/, else unique method name
-  5. still ambiguous → all candidates (superset: over-flags, never a false fresh)
-  6. nothing → unresolved
+  5. several in one file → all of them (superset: over-flags, never a false fresh)
+  6. in several files → the one file the note names by path, or that the name meant when the note was
+     stamped, if it is one of them
+  7. still in several files → ambiguous: binds nothing, and the commit says how to qualify it (P43)
+  8. nothing → unresolved
 drift anchors top-level symbols in .py, .ts and .js only, so `drift_target` is `path#<top_level_name>`
 there and the whole file elsewhere; the qualname is kept for narrowing (member hashes) later.
 """
@@ -19,6 +22,7 @@ import posixpath
 import re
 import subprocess
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -113,6 +117,7 @@ class SymbolIndex:
     path_aliases: list = field(default_factory=list)  # tsconfig `paths`: [(pattern, [targets])]
     ts_files: int = 0
     unavailable: set[str] = field(default_factory=set)  # languages present but not parseable here
+    read: Callable[[str], str | None] = lambda path: None  # a file's text at `ref`
     _by_qualname: dict[str, list[Symbol]] = field(default_factory=lambda: defaultdict(list))
     _by_name: dict[str, list[Symbol]] = field(default_factory=lambda: defaultdict(list))
     _at: dict[tuple[str, str], Symbol] = field(default_factory=dict)
@@ -152,7 +157,9 @@ class SymbolIndex:
     def _suffix_hits(self, suffix: str) -> list[str]:
         code = is_code(suffix)
         pool = self.files if code else (self.all_files or self.files)
-        hits = sorted(f for f in pool if f == suffix or f.endswith("/" + suffix))
+        if suffix in pool:  # the whole path: `package.json` is the root's, not every package's
+            return [suffix]
+        hits = sorted(f for f in pool if f.endswith("/" + suffix))
         if len(hits) > 1 and code:  # prefer real code over test or docs copies
             src = [h for h in hits if not is_excluded(h)]
             hits = src or hits
@@ -284,6 +291,7 @@ def index(repo: str | Path, ref: str = "HEAD", roots: tuple[str, ...] | None = N
             return None
         return _git(repo, "show", f"{ref}:{path}")
 
+    idx.read = read
     ts_files: dict[str, ts.FileSymbols] = {}
     for path in listing.split("\n"):
         if path.endswith(".py"):
@@ -410,6 +418,7 @@ def _stem_to_module(stem: str) -> str:
 # --- resolution --------------------------------------------------------------
 
 RESOLVED, SUPERSET, CONSTANT_ONLY, UNRESOLVED = "resolved", "superset", "constant", "unresolved"
+AMBIGUOUS = "ambiguous"  # the name exists in several files and nothing says which one is meant
 
 
 @dataclass(frozen=True)
@@ -449,8 +458,14 @@ def resolve(m: Mention, idx: SymbolIndex, hints: list[str] = ()) -> Resolution:
         files = idx.files_matching(m.text)
         if not files:
             return Resolution(m, UNRESOLVED, (), "path:no-file")
+        if m.symbol == "*":
+            cands = [Symbol(f, "", FILE) for f in files]
+            return Resolution(m, RESOLVED if len(cands) == 1 else SUPERSET, tuple(cands), "path#*")
         if m.symbol:
             cands = [s for f in files for s in idx.by_qualname(m.symbol) if s.path == f]
+            if not cands:  # a key of a JSON file that isn't indexed as configuration, or not an identifier
+                cands = [Symbol(f, m.symbol, KEY) for f in files if configkeys.keyed(f)
+                         and configkeys.member_hash(idx.read(f), m.symbol, f)]
             if not cands:
                 return Resolution(m, UNRESOLVED, (), "path:no-symbol")
             return Resolution(m, RESOLVED if len(cands) == 1 else SUPERSET, tuple(cands), "path#symbol")
@@ -582,7 +597,34 @@ def note_language(idx: SymbolIndex, hints: list[str], first_pass: list[Resolutio
     return None
 
 
-def resolve_note(note_path: str, note_text: str, idx: SymbolIndex, ms: list[Mention]) -> list[Resolution]:
+def resolve_note(note_path: str, note_text: str, idx: SymbolIndex, ms: list[Mention],
+                 before: dict[str, set[str]] | None = None) -> list[Resolution]:
+    """`before`: the files each mention meant when the note was last stamped (`Stamp.meant()`)."""
+    return _settle(_resolve_note(note_path, note_text, idx, ms), before or {})
+
+
+def _settle(rs: list[Resolution], before: dict[str, set[str]]) -> list[Resolution]:
+    """A name that several files define means the one in a file the note names by path, if that is one
+    file, or the one it meant before the others appeared; otherwise it is ambiguous. (Binding every match
+    asked about each of them, and 81% of those questions ended in an ack.)"""
+    named = {c.path for r in rs if r.mention.kind == PATH and r.status == RESOLVED for c in r.candidates}
+    out = []
+    for r in rs:
+        if r.status in (SUPERSET, CONSTANT_ONLY) and len({c.path for c in r.candidates}) > 1:
+            own = ()
+            for files in (named if r.mention.kind != PATH else set(), before.get(r.mention.raw, set())):
+                if len({c.path for c in own}) != 1:
+                    own = tuple(c for c in r.candidates if c.path in files)
+            if len({c.path for c in own}) == 1:
+                status = r.status if r.status == CONSTANT_ONLY else RESOLVED if len({c.drift_target for c in own}) == 1 else SUPERSET
+                r = Resolution(r.mention, status, own, r.rule + ":one-file")
+            else:
+                r = Resolution(r.mention, AMBIGUOUS, r.candidates, r.rule)
+        out.append(r)
+    return out
+
+
+def _resolve_note(note_path: str, note_text: str, idx: SymbolIndex, ms: list[Mention]) -> list[Resolution]:
     hints = module_hints(note_path, note_text)
     first = [resolve(m, idx, hints) for m in ms]
     lang = note_language(idx, hints, first)

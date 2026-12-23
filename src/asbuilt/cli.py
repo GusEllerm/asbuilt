@@ -68,12 +68,20 @@ def cmd_stamp(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ack(args: argparse.Namespace) -> int:
+    from . import ack, stamp as stp, stamps as st
+    try:
+        return ack.run(Path(args.repo), args.vault, ack.groups(args.steps or []), by=args.by)
+    except (ack.AckError, stp.StampError, st.Busy) as e:
+        print(f"asbuilt ack: {e}", file=sys.stderr)
+        return 2
+
+
 def cmd_rebind(args: argparse.Namespace) -> int:
-    from . import stamp as stp, __version__
-    from . import affected as af
+    from . import affected as af, stamp as stp, stamps as st, __version__
     try:
         r = stp.rebind(Path(args.repo), args.vault, reason=args.reason or f"rebind: asbuilt {__version__} binding rules")
-    except (stp.StampError, af.CannotVerify) as e:
+    except (stp.StampError, af.CannotVerify, st.Busy) as e:
         print(f"asbuilt rebind: {e}", file=sys.stderr)
         return 2
     print(f"rebound {len(r.done)} notes; {r.unchanged} already bind what they should"
@@ -81,8 +89,11 @@ def cmd_rebind(args: argparse.Namespace) -> int:
     if r.changed:
         print(f"{len(r.changed)} left as they are, because code they name changed and nobody has reconciled them "
               "(`asbuilt check <note>`): " + ", ".join(r.changed))
+    if r.ambiguous:
+        print(f"{sum(r.ambiguous.values())} names in {len(r.ambiguous)} notes are defined in several files, so nothing checks them; "
+              "`asbuilt coverage` lists them, with what to write")
     if r.done:
-        print("Then: git add drift.lock", f"{args.vault}/.asbuilt/stamps.jsonl", "&& git commit")
+        print("Then: git add drift.lock", st.stamps_rel(args.repo, args.vault), "&& git commit")
     return 0
 
 
@@ -182,6 +193,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--file-anchors", action="store_true", help="also bind bare module mentions to whole files")
     s.set_defaults(fn=cmd_stamp)
 
+    s = sub.add_parser("ack", usage="asbuilt ack [-h] [--repo REPO] [--vault VAULT] [--by BY] [NOTE ... -m WHY] ...",
+                       help="say that notes are still right, and why; without notes: ack what can't have made one wrong, list the rest")
+    _common(s)
+    step = lambda kind: lambda value: (kind, value)
+    s.add_argument("--note", dest="steps", action="append", type=step("note"), help=argparse.SUPPRESS)
+    s.add_argument("-m", "--reason", dest="steps", action="append", type=step("why"), metavar="WHY",
+                   help="why the notes named since the last -m are still right")
+    s.add_argument("--by", default="human")
+    s.set_defaults(fn=cmd_ack)
+
     s = sub.add_parser("rebind", help="re-stamp every unedited note under the current binding rules (after an upgrade)")
     _common(s)
     s.add_argument("--reason", help="recorded on each ack (default: 'rebind: asbuilt <version> binding rules')")
@@ -240,6 +261,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--shared", action="store_true", help="write .claude/settings.json (project) instead of settings.local.json")
     s.add_argument("--read-gate", action="store_true", help="also install the read-time gate (Tier 2, opt-in)")
     s.add_argument("--bypass-log", action="store_true", help="also log reads that bypass the gate (measurement only)")
+    s.add_argument("--gate", choices=["commit", "branch"], help="ask at every commit (the default), or once per branch: "
+                   "feature-branch commits only list the notes that wait, and CI's `asbuilt verify` stops the merge")
     s.add_argument("--no-agents-block", action="store_true", help="don't append the instruction block to AGENTS.md/CLAUDE.md")
     s.add_argument("--dry-run", action="store_true", help="list what would be written or set, and change nothing")
     s.set_defaults(fn=cmd_install)
@@ -265,6 +288,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--from-run", help="reuse: the earlier run directory to carry verdicts from")
     s.set_defaults(fn=cmd_grade)
 
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["ack"]:
+        from . import ack
+        argv = ["ack", *ack.argv(argv[1:])]
     args = ap.parse_args(argv)
     from .config import ConfigError
     try:
@@ -360,7 +387,7 @@ def cmd_install(args: argparse.Namespace) -> int:
     from . import install, stamps as st
     repo = Path(args.repo).resolve()
     w = install.Writer(repo, args.dry_run)
-    install.install_config(repo, args.vault, w=w)
+    install.install_config(repo, args.vault, w=w, gate=args.gate)
     install.install_git(repo, w)
     install.install_gitguardian(repo, args.vault, w=w)
     if not args.no_claude:

@@ -156,7 +156,11 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
                 findings.append(Finding(target, path, binding.qualnames[0] if binding.qualnames else target,
                                         "anchor-missing", None, None, lines, None, code))
             continue
-        if current_text is not None and _parsed(path) and not astdiff.parses(current_text, path=path):
+        by_key = "#" not in target and _by_key(path, stamp.mentions.get(target, []), cfg)
+        if by_key and not binding.members:
+            continue  # the bare path of a JSON or TOML file: it is there, and that is the claim
+        if current_text is not None and _parsed(path) and (binding.members or not configkeys.keyed(path)) \
+                and not astdiff.parses(current_text, path=path):
             # Mid-edit file: fail closed rather than report every symbol as removed.
             state = _worse(state, UNKNOWN)
             if f"parse-error: {path}" not in reasons:
@@ -170,6 +174,8 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
         if binding.members and current_text is not None:
             changed_members = [q for q, h in binding.members.items()
                                if not astdiff.member_matches(h, current_text, q, path=path)]
+        if by_key and not changed_members:
+            continue  # another key changed
         if a["result"] != "fresh" or target in odd or deco_now != binding.deco or changed_members:
             if binding.members and not changed_members:
                 refined.append(target)
@@ -197,7 +203,13 @@ def _look(repo: Path, target: str) -> dict:
 
 
 def _parsed(path: str) -> bool:
-    return path.endswith(".py") or ts.is_ts(path) or configkeys.is_config(path)
+    return path.endswith(".py") or ts.is_ts(path) or configkeys.keyed(path)
+
+
+def _by_key(path: str, raws: list[list], cfg: dict) -> bool:
+    """Whether this whole-file binding stands for the keys the note names, plus the claim that the file is
+    there (P42). Read from the note's own words, so it holds for stamps made before the rule."""
+    return configkeys.keyed(path) and cfg.get("path_anchors") != "file" and not any(raw.endswith("#*") for raw, _ in raws)
 
 
 def _find_move(repo: Path, target: str, binding: st.Binding, idx) -> str | None:
@@ -270,6 +282,10 @@ def mechanically_benign(r: Report) -> bool:
     return r.state == CHANGED and bool(r.findings) and all(f.kind in MECHANICAL_KINDS for f in r.findings)
 
 
+def mechanical_reason(r: Report) -> str:
+    return "mechanical: " + ", ".join(sorted({f.kind for f in r.findings}))
+
+
 def _worse(a: str, b: str) -> str:
     order = {FRESH: 0, UNKNOWN: 1, CHANGED: 2, BROKEN: 3}
     return a if order[a] >= order[b] else b
@@ -286,6 +302,8 @@ def _findings_for(repo: Path, doc: str, target: str, binding: st.Binding, text: 
     was_src = gitx.blob_at(git_repo, base, path) if base else None
     lines = _note_lines(text, stamp.mentions.get(target, []))
     quals = binding.qualnames or ([target.split("#", 1)[1]] if "#" in target else [])
+    if "#" not in target and _by_key(path, stamp.mentions.get(target, []), config.load(git_repo)):
+        quals = [q for q in quals if q]
     sx = lambda src, q: astdiff.symbol_source(src or "", q, path=path)
     out: list[Finding] = []
     if not quals or quals == [""]:  # whole-file anchor with nothing specific mentioned

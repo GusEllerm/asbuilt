@@ -24,7 +24,7 @@ SIGNATURE, DECORATOR, BODY, COMMENT_ONLY, UNCHANGED, REMOVED, ADDED, UNPARSEABLE
 def _lang(path: str | None) -> str:
     if path and ts.is_ts(path):
         return "ts"
-    if path and configkeys.is_config(path):
+    if path and configkeys.keyed(path):
         return "config"
     return "py"
 
@@ -44,7 +44,7 @@ def parses(source: str | None, *, path: str | None = None) -> bool:
     if lang == "ts":
         return ts.parses(path, source)
     if lang == "config":
-        return configkeys.parses(source)
+        return configkeys.parses(source, path)
     return source is not None and _tree(source) is not None
 
 
@@ -78,7 +78,7 @@ def symbol_source(source: str, qualname: str, *, path: str | None = None) -> str
     if lang == "ts":
         return ts.symbol_source(path, source, qualname)
     if lang == "config":
-        return configkeys.symbol_source(source, qualname)
+        return configkeys.symbol_source(source, qualname, path)
     tree = _tree(source)
     node = _find(tree, qualname) if tree else None
     if node is None:
@@ -235,7 +235,7 @@ def _classify_other(old_source: str | None, new_source: str | None, qualname: st
     if old == new:
         return Change(UNCHANGED, old, new)
     if _lang(path) == "config":
-        same = configkeys.member_hash(old_source, qualname) == configkeys.member_hash(new_source, qualname)
+        same = configkeys.member_hash(old_source, qualname, path) == configkeys.member_hash(new_source, qualname, path)
         return Change(COMMENT_ONLY if same else BODY, old, new)
     if ts.signature_hash(path, old_source, qualname) != ts.signature_hash(path, new_source, qualname):
         return Change(SIGNATURE, old, new)
@@ -259,7 +259,7 @@ def member_hash(source: str | None, qualname: str, *, path: str | None = None) -
         h = ts.member_hash(path, source, qualname)
         return TS + h if h else None
     if lang == "config":
-        h = configkeys.member_hash(source, qualname)
+        h = configkeys.member_hash(source, qualname, path)
         return JSON + h if h else None
     h = _py_member_hash(source, qualname)
     return PY + h if h else None

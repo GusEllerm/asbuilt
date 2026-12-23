@@ -61,7 +61,7 @@ def test_the_gate_sees_a_renamed_file(ts_repo, monkeypatch, capsys):
     monkeypatch.chdir(ts_repo)
     assert pre_commit.main() == 1  # the note names `@/components/Footer`, which is gone
     out = capsys.readouterr().out
-    assert "asbuilt stamp Modules/components.md --ack" in out  # a command that works as printed
+    assert "asbuilt ack Modules/components.md -m" in out  # a command that works as printed
 
 
 @needs_drift

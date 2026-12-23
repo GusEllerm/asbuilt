@@ -12,7 +12,8 @@ from asbuilt import check as ck, cli, config, drift_io, githook, install, stamp 
 from asbuilt.hooks import pre_commit
 
 pytestmark = pytest.mark.skipif(shutil.which("drift") is None, reason="drift is not installed")
-STAMPS = "docs/vault/.asbuilt/stamps.jsonl"
+V = "docs/vault"
+STAMPS = f"{V}/.asbuilt/stamps.jsonl"
 
 
 def _git(repo, *a):
@@ -141,8 +142,9 @@ def test_a_merge_of_two_edits_of_one_note_keeps_it_checked(repo, capsys):
     _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
     capsys.readouterr()
     _commit(repo, blocked=True)
-    assert "asbuilt stamp A.md\n" in capsys.readouterr().out  # an update: an ack would be refused
-    assert cli.main(["stamp", "A.md"]) == 0
+    assert "asbuilt ack A.md -m" in capsys.readouterr().out
+    assert cli.main(["ack", "A.md", "-m", "both edits hold"]) == 0
+    assert st.load(repo / "docs/vault").latest("A.md").verdict == st.UPDATE  # the first stamp of this text
     _commit(repo)
     assert _state(repo).state == ck.FRESH
 

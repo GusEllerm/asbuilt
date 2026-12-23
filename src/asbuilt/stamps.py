@@ -52,6 +52,14 @@ class Stamp:
     dangling: list[str] = field(default_factory=list)  # code-like mentions that resolve to nothing in src
     snapshot: bool = False  # P25: a dated record; binds nothing, never blocks
 
+    def meant(self) -> dict[str, set[str]]:
+        """Mention → the files it was bound to."""
+        out: dict[str, set[str]] = {}
+        for target, raws in self.mentions.items():
+            for raw, _line in raws:
+                out.setdefault(raw, set()).add(target.split("#", 1)[0])
+        return out
+
     def to_json(self) -> str:
         """Stamp format v2. Every fingerprint carries a type tag (`drift:`, `ast:`) and members are
         stored as [qualname, fingerprint] pairs, never as a `"name": "<hex>"` mapping: a documented

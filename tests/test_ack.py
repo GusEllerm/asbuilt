@@ -1,0 +1,143 @@
+"""`asbuilt ack` (P45) and the gate that asks once per branch (P46)."""
+
+import json
+import shutil
+import subprocess
+
+import pytest
+
+from asbuilt import ack, check as ck, cli, drift_io, gitx, stamps as st
+from asbuilt.hooks import pre_commit
+from test_records import V, _commit, _git, _state, _sub, _verify, repo  # noqa: F401  (a fixture)
+
+pytestmark = pytest.mark.skipif(shutil.which("drift") is None, reason="drift is not installed")
+
+
+def _staged(r):
+    return set(gitx.changed_files(r, cached=True))
+
+
+def _last(r, note):
+    return st.load(r / V).latest(note)
+
+
+def test_each_reason_covers_the_notes_before_it():
+    args = ack.argv(["A.md", "Design/B c.md", "-m", "one", "--by", "me", "C.md", "--reason", "two", "--", "-odd.md"])
+    assert args == ["--note=A.md", "--note=Design/B c.md", "-m", "one", "--by", "me", "--note=C.md", "--reason", "two", "--note=-odd.md"]
+    steps = [("note", "a"), ("note", "b"), ("why", "x"), ("note", "c"), ("why", "y")]
+    assert ack.groups(steps) == [(["a", "b"], "x"), (["c"], "y")]
+
+
+@pytest.mark.parametrize("args", [["A.md"], ["-m", "why"], ["A.md", "-m", "<why>"], ["A.md", "-m", " "], ["A.md", "-m", "x", "B.md"], ["Nope.md", "-m", "x"]])
+def test_an_ack_says_which_note_and_why(repo, args, capsys):
+    before = (repo / V / ".asbuilt/stamps.jsonl").read_text()
+    assert cli.main(["ack", *args]) == 2 and "asbuilt ack:" in capsys.readouterr().err
+    assert (repo / V / ".asbuilt/stamps.jsonl").read_text() == before
+
+
+def test_one_command_after_a_blocked_commit(repo, capsys):
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _sub(repo, "src/pkg/a.py", "return y", "return y + 1")
+    _commit(repo, blocked=True)
+    assert 'asbuilt ack A.md B.md -m "<why>"' in capsys.readouterr().out
+    assert cli.main(["ack", "A.md", "-m", "still adds nothing", "docs/vault/B.md", "-m", "other"]) == 0
+    assert (_last(repo, "A.md").reason, _last(repo, "B.md").reason) == ("still adds nothing", "other")
+    assert pre_commit.main() == 0  # nothing left to `git add`
+    _git(repo, "commit", "-qm", "x")
+    assert _verify() == 0 and not gitx.changed_files(repo)
+    assert cli.main(["ack", "A.md", "-m", "again"]) == 0 and "nothing to ack" in capsys.readouterr().out
+    assert not _staged(repo)
+
+
+def test_an_ack_covers_the_staged_code_if_any_is_staged(repo):
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _git(repo, "add", "-A")
+    _sub(repo, "src/pkg/a.py", "return x + 1", "return x + 2")
+    assert cli.main(["ack", "A.md", "-m", "fine"]) == 0
+    assert pre_commit.main() == 0
+    _git(repo, "commit", "-qm", "x")
+    _commit(repo, blocked=True)  # the second change was never looked at
+
+
+def test_an_ack_with_nothing_staged_covers_the_files_here(repo):
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    assert cli.main(["ack", "A.md", "-m", "fine"]) == 0
+    assert _staged(repo) == {"drift.lock", f"{V}/.asbuilt/stamps.jsonl"}
+    _commit(repo)
+
+
+def test_an_ack_keeps_one_that_was_not_staged(repo):
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _sub(repo, "src/pkg/a.py", "return y", "return y + 1")
+    assert cli.main(["stamp", "B.md", "--ack", "--reason", "by hand"]) == 0
+    _git(repo, "add", "src")
+    assert cli.main(["ack", "A.md", "-m", "fine"]) == 0
+    assert _last(repo, "B.md").reason == "by hand" and pre_commit.main() == 0
+
+
+def test_without_notes_it_acks_the_harmless_and_lists_the_rest(repo, capsys):
+    _sub(repo, "src/pkg/a.py", "# c1", "# another comment")
+    _sub(repo, "src/pkg/a.py", "return y", "return y + 1")
+    assert cli.main(["ack"]) == 1
+    out = capsys.readouterr().out
+    assert "nothing they say changed: A.md" in out and 'asbuilt ack B.md -m "<why>"' in out
+    assert _last(repo, "A.md").reason == "mechanical: comment-only" or _last(repo, "A.md").reason.startswith("mechanical: ")
+    assert cli.main(["ack", "B.md", "-m", "fine"]) == 0
+    assert cli.main(["ack"]) == 0 and "every note is reconciled" in capsys.readouterr().out
+
+
+# --- once per branch
+
+@pytest.fixture
+def per_branch(repo):
+    assert cli.main(["init", "--vault", V, "--no-claude", "--gate", "branch"]) == 0
+    assert json.loads((repo / ".asbuilt/config.json").read_text())["gate"] == "branch"
+    _git(repo, "config", "core.hooksPath", "/dev/null")  # these tests call the gate themselves
+    _commit(repo)
+    _git(repo, "checkout", "-qb", "feature")
+    return repo
+
+
+def test_a_branch_is_asked_once(per_branch, capsys):
+    repo = per_branch
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _commit(repo)
+    out = capsys.readouterr().out
+    assert "1 note to reconcile before this branch merges" in out and "A.md" in out
+    _sub(repo, "src/pkg/a.py", "return x + 1", "return x + 2")
+    _commit(repo)
+    assert _verify() == 1  # CI stops the merge
+    capsys.readouterr()
+    assert cli.main(["ack"]) == 1 and "CHANGED  A.md" in capsys.readouterr().out
+    assert cli.main(["ack", "A.md", "-m", "fine"]) == 0
+    _commit(repo)
+    assert _verify() == 0
+
+
+def test_a_branch_still_stamps_the_notes_it_edits(per_branch):
+    _sub(per_branch, "src/pkg/a.py", "return x", "return x + 1")
+    _sub(per_branch, f"{V}/A.md", "Uses", "Now uses")
+    _commit(per_branch)
+    assert _state(per_branch).state == ck.FRESH
+
+
+@pytest.mark.parametrize("where", [("checkout", "-q", "main"), ("checkout", "-q", "--detach")])
+def test_the_default_branch_and_no_branch_ask_at_every_commit(per_branch, where):
+    _git(per_branch, *where)
+    _sub(per_branch, "src/pkg/a.py", "return x", "return x + 1")
+    _commit(per_branch, blocked=True)
+
+
+def test_the_remote_says_which_branch_is_the_default(per_branch):
+    _git(per_branch, "update-ref", "refs/remotes/origin/feature", "HEAD")
+    _git(per_branch, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/feature")
+    assert gitx.default_branches(per_branch) == {"feature"}
+    _sub(per_branch, "src/pkg/a.py", "return x", "return x + 1")
+    _commit(per_branch, blocked=True)
+
+
+def test_an_unknown_gate_setting_blocks(per_branch, capsys):
+    _sub(per_branch, ".asbuilt/config.json", '"branch"', '"brnch"')
+    _sub(per_branch, "src/pkg/a.py", "return x", "return x + 1")
+    _commit(per_branch, blocked=True)
+    assert "brnch" in capsys.readouterr().out
