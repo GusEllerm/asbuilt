@@ -31,8 +31,8 @@ def _main() -> int:
         if not lines:
             return 0
         body = "\n".join(lines[:20]) + ("\n…" if len(lines) > 20 else "")
-        emit(EVENT, "asbuilt heads-up: your code changes touch these notes; the pre-commit gate will "
-                    "require each to be updated or acked (asbuilt stamp <note> [--ack --reason …]):\n" + body)
+        emit(EVENT, "asbuilt heads-up: your code changes touch these notes. The commit will ask about each: edit it if "
+                    "it is now wrong, or `asbuilt ack <note> ... -m \"<why>\"` if it is still right:\n" + body)
         return 0
     except Exception as e:
         emit(EVENT, UNKNOWN_CONTEXT.format(why=f"{type(e).__name__}: {e}"[:200]))

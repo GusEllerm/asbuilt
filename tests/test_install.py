@@ -222,3 +222,23 @@ def test_a_new_vault_has_no_dangling_names(tmp_path):
     scaffold.new_vault(repo, "docs/vault")
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
     assert [r.note for r in cov.coverage(repo, "docs/vault") if r.dangling] == []
+
+
+def test_this_machines_settings_stay_out_of_git(tmp_path, monkeypatch):
+    """They hold the path of the user's home. Claude Code has git ignore the file when it makes it; `init` made
+    it in a repository where nothing did, one `git add -A` away from being published."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "none"))  # where git looks for a global ignore file
+    git = lambda *a: subprocess.run(["git", "-C", str(tmp_path / "r"), *a], check=True, capture_output=True, text=True).stdout
+    (tmp_path / "r").mkdir()
+    git("init", "-q")
+    (tmp_path / "r/.gitignore").write_text("dist/")
+    for _ in range(2):
+        install.install_claude(tmp_path / "r")
+    assert (tmp_path / "r/.gitignore").read_text() == "dist/\n.claude/settings.local.json\n"
+    git("add", "-A")
+    assert "settings.local.json" not in git("ls-files")
+    git("add", "-f", ".claude/settings.local.json")  # a project that shares it on purpose
+    (tmp_path / "r/.gitignore").write_text("dist/\n")
+    install.install_claude(tmp_path / "r")
+    assert (tmp_path / "r/.gitignore").read_text() == "dist/\n"

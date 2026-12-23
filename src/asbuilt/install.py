@@ -118,7 +118,20 @@ def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False,
         if not hooks:
             del cfg["hooks"]
         w.write(files[is_shared], json.dumps(cfg, indent=2) + "\n")
+        if not is_shared and mine:
+            _ignore_local(repo, w)
     return files["stop" in project]
+
+
+def _ignore_local(repo: Path, w: Writer) -> None:
+    """Keep settings.local.json out of git: it holds paths on this machine, and the next thing anybody types
+    is `git add -A`. Claude Code ignores the file for the user when it makes it, and here it didn't."""
+    rel = ".claude/settings.local.json"
+    if any(subprocess.run(["git", "-C", str(repo), *q, rel], capture_output=True).returncode == 0
+           for q in (["check-ignore", "-q"], ["ls-files", "--error-unmatch"])):
+        return
+    text = w.read(repo / ".gitignore") or ""
+    w.write(repo / ".gitignore", text + ("" if not text or text.endswith("\n") else "\n") + f"{rel}\n")
 
 
 def install_git(repo: Path, w: Writer | None = None) -> Path:
