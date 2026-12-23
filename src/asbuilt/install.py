@@ -163,6 +163,10 @@ def install_attributes(folder: Path, w: Writer) -> None:
     w.write(p, text + ATTRIBUTES)
 
 
+# Lines that install or pin the old package (`uv tool install livedocs`, `livedocs==0.2.2`), comments aside.
+_INSTALLS_OLD = (r"^[^#]*((install|uvx|pipx|--from|--with|add)[ =][^#]*livedocs|(^|[^A-Za-z0-9_./-])livedocs *(==|~=|[<>!]=?|@ ))")
+
+
 def move_old_folders(repo: Path, vault_rel: str, w: Writer) -> None:
     """A project set up when the tool was called livedocs: move its two folders, and name the files that
     still point into them. Nothing else has to change; the old command, notes and settings keep working."""
@@ -180,6 +184,11 @@ def move_old_folders(repo: Path, vault_rel: str, w: Writer) -> None:
                           capture_output=True, text=True).stdout.split("\n")
     if any(hits):
         w.say(f"CHECK these files: they mention {names.OLD_FOLDER}/, which is now {names.FOLDER}/: " + ", ".join(filter(None, hits)))
+    pins = subprocess.run(["git", "-C", str(repo), "grep", "-lE", _INSTALLS_OLD, "--", ".", ":!*.md", ":!.githooks", ":!.claude"],
+                          capture_output=True, text=True).stdout.split()
+    if pins:
+        w.say(f"CHECK these files: they install or pin {names.OLD_TOOL}, which can't read this project once it has moved; "
+              f"they need {names.TOOL} in the same commit: " + ", ".join(pins))
 
 
 def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] = (), w: Writer | None = None,
@@ -252,6 +261,10 @@ def _update_block(text: str, vault_rel: str) -> tuple[str, bool]:
     return text[:m.start()] + "## Live documentation (asbuilt)\n" + body.replace("livedocs", "asbuilt") + text[end:], ours
 
 
+_NEW_COMMANDS = ("New since 0.4: `asbuilt brief` at the start of a session, and `asbuilt ack <note> ... -m \"<why>\"` for a note "
+                 "that is still right")
+
+
 def install_agents_block(repo: Path, vault_rel: str, extra: str = "", w: Writer | None = None) -> Path | None:
     """The instruction block, in AGENTS.md or else CLAUDE.md, if one exists (channel 3)."""
     w = w or Writer(repo)
@@ -263,11 +276,13 @@ def install_agents_block(repo: Path, vault_rel: str, extra: str = "", w: Writer 
         if _BLOCK_HEADING.search(text):
             new, ours = _update_block(text, vault_rel)
             w.write(p, new)
-            if not ours:
-                w.say(f"keep the wording of {name}'s section on live documentation: it was edited here. New since: `asbuilt brief` "
-                      "at the start of a session, `asbuilt ack <note> ... -m \"<why>\"` for a note that is still right")
+            if not ours and "asbuilt brief" not in new:
+                w.say(f"keep the wording of {name}'s section on live documentation: it was edited here. {_NEW_COMMANDS}")
         elif "asbuilt" not in text and "livedocs" not in text:
             w.write(p, text.rstrip("\n") + "\n" + AGENTS_BLOCK.format(vault=vault_rel) + extra)
+        elif "asbuilt brief" not in text:
+            old = " The commands it names as `livedocs` are now `asbuilt`." if "livedocs" in text else ""
+            w.say(f"keep {name}: it describes this tool in its own words.{old} {_NEW_COMMANDS}")
         return p
     return None
 

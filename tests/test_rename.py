@@ -172,3 +172,15 @@ def test_a_new_vault_uses_only_the_new_name(tmp_path):
     texts = {p.relative_to(tmp_path).as_posix(): p.read_text() for p in tmp_path.rglob("*")
              if p.is_file() and ".git/" not in p.relative_to(tmp_path).as_posix()}
     assert [n for n, t in texts.items() if "livedocs" in n + t.lower()] == []
+
+
+def test_init_names_the_files_that_install_the_old_package(old_repo, capsys):
+    """Found moving an adopter: its lock file kept the old tool, which reads a moved project as having no stamps."""
+    for name, text in {"requirements-dev.lock": "livedocs==0.2.2 \\\n    --hash=x\n", "ci.yml": "- run: uv tool install --python 3.13 livedocs\n",
+                       "pyproject.toml": 'dev = ["livedocs>=0.2,<0.3"]\n', "Makefile": "check:\n\tlivedocs verify\n",
+                       "notes.txt": "# to install it, run: uv tool install livedocs\n"}.items():
+        (old_repo / name).write_text(text)
+    _commit(old_repo, "ci")
+    assert cli.main(["init", "--vault", "vault", "--repo", str(old_repo), "--dry-run"]) == 0
+    line = next(l for l in capsys.readouterr().out.splitlines() if "install or pin livedocs" in l)
+    assert line.endswith(": ci.yml, pyproject.toml, requirements-dev.lock")

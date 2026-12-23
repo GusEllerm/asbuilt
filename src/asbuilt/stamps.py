@@ -51,6 +51,7 @@ class Stamp:
     reason: str = ""
     dangling: list[str] = field(default_factory=list)  # code-like mentions that resolve to nothing in src
     snapshot: bool = False  # P25: a dated record; binds nothing, never blocks
+    acks: int = 0  # times someone has said this text is still right, instead of editing it
 
     def meant(self) -> dict[str, set[str]]:
         """Mention → the files it was bound to."""
@@ -67,6 +68,8 @@ class Stamp:
         access token (GitGuardian flagged exactly that on a user's repo, 2026-09-28)."""
         d = asdict(self)
         d["bindings"] = {t: _binding_out(b) for t, b in self.bindings.items()}
+        if not self.acks:
+            del d["acks"]
         return json.dumps({"v": 2, **d}, separators=(",", ":"))
 
     @classmethod
@@ -226,15 +229,28 @@ def _write(p: Path, lines: list[bytes]) -> None:
         raise
 
 
+def acked(stamps: list[Stamp], text_hash: str) -> int:
+    """How often someone has acked this text (`stamps`: one note's, oldest first). Mechanical acks and
+    `rebind` don't count: nobody looked."""
+    n = 0
+    for s in stamps:
+        if s.note_hash == text_hash:
+            by_hand = s.verdict == ACK and not s.reason.startswith(("mechanical", "rebind"))
+            n = max(s.acks, n + by_hand)  # the count a stamp carries includes its own ack
+    return n
+
+
 def put(vault: str | Path, stamp: Stamp) -> None:
     """Record `stamp` in place of the note's earlier ones. Other notes' lines keep their place, and a new
     note goes in note order rather than at the end, so branches that stamp different notes rarely touch
     the same lines."""
     p = stamps_path(vault)
-    new = stamp.to_json().encode()
     with writing(vault):
         lines = _lines(p)
         notes = [_note_of(l) for l in lines]
+        earlier = sorted((Stamp.from_json(l) for l, n in zip(lines, notes) if n == stamp.note), key=lambda s: s.stamped)
+        stamp.acks = acked([*earlier, stamp], stamp.note_hash)
+        new = stamp.to_json().encode()
         at = next((i for i, n in enumerate(notes) if n == stamp.note), None)
         if at is None:
             at = next((i for i, n in enumerate(notes) if n > stamp.note), len(lines))
@@ -272,7 +288,7 @@ def compact(vault: str | Path, lock: dict[tuple[str, str], str], vault_rel: str)
                 now = vouched(ours, lock, f"{vault_rel}/{note}" if vault_rel else note)[0]
                 if now is not stamps[-1]:  # another stamp, or (after a merge) one put together from two
                     keep = [now, *(keep if any(now is s for s in ours) or stamps[-1] not in ours else ())]
-            out += [s.to_json().encode() for s in keep]
+            out += [replace(s, acks=acked(stamps, s.note_hash)).to_json().encode() for s in keep]
         if before:
             _write(stamps_path(vault), out)
     return before, len(out)

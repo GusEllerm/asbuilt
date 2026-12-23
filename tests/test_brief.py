@@ -5,9 +5,9 @@ import subprocess
 
 import pytest
 
-from asbuilt import brief as br, check as ck, cli, install, scaffold, stamps as st
+from asbuilt import brief as br, check as ck, cli, install, scaffold, stamp as stp, stamps as st
 from asbuilt.hooks import pre_commit
-from test_records import V, _commit, _git, _state, _sub, _verify, repo  # noqa: F401  (a fixture)
+from test_records import V, _ack, _commit, _git, _state, _sub, _verify, repo  # noqa: F401  (a fixture)
 
 pytestmark = pytest.mark.skipif(shutil.which("drift") is None, reason="drift is not installed")
 
@@ -98,6 +98,28 @@ def test_a_brief_flags_a_note_whose_code_changed(shop, capsys):
     out = capsys.readouterr().out
     assert "CHANGED  A.md (body)" in _part(out, "Which notes to trust") and "**CHANGED**" in _part(out, "Read next")
     assert "1 file uncommitted: src/pkg/a.py" in out
+
+
+def test_a_brief_names_notes_acked_again_and_again(shop):
+    for i in range(br.MANY_ACKS):
+        assert "since anyone edited them" not in br.brief(shop, V)
+        _sub(shop, "src/pkg/a.py", "return x", "return x + 1")
+        _ack(shop, "A.md")
+        _ack(shop, "Design/Carts.md")
+        _sub(shop, "src/pkg/a.py", "# c1", "# c1!")  # and one the gate acks by itself, which doesn't count
+        _commit(shop)
+    assert "general claims with care: Design/Carts.md (5), A.md (5)" in _part(br.brief(shop, V), "Which notes to trust")
+    stp.compact(shop, V)
+    assert st.load(shop / V).latest("A.md").acks == 5
+    _write(shop, "A.md", "# A\n\nNow uses `foo()` well.\n")
+    _commit(shop)
+    assert st.load(shop / V).latest("A.md").acks == 0
+
+
+def test_acks_recorded_before_the_count_was_kept(shop):
+    hand, auto = (st.Stamp("A.md", "h", {}, {}, [], "t", "me", st.ACK, reason=r) for r in ("still right", "mechanical: moved"))
+    other = st.Stamp("A.md", "older text", {}, {}, [], "t", "me", st.ACK, reason="fine")
+    assert st.acked([other, hand, auto, other, hand], "h") == 2 and '"acks"' not in hand.to_json()
 
 
 def test_a_brief_finds_the_newer_log_on_another_branch(shop):
@@ -233,3 +255,16 @@ def test_an_upgrade_keeps_instructions_somebody_rewrote(tmp_path):
     install.install_agents_block(tmp_path, "docs/vault", w=w)
     assert "stops\nany commit" in p.read_text() and "`asbuilt affected`" in p.read_text()
     assert any("asbuilt brief" in l for l in w.log)
+
+
+def test_an_upgrade_says_what_is_new_where_a_project_wrote_its_own_section(tmp_path):
+    p = tmp_path / "CLAUDE.md"
+    p.write_text("# Mine\n\n`livedocs stamp` the notes you change.\n")
+    w = install.Writer(tmp_path)
+    install.install_agents_block(tmp_path, "docs/vault", w=w)
+    assert p.read_text() == "# Mine\n\n`livedocs stamp` the notes you change.\n"
+    assert any("`livedocs` are now `asbuilt`" in l and "asbuilt brief" in l for l in w.log)
+    p.write_text("# Mine\n\nRun `asbuilt brief` first.\n")
+    w = install.Writer(tmp_path)
+    install.install_agents_block(tmp_path, "docs/vault", w=w)
+    assert not w.log

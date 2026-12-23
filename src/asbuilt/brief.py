@@ -24,6 +24,7 @@ from .mentions import frontmatter_end
 
 HOMES = ("home", "start here", "index", "readme", "status")
 HOME_MAX_WORDS = 2000  # longer, and a fresh agent spends its first call on history; three adopters' were at 4,000-6,000
+MANY_ACKS = 5  # rare (7 notes of 572 in five vaults), and what a fresh reader of one found out of date
 STATUS = re.compile(r"\bstatus\b|where (things|we) (are|stand)", re.I)
 READING = re.compile(r"\breading order\b|\bread (first|next)\b|start here", re.I)
 OPEN = re.compile(r"\b(open|proposed|awaiting|undecided|questions?|should (be )?review(ed)?)\b", re.I)
@@ -315,6 +316,12 @@ class Brief:
         lines += [f"  - {l}" for l in af.summary_lines(bad)[:8]] + ([f"  - … and {len(bad) - 8} more (`asbuilt verify`)"] if len(bad) > 8 else [])
         if edited:
             lines.append(f"- Edited since they were last checked: {cut(', '.join(edited), 200)}")
+        said = st.load(self.vault)
+        often = sorted(((n, r.note) for r in reports if r.state != ck.SNAPSHOT and r.note in self.notes
+                        and (n := st.acked(said.for_note(r.note), st.note_hash(self.notes[r.note].text))) >= MANY_ACKS), reverse=True)
+        if often:
+            lines.append(f"- Acked {MANY_ACKS} times or more since anyone edited them, so read their general claims with care: "
+                         + ", ".join(f"{note} ({n})" for n, note in often[:6]))
         rest = len(self.notes) - checked - dated
         lines.append(f"- {_n(dated, 'dated record')} of what was true then" + (f"; {rest} not bound to code, so nothing checks them." if rest > 0 else "."))
         self.say("Which notes to trust", lines)
