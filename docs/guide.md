@@ -305,7 +305,12 @@ git add -A && git commit
 
 ### Coming from livedocs
 
-`asbuilt` is `livedocs` under a new name. Swap the tool, then move each project when it suits you:
+`asbuilt` is `livedocs` under a new name. Swap the tool, then move each project when it suits you.
+
+**First update whatever still runs livedocs 0.2.2 or older** on the same projects: a CI job that pins it, a project's own
+virtual environment, another machine. Those versions crash on records that asbuilt has written, from the first commit after
+the swap. livedocs 0.2.3 reads them, so `livedocs==0.2.3` is enough until the project moves.
+
 
 ```sh
 uv tool uninstall livedocs && uv tool install asbuilt
@@ -317,7 +322,7 @@ asbuilt compact             # drops the superseded records that 0.2 kept; git ha
 git add -A && git commit
 ```
 
-Until then a project works as it is: `.livedocs/` folders, `livedocs: snapshot` notes, hooks and scripts that call `livedocs`
+Until you move it, a project works as it is: `.livedocs/` folders, `livedocs: snapshot` notes, hooks and scripts that call `livedocs`
 (the command is still there) and the old git settings are all still read. `init` moves the two folders, updates the text it
 wrote, and names any other file that points into `.livedocs/`. Move the project's CI in the same commit, because `livedocs`
 0.2 can't read a moved project.
