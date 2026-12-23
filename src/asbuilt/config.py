@@ -20,12 +20,17 @@ class ConfigError(ValueError):
 
 def load(repo: str | Path) -> dict:
     p = names.folder(repo) / "config.json"
-    if not p.exists():
-        return {}
+    return parse(p.read_text(encoding="utf-8"), p) if p.exists() else {}
+
+
+def parse(text: str, path: str | Path) -> dict:
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        cfg = json.loads(text)
     except json.JSONDecodeError as e:  # read as empty, it would switch the gate off without a word
-        raise ConfigError(f"{p} is not valid JSON ({e})") from e
+        raise ConfigError(f"{path} is not valid JSON ({e})") from e
+    if not isinstance(cfg, dict):
+        raise ConfigError(f"{path} has to be a JSON object, {{…}}")
+    return cfg
 
 
 def vault_path(repo: str | Path, vault: str) -> str:

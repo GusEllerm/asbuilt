@@ -190,8 +190,9 @@ asked about as usual.
 order.
 
 It needs no setup, and leaves out what it can't find. It looks for a `Home.md` (or `Start Here.md`) with a status and a
-reading order, a decision log, and a folder of session logs, which is what `new-vault` makes. Dates come from `git blame`, so
-a status nobody has touched for a month says so.
+reading order, a decision log, and a folder of session logs, which is what `new-vault` makes. Dates come from the
+decisions themselves or from `git blame`, so a status nobody has touched for a month says so. A shallow clone hasn't the
+history for that, and `brief` says so too.
 
 ## CI
 

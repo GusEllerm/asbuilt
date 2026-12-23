@@ -344,11 +344,12 @@ def main(argv: list[str] | None = None) -> int:
     from .config import ConfigError
     from .drift_io import DriftError
     from .stamps import Unreadable
+    from .writer import SetupError
     try:
         if hasattr(args, "vault") and args.cmd != "new-vault":
             _resolve(args)
         return args.fn(args)
-    except (ConfigError, DriftError, Unreadable) as e:
+    except (ConfigError, DriftError, Unreadable, SetupError) as e:
         print(f"asbuilt: {e}", file=sys.stderr)
         return 2
 
@@ -458,17 +459,22 @@ def _report(log: list[str], dry: bool) -> None:
 
 
 def cmd_install(args: argparse.Namespace) -> int:
-    from . import install, stamp as stp, stamps as st
+    from . import install, stamp as stp, stamps as st, writer
     repo = Path(args.repo).resolve()
-    w = install.Writer(repo, args.dry_run)
-    install.install_config(repo, args.vault, w=w, gate=args.gate)
-    install.install_git(repo, w)
-    install.install_gitguardian(repo, args.vault, w=w)
-    if not args.no_claude:
-        install.install_claude(repo, shared=args.shared, read_gate=args.read_gate, bypass_log=args.bypass_log, w=w)
-    if not args.no_agents_block and install.install_agents_block(repo, args.vault, w=w) is None:
-        w.say("skip the agents block: no AGENTS.md or CLAUDE.md here (add one, then run this again)")
-    _report(w.log, args.dry_run)
+    if not (repo / args.vault).is_dir():  # the config would point at nothing, and the gate would check nothing
+        raise writer.SetupError(f"there is no folder {args.vault} in {repo}. Name the folder your notes are in, "
+                                f"or make a new vault: asbuilt new-vault {args.vault}")
+
+    def steps(w: writer.Writer) -> None:
+        install.install_config(repo, args.vault, w=w, gate=args.gate)
+        install.install_git(repo, w)
+        install.install_gitguardian(repo, args.vault, w=w)
+        if not args.no_claude:
+            install.install_claude(repo, shared=args.shared, read_gate=args.read_gate, bypass_log=args.bypass_log, w=w)
+        if not args.no_agents_block and install.install_agents_block(repo, args.vault, w=w) is None:
+            w.say("skip the agents block: no AGENTS.md or CLAUDE.md here (add one, then run this again)")
+
+    _report(writer.carry_out(repo, steps, args.dry_run), args.dry_run)
     if args.dry_run:
         return 0
     if not install.check_drift():

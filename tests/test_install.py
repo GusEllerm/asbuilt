@@ -4,10 +4,14 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 from pathlib import Path
 
-from asbuilt import install
+import pytest
+
+from asbuilt import cli, config, githook, install
 
 BARE_PATH = "/usr/bin:/bin"
 
@@ -142,7 +146,6 @@ def _conf(repo: Path, key: str) -> str:
 
 
 def test_init_updates_its_own_text_inside_a_shared_hook(tmp_path):
-    from asbuilt import githook
     repo = _new_repo(tmp_path)
     hook = repo / ".githooks/pre-commit"
     hook.parent.mkdir()
@@ -242,3 +245,157 @@ def test_this_machines_settings_stay_out_of_git(tmp_path, monkeypatch):
     (tmp_path / "r/.gitignore").write_text("dist/\n")
     install.install_claude(tmp_path / "r")
     assert (tmp_path / "r/.gitignore").read_text() == "dist/\n"
+
+
+# --- a setup that stops changes nothing, and what it can't do it says (the review of 0.5) ---
+
+NEEDS_USER = pytest.mark.skipif(os.geteuid() == 0, reason="root can write to a read-only file")
+
+
+@pytest.fixture
+def project(tmp_path):
+    """A repository with a vault that was there first, as `init` finds it."""
+    r = _new_repo(tmp_path / "project")
+    (r / "vault").mkdir()
+    (r / "vault/A.md").write_text("# A\n")
+    (r / "AGENTS.md").write_text("# Rules\n")
+    return r
+
+
+def _tree(repo: Path) -> dict[str, bytes]:
+    return {p.relative_to(repo).as_posix(): p.read_bytes() for p in repo.rglob("*") if p.is_file()}
+
+
+def _cli(repo: Path, *a: str, vault: str = "vault") -> int:
+    return cli.main(["init", "--vault", vault, "--repo", str(repo), *a])
+
+
+def test_init_wants_a_vault_that_is_there(project, capsys):
+    """A mistyped name used to become the vault: from then on the gate and `verify` passed everything."""
+    assert _cli(project) == 0
+    before = _tree(project)
+    for dry in ((), ("--dry-run",)):
+        assert _cli(project, *dry, vault="valut") == 2
+        assert "no folder valut" in (err := capsys.readouterr().err) and "asbuilt new-vault valut" in err
+    assert _tree(project) == before and config.load(project)["vault"] == "vault"
+
+
+def test_init_says_that_it_changes_the_vault(project, capsys):
+    _cli(project)
+    (project / "notes").mkdir()
+    capsys.readouterr()
+    assert _cli(project, vault="notes") == 0
+    assert "change the vault from vault to notes: nothing checks the notes in vault any more" in capsys.readouterr().out
+    _cli(project, vault="notes")
+    assert "change the vault" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("obstacle, says", [
+    pytest.param(lambda r: (r / "AGENTS.md").chmod(0o444), "can't write AGENTS.md: it is read-only", marks=NEEDS_USER),
+    (lambda r: (r / ".githooks").write_text("x"), "can't write .githooks/pre-commit: .githooks is not a folder"),
+    (lambda r: ((r / ".asbuilt").mkdir(), (r / ".asbuilt/config.json").write_text('{"vault": "vault",}')), "config.json is not valid JSON"),
+    (lambda r: ((r / ".asbuilt").mkdir(), (r / ".asbuilt/config.json").write_text("[]")), "config.json has to be a JSON object"),
+    (lambda r: shutil.rmtree(r / ".git"), "has to be a git repository"),
+])
+def test_what_stops_init_stops_it_before_the_first_write(project, obstacle, says, capsys):
+    obstacle(project)
+    before = _tree(project)
+    for dry in (("--dry-run",), ()):
+        assert _cli(project, *dry) == 2
+        assert says in capsys.readouterr().err
+    assert _tree(project) == before
+
+
+def test_a_failure_nobody_could_foresee_says_what_was_done(project, capsys):
+    (project / ".git/config.lock").write_text("")  # another git at work
+    assert _cli(project) == 2
+    err = capsys.readouterr().err
+    assert "Done before that:" in err and "create .asbuilt/config.json" in err and "set git config" not in err
+    (project / ".git/config.lock").unlink()
+    assert _cli(project) == 0 and _conf(project, "core.hooksPath") == ".githooks"
+
+
+@pytest.mark.parametrize("text", ['{\n  // mine\n  "env": {}\n}\n', "[]\n", '{"hooks": {"Stop": "say done"}}\n'])
+def test_settings_init_cannot_read_are_left_and_the_rest_is_set_up(project, text, capsys):
+    p = project / ".claude/settings.json"
+    p.parent.mkdir()
+    p.write_text(text)
+    for dry in (("--dry-run",), ()):
+        assert _cli(project, *dry) == 0
+        assert "CHECK .claude/settings.json" in (out := capsys.readouterr().out) and "Claude Code hooks were left as they are" in out
+    assert p.read_text() == text and not (project / ".claude/settings.local.json").exists()
+    assert _conf(project, "core.hooksPath") == ".githooks" and "asbuilt brief" in (project / "AGENTS.md").read_text()
+
+
+def test_init_changes_only_its_own_lines_of_a_settings_file(project):
+    p = project / ".claude/settings.json"
+    p.parent.mkdir()
+    p.write_text('{\n\t"env": {\n\t\t"NAME": "café"\n\t},\n\t"hooks": null\n}\n')
+    _cli(project, "--shared")
+    text = p.read_text()
+    assert text.startswith('{\n\t"env": {\n\t\t"NAME": "café"\n\t},\n\t"hooks": {\n\t\t"Stop"') and "hook stop" in text
+
+
+def test_a_byte_that_is_not_utf_8_stays(project):
+    (project / "AGENTS.md").write_bytes(b"# R\xe8gles\n")
+    hook = project / ".githooks/pre-commit"
+    hook.parent.mkdir()
+    hook.write_bytes(b"#!/bin/sh\n# v\xe9rifier\n" + githook._EARLIER[0].encode())
+    assert _cli(project) == 0
+    assert (project / "AGENTS.md").read_bytes().startswith(b"# R\xe8gles\n\n## Live documentation (asbuilt)")
+    assert hook.read_bytes().startswith(b"#!/bin/sh\n# v\xe9rifier\n") and b"asbuilt" in hook.read_bytes()
+
+
+# --- hook managers: git runs what they generate, and the project's own hooks are in another file ---
+
+HUSKY = '#!/usr/bin/env sh\n. "$(dirname "$0")/h"\n'
+PRE_COMMIT_COM = "#!/usr/bin/env bash\n# File generated by pre-commit: https://pre-commit.com\nexec pre-commit hook-impl --hook-type=pre-commit\n"
+LEFTHOOK = '#!/bin/sh\ncall_lefthook()\n{\n  lefthook "$@"\n}\n\ncall_lefthook run "pre-commit" "$@"\n'
+
+
+def _hook_file(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    path.chmod(0o755)
+
+
+@pytest.mark.parametrize("hook, folder, text, file, line, setup", [
+    (".husky/_/pre-commit", ".husky/_", HUSKY, ".husky/pre-commit", githook.HOOK_LINE + "\n", "npx husky"),
+    (".git/hooks/pre-commit", "", PRE_COMMIT_COM, ".pre-commit-config.yaml", "repos:\n  - hooks: [{id: asbuilt-gate}]\n", "pre-commit install"),
+    (".git/hooks/pre-commit", "", LEFTHOOK, "lefthook.yml", "pre-commit:\n  jobs:\n    - run: asbuilt hook pre-commit\n", "lefthook install"),
+])
+def test_the_advice_names_the_file_a_hook_manager_reads(project, hook, folder, text, file, line, setup):
+    said = lambda: next(l for l in _init(project).log if "hook" in l and ("NOT ACTIVE" in l or "runs asbuilt" in l or l.startswith("CHECK")))
+    _hook_file(project / hook, text)
+    if folder:
+        subprocess.run(["git", "-C", str(project), "config", "core.hooksPath", folder], check=True)
+    assert "NOT ACTIVE" in said() and f"Add to {file} " in said() and _conf(project, "core.hooksPath") == folder
+    # after the line where the generated hook hands over, nothing runs (and the manager writes the file again)
+    if text is not LEFTHOOK:
+        _hook_file(project / hook, text + githook.HOOK_LINE + "\n")
+        assert "NOT ACTIVE" in said()
+        _hook_file(project / hook, text)
+    (project / file).parent.mkdir(exist_ok=True)
+    (project / file).write_text(line)
+    assert "its pre-commit hook runs asbuilt" in said()
+    # a clone where the manager isn't installed yet: its own command is what switches the gate on
+    (project / hook).unlink()
+    subprocess.run(["git", "-C", str(project), "config", "--unset", "core.hooksPath"])
+    assert "NOT ACTIVE in this clone" in said() and f"`{setup}`" in said() and _conf(project, "core.hooksPath") == ""
+
+
+def test_a_hook_manager_that_is_not_installed_here_is_not_switched_off_without_a_word(project):
+    (project / "lefthook.yml").write_text("pre-commit:\n  jobs:\n    - run: make lint\n")
+    log = "\n".join(_init(project).log)
+    assert _conf(project, "core.hooksPath") == ".githooks" and "CHECK lefthook.yml" in log and "lefthook install" in log
+
+
+def test_the_line_goes_where_a_hook_still_runs_it(project):
+    _hook_file(project / ".githooks/pre-commit", "#!/bin/sh\nexec make lint\n")
+    assert any("before any other command" in l and "NOT ACTIVE" in l for l in _init(project).log)
+
+
+def test_a_hook_that_runs_the_gate_from_gits_own_folder_is_active(project):
+    _hook_file(project / ".git/hooks/pre-commit", f"#!/bin/sh\n{githook.HOOK_LINE}\nmake lint\n")
+    log = "\n".join(_init(project).log)
+    assert "keep .git/hooks: its pre-commit hook runs asbuilt" in log and "NOT ACTIVE" not in log

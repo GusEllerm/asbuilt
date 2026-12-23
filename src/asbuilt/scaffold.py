@@ -16,6 +16,8 @@ from datetime import date
 from pathlib import Path
 
 from . import install
+from .brief import HOMES
+from .writer import Writer, carry_out
 
 HOME = """\
 # {name}
@@ -182,7 +184,10 @@ def new_vault(repo: Path, vault_rel: str, *, name: str | None = None, scaffold_m
               dry: bool = False) -> list[str]:
     """Create the vault and wire asbuilt in. Returns what was written or set (`dry`: what would be)."""
     repo = repo.resolve()
-    out = install.Writer(repo, dry)
+    return carry_out(repo, lambda w: _build(repo, vault_rel, name, scaffold_modules, w), dry)
+
+
+def _build(repo: Path, vault_rel: str, name: str | None, scaffold_modules: bool, out: Writer) -> None:
     vault = repo / vault_rel
     project = repo.name
     name = name or f"{project} vault"
@@ -193,7 +198,12 @@ def new_vault(repo: Path, vault_rel: str, *, name: str | None = None, scaffold_m
 
     for folder, blurb in FOLDERS.items():
         w(vault / folder / f"{folder}.md", FOLDER_NOTE.format(folder=folder, blurb=blurb))
-    w(vault / "Home.md", HOME.format(name=name, project=project, today=date.today().isoformat()))
+    there = {p.stem.lower(): p.name for p in vault.glob("*.md")}
+    home = next((there[h] for h in HOMES if h in there), "Home.md")
+    if home.lower() != "home.md":  # `asbuilt brief` would read the empty Home instead
+        out.say(f"keep {vault_rel}/{home} as the vault's front page, without a Home.md next to it")
+    else:
+        w(vault / home, HOME.format(name=name, project=project, today=date.today().isoformat()))
     w(vault / "Decision Log.md", DECISIONS)
     w(vault / "Templates" / "Module note.md", MODULE_TEMPLATE)
     w(vault / "Templates" / "Session log.md", SESSION_TEMPLATE)
@@ -237,6 +247,5 @@ def new_vault(repo: Path, vault_rel: str, *, name: str | None = None, scaffold_m
         out.write(repo / "AGENTS.md", AGENTS_HEADER)
         out.write(repo / "CLAUDE.md", CLAUDE_MD)
     install.install_agents_block(repo, vault_rel, w=out, extra=(
-        f"Write notes in `{vault_rel}/` (see `{vault_rel}/Home.md` for the layout); commit them and they are "
+        f"Write notes in `{vault_rel}/` (see `{vault_rel}/{home}` for the layout); commit them and they are "
         "stamped. Session logs go in `Sessions/` and are never checked.\n"))
-    return out.log

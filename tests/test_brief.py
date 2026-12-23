@@ -1,5 +1,6 @@
 """Step 4: the briefing (P47), the scaffold (P48) and claims that expire (P49)."""
 
+import os
 import shutil
 import subprocess
 
@@ -128,7 +129,7 @@ def test_a_brief_finds_the_newer_log_on_another_branch(shop):
     _commit(shop)
     _git(shop, "checkout", "-q", "main")
     out = br.brief(shop, V)
-    assert "Not merged here: `side`, 1 commit, last today; its session log: `git show side:docs/vault/Sessions/2026-12-02 Payments.md`" in out
+    assert "Not merged here: `side`, 1 commit, last today; its session log: `git show 'side:docs/vault/Sessions/2026-12-02 Payments.md'`" in out
 
 
 @pytest.mark.parametrize("about, first", [(["src/pkg/a.py"], "vault/A.md"), (["how", "carts", "work"], "Design/Carts.md"), (["bar()"], "vault/B.md")])
@@ -164,7 +165,287 @@ def test_a_home_note_too_long_to_read_first_is_said_once(shop, capsys):
     _write(shop, "Home.md", HOME + "word " * 2200)
     _commit(shop)
     assert "more than a fresh agent" not in capsys.readouterr().out
-    assert "## Upkeep" in br.brief(shop, V)
+    assert "more than a fresh agent" not in br.brief(shop, V)  # the commit's business, not that of who starts work
+
+
+# --- how old things are, and what is left out
+
+def _commit_on(r, day, message="x"):
+    """A commit written on that day, past the gate."""
+    _git(r, "add", "-A")
+    subprocess.run(["git", "-C", str(r), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message, "--date", f"{day}T12:00"],
+                   check=True, env=os.environ | {"GIT_COMMITTER_DATE": f"{day}T12:00"})
+
+
+def _code(r, text):
+    (r / "src/pkg/a.py").write_text((r / "src/pkg/a.py").read_text() + f"# {text}\n")
+
+
+def _home(*entries):
+    return "# The Shop\n\n## Status\n\n" + "\n".join(entries) + "\n"
+
+
+def _clone(r, to, *how):
+    subprocess.run(["git", "clone", "-q", *how, f"file://{r}", str(to)], check=True, capture_output=True)
+    return to
+
+
+def test_a_shallow_clone_claims_no_dates_it_cannot_know(repo, tmp_path):
+    _write(repo, "Home.md", _home("- Carts work."))
+    _write(repo, "Decision Log.md", "# Decision Log\n\n- D1: undated\n- D2: undated\n")
+    _write(repo, "Sessions/Start.md", "# Start\n\nStarted.\n")
+    _commit_on(repo, "2026-01-01")
+    _code(repo, "one")
+    _commit_on(repo, "2026-01-02")
+    _git(repo, "branch", "old", "HEAD~1")
+    full = br.brief(repo, V)
+    assert "written 2026-01-01" in full and "- 2026-01-01: D2" in full and "Sessions/Start.md (2026-01-01" in full and "in the last 15" in full
+    out = br.brief(_clone(repo, tmp_path / "one", "--depth", "1", "--no-single-branch"), V)
+    assert "This is a shallow clone" in out and "git fetch --unshallow" in out and "(age unknown)" in out and "- Carts work." in out
+    for guess in ("2026-01-0", "Since that status", "Newest session log", "Newest decisions", "Not merged", "in the last 15"):
+        assert guess not in out
+    _code(repo, "two")
+    _commit_on(repo, "2026-01-03")
+    out = br.brief(_clone(repo, tmp_path / "two", "--depth", "2"), V)
+    assert "It may be out of date: at least 1 commit to the code came after it." in out and "2026-01-03 x" in out and "2026-01-02" not in out
+
+
+def test_an_entry_is_as_old_as_its_newest_line(repo):
+    _write(repo, "Home.md", _home(*(f"- Entry {i} " + "goes on " * 50 + "\n  to its end." for i in range(6))))
+    _commit_on(repo, "2026-01-01")
+    _sub(repo, f"{V}/Home.md", "Entry 0", "Entry 0, new,")
+    for i in range(1, 5):
+        _sub(repo, f"{V}/Home.md", f"Entry {i} ", f"Entry {i}. ")
+    _commit_on(repo, "2026-01-02")
+    text = (repo / V / "Home.md").read_text()
+    _write(repo, "Home.md", text[:text.rindex("to its end")] + "to its new end.\n")
+    _commit_on(repo, "2026-01-03")
+    status = _part(br.brief(repo, V), "Status")
+    assert "Entry 5" in status and "Entry 4" not in status and "- (2 more in the note)" in status
+
+
+def test_a_status_entry_is_cut_only_if_the_space_is_needed(repo):
+    long = "- Carts " + "work well " * 100 + "to the end."
+    _write(repo, "Home.md", _home(long))
+    _commit(repo)
+    assert "to the end." in _part(br.brief(repo, V), "Status")
+    _write(repo, "Home.md", _home("- **Next:** payments.", "- Release 1", "  - **Next**: refunds."))
+    _commit_on(repo, "2026-01-01")
+    _write(repo, "Home.md", _home("- **Next:** payments.", "- Release 1", "  - **Next**: refunds.", *[long] * 5))
+    _commit_on(repo, "2026-01-02")
+    status = _part(br.brief(repo, V), "Status")
+    assert "**Next:** payments." in status and "**Next**: refunds." in status and "more in the note" in status  # older than the rest
+
+
+def test_a_status_says_when_the_code_has_moved_on(repo):
+    _write(repo, "Home.md", _home("- Carts work."))
+    _commit(repo)
+    assert "out of date" not in br.brief(repo, V)
+    _code(repo, "one")
+    _commit(repo)
+    assert _part(br.brief(repo, V), "Status").split("\n")[1] == "- **It may be out of date: 1 commit to the code came after it.**"
+
+
+def test_the_merge_that_brought_a_status_did_not_come_after_it(repo):
+    _write(repo, "Home.md", _home("- Nothing works."))
+    _commit_on(repo, "2026-01-01")
+    _git(repo, "checkout", "-qb", "carts")
+    _code(repo, "carts")
+    _write(repo, "Home.md", _home("- Carts work."))
+    _commit_on(repo, "2026-01-02")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "carts", "-m", "Merge carts")
+    assert "No commit has changed anything but notes." in _part(br.brief(repo, V), "Since that status")
+    _git(repo, "checkout", "-qb", "pay", "carts")
+    _write(repo, "Home.md", _home("- Payments work."))
+    _commit_on(repo, "2026-01-03")
+    (repo / "after.py").write_text("x = 1\n")
+    _commit_on(repo, "2026-01-04", "on the branch, later")
+    _git(repo, "checkout", "-q", "main")
+    (repo / "main.py").write_text("x = 1\n")
+    _commit_on(repo, "2026-01-04", "on main, meanwhile")
+    _git(repo, "merge", "-q", "--no-ff", "pay", "-m", "Merge pay")
+    since = _part(br.brief(repo, V), "Since that status: ")
+    assert "on the branch, later" in since and "on main, meanwhile" in since and "Merge pay" not in since
+
+
+def test_a_rebase_writes_nothing(repo):
+    _write(repo, "Home.md", _home("- Carts work."))
+    _write(repo, "Sessions/Start.md", "# Start\n\nStarted.\n")
+    _commit_on(repo, "2026-01-01")
+    _git(repo, "commit", "-q", "--amend", "--no-edit")
+    out = br.brief(repo, V)
+    assert "(written 2026-01-01" in out and "Sessions/Start.md (2026-01-01" in out
+
+
+# --- which decisions, and which files
+
+def _decisions(r, text):
+    _write(r, "Decision Log.md", "# Decision Log\n\n" + text)
+    _git(r, "add", "-A")
+    _git(r, "commit", "-qm", "x")
+    return _part(br.brief(r, V), "Newest decisions").strip().split("\n")[1:]
+
+
+@pytest.mark.parametrize("log", [
+    "- 2026-01-01: D1\n- 2026-02-01: D2\n- 2026-02-01: D3\n- 2026-03-01: D4\n",
+    "- 2026-03-01: D4\n- 2026-02-01: D3\n- 2026-02-01: D2\n- 2026-01-01: D1\n",
+    "| Date | What |\n|---|---|\n| 2026-02-01 | D2 |\n| 2026-02-01 | D3 |\n| 2026-03-01 | D4 |\n\nWords.\n",
+    "## 2026-03-01 — D4\n\n- why\n\n## 2026-02-01: D3\n\n## 2026-02-01 D2\n",
+    "## 2026-02-01\n\nD2\n\n- D3\n\n## 2026-03-01\n\nD4\n\n## About\n\n- how to add one\n"])
+def test_the_newest_decisions_by_their_own_dates(repo, log):
+    assert _decisions(repo, log) == ["- 2026-03-01: D4", "- 2026-02-01: D3", "- 2026-02-01: D2"]
+
+
+@pytest.mark.parametrize("row, shown", [
+    ("- **2026-03-01 — Use X.** It is quick.", "**Use X.** It is quick."), ("- **D4** (2026-03-01): use X", "D4: use X"),
+    ("| D4 | 2026-03-01 | use X |", "D4: use X"), ("| D4 | use X | 2026-03-01 |", "D4 — use X"),
+    ("### D4: use X (2026-03-01)", "D4: use X"), ("- 2026-03-01: use X until 2027-01-01", "use X until 2027-01-01")])
+def test_a_decision_is_shown_with_its_date_once(repo, row, shown):
+    assert _decisions(repo, row + "\n") == [f"- 2026-03-01: {shown}"]
+
+
+def test_a_decision_without_a_date_has_that_of_its_commit(repo):
+    _decisions(repo, "- D1\n- D2\n")
+    assert len(_decisions(repo, "- D1\n- D2\n- D3\n- D4\n- D5\n")) == 3
+    _write(repo, "Home.md", _home("- Carts work."))
+    _commit_on(repo, "2026-01-01")
+    assert len(_decisions(repo, "- D1\n- D2\n- D3\n- D4\n- D5\n- D6\n- D7\n")) == 6  # all newer than the status
+
+
+def test_the_latest_open_question_and_what_was_decided(repo):
+    log = "## Open\n\n- 2026-03-01: newest question\n- 2026-01-01: oldest question\n\n## 2026-02-01 — Open source it\n"
+    assert _decisions(repo, log) == ["- 2026-02-01: Open source it", "- Open: 2. Latest: 2026-03-01 — newest question"]
+
+
+def test_the_decision_log_nearest_the_top(repo):
+    for folder in (".trash", "Archive"):
+        _write(repo, f"{folder}/Decision Log.md", "# Decision Log\n\n- 2026-04-01: dropped\n")
+    assert _decisions(repo, "- 2026-03-01: kept\n") == ["- 2026-03-01: kept"]
+    assert "trash" not in br.brief(repo, V, ["dropped"])
+
+
+def test_a_session_log_in_a_folder_of_its_month(repo):
+    _write(repo, "Sessions/2026-01-01 Start.md", "# Start\n\nStarted.\n")
+    _write(repo, "Sessions/2026-02/2026-02-01 Carts.md", "# Next: the carts\n\nHalf done. The rest waits.\n\n- A detail.\n\n## Left to do\n\n- The other half.\n")
+    _write(repo, "Sessions/2026-02/2026-02.md", "# February\n")
+    _commit(repo)
+    log = _part(br.brief(repo, V), "Newest session log: docs/vault/Sessions/2026-02/2026-02-01 Carts.md").strip().split("\n")[1:]
+    assert log == ["- Half done. The rest waits.", "- Left to do: The other half."]
+
+
+# --- the checkout
+
+def test_a_squashed_branch_is_not_waiting_to_be_merged(repo):
+    _git(repo, "checkout", "-qb", "carts")
+    _code(repo, "carts")
+    _git(repo, "commit", "-qam", "carts")
+    _git(repo, "checkout", "-q", "main")
+    assert "Not merged here: `carts`" in br.brief(repo, V)
+    _git(repo, "merge", "-q", "--squash", "carts")
+    _git(repo, "commit", "-qm", "carts (#1)")
+    (repo / "later.py").write_text("x = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "later")
+    assert "Not merged" not in br.brief(repo, V)
+
+
+def test_a_branch_is_ahead_of_what_the_remote_has(repo, tmp_path):
+    clone = _clone(repo, tmp_path / "c")
+    _code(repo, "later")
+    _git(repo, "commit", "-qam", "later")
+    _git(clone, "fetch", "-q")
+    _git(clone, "checkout", "-q", "--no-track", "-b", "pay", "origin/main")
+    assert "ahead of" not in br.brief(clone, V)
+    (clone / "pay.py").write_text("x = 1\n")
+    _git(clone, "add", "-A")
+    _git(clone, "commit", "-qm", "pay")
+    assert "This branch is 1 commit ahead of `origin/main`." in br.brief(clone, V)  # the `main` here is older
+
+
+def test_staged_files_before_the_first_commit(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    _write(tmp_path, "Home.md", _home("- Nothing yet."))
+    _write(tmp_path, "Sessions/Start.md", "# Start\n\nStarted.\n")
+    _git(tmp_path, "add", "-A")
+    out = br.brief(tmp_path, V)
+    assert "2 files uncommitted: " in out and "(not committed)" in out and "1970" not in out
+
+
+def test_a_brief_during_a_merge_conflict(repo):
+    lock = (repo / "drift.lock").read_text()
+    (repo / "drift.lock").write_text("<<<<<<< HEAD\n" + lock + "=======\n>>>>>>> side\n")
+    out = br.brief(repo, V)
+    assert "Not checked: drift.lock can't be read" in out
+    assert "vault/A.md" in _part(br.brief(repo, V, ["uses", "foo"]), "Read for")
+
+
+def test_a_brief_passes_over_what_is_no_note(repo):
+    (repo / V / "Gone.md").symlink_to("nowhere.md")
+    (repo / V / "folder.md").mkdir()
+    assert "2 notes checked" in br.brief(repo, V)
+
+
+# --- which notes to trust, and which to read
+
+def test_every_note_is_counted_once(repo):
+    _write(repo, "Old.md", "---\nasbuilt: snapshot\n---\n# Old\n\nIt was so.\n")
+    _write(repo, "Prose.md", "# Prose\n\nWords.\n")
+    _write(repo, "Templates/Note.md", "---\nasbuilt: snapshot\n---\n# {{title}}\n")
+    trust = lambda: _part(br.brief(repo, V), "Which notes to trust").strip().split("\n")[1:]
+    assert trust() == ["- 2 notes checked against the code since it last changed.", "- 1 dated record of what was true then.",
+                       "- 1 not bound to code, so nothing checks it."]  # the record has no stamp yet
+    _commit(repo)
+    assert trust()[1:] == ["- 1 dated record of what was true then.", "- 1 not bound to code, so nothing checks it."]
+    for note in ("A.md", "B.md"):
+        _sub(repo, f"{V}/{note}", "Uses", "Now uses")
+    assert trust()[0] == "- 2 notes edited since the last check: A.md, B.md" and len(trust()) == 3
+    _git(repo, "checkout", "-q", V)
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _sub(repo, "src/pkg/a.py", "return y", "return y + 1")
+    assert trust()[0] == "- 2 notes naming code that has changed since, so read the code instead:"
+
+
+def test_a_note_whose_code_does_not_parse_is_said_to_be_unchecked(repo):
+    _sub(repo, "src/pkg/a.py", "return x", "return x +")
+    trust = _part(br.brief(repo, V), "Which notes to trust")
+    assert "- Not checked, because src/pkg/a.py can't be parsed: A.md, B.md" in trust and "not bound" not in trust
+
+
+@pytest.mark.parametrize("about, found", [
+    (["how the store keeps the state of a card"], ["Relay.md"]), (["cardStates"], ["Relay.md"]), (["expire"], ["Expired.md"]),
+    (["./.github/workflows/ci.yml"], ["CI.md"]), ([".github/workflows/"], ["CI.md"]), (["art"], [])])
+def test_a_task_finds_its_note(repo, about, found):
+    (repo / ".github/workflows").mkdir(parents=True)
+    (repo / ".github/workflows/ci.yml").write_text("on: push\n")
+    _write(repo, "CI.md", "# CI\n\n`.github/workflows/ci.yml` runs it.\n")
+    _write(repo, "Relay.md", "# Relay\n\nWhere each card's states are kept.\n")
+    _write(repo, "Expired.md", "# Expired\n\nIt started then.\n")
+    _write(repo, "Theory.md", "# Theory of the thing\n\nHow it is, and what the plan for it was.\n")
+    _commit(repo)
+    read = _part(br.brief(repo, V, about), "Read for")
+    assert [l.split("`")[1] for l in read.split("\n") if l.startswith("- `")] == [f"{V}/{n}" for n in found]
+
+
+@pytest.mark.parametrize("text, summary", [
+    ('---\nsummary: ""\n---\n# T\n\nFirst one. Second.\n', "First one."), ("---\nsummary: |-\n  Kept\n  here.\ntags: [a]\n---\n", "Kept here."),
+    ("---\nsummary: >\n  Folded.\n---\n", "Folded."), ("---\nsummary: It goes\n  on.\ntags: a\n---\n", "It goes on."),
+    ("---\ndescription: 'It''s'\n---\n", "It''s"), ("# T\n\n```sh\nmake it\n```\n\nA line\nthat goes on. More.\n", "A line that goes on."),
+    ("# T\n\n1. One.\n\n*As of today.*\n", "*As of today.*"), ("# T\n", "")])
+def test_what_a_note_says_it_is_about(text, summary):
+    assert br.Note("T.md", text).summary == summary
+
+
+def test_what_to_read_next(repo):
+    _write(repo, "Home.md", _home("- Carts work.") + "\n## Reading order\n\n| Note |\n|---|\n| [[Rules\\|the rules]] |\n| [[Sessions]] |\n| [[Design]] |\n")
+    _write(repo, "Rules.md", "# Rules\n\nBe kind.\n")
+    _write(repo, "Sessions/Sessions.md", "# Sessions\n\nThe logs.\n")
+    _write(repo, "Design/Design.md", "# Design\n\n" + "A folder note that says it all. " * 20)
+    (repo / "README.md").write_text("# Shop\n\n```sh\n# run it\n```\n\n## A run\n\n## Build and test\n\n    make\n")
+    (repo / "CLAUDE.md").symlink_to("README.md")
+    read = _part(br.brief(repo, V), "Read next").strip().split("\n")[1:]
+    assert read[0] == "- To build, run or test: `README.md` line 9 (Build and test)"
+    assert [l.split("`")[1] for l in read[1:3]] == [f"{V}/Rules.md", f"{V}/Design/Design.md"] and "Sessions" not in "".join(read)
 
 
 # --- claims that expire
@@ -221,6 +502,16 @@ def test_a_new_vault_leaves_an_existing_claude_md_alone(tmp_path):
     (tmp_path / "CLAUDE.md").write_text("# Mine\n")
     scaffold.new_vault(tmp_path, "docs/vault")
     assert (tmp_path / "CLAUDE.md").read_text().startswith("# Mine\n\n## Live documentation (asbuilt)") and not (tmp_path / "AGENTS.md").exists()
+
+
+def test_a_new_vault_keeps_the_front_page_that_is_there(tmp_path):
+    """An empty Home.md next to it is what `brief` would read instead."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "docs/vault").mkdir(parents=True)
+    (tmp_path / "docs/vault/Start Here.md").write_text("# Shop\n\n## Current status\n\nSelling.\n")
+    log = scaffold.new_vault(tmp_path, "docs/vault")
+    assert not (tmp_path / "docs/vault/Home.md").exists() and any("Start Here.md" in l and l.startswith("keep") for l in log)
+    assert "`docs/vault/Start Here.md`" in (tmp_path / "AGENTS.md").read_text() and "Selling." in br.brief(tmp_path, "docs/vault")
 
 
 BLOCK_0_2 = """## Live documentation (livedocs)

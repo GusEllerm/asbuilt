@@ -22,9 +22,10 @@ import shlex
 import shutil
 import subprocess
 import sys
+from itertools import takewhile
 from pathlib import Path
 
-from . import githook, names
+from . import config, githook, names
 from .githook import PRE_COMMIT  # noqa: F401  (part of this module's surface)
 from .writer import Writer
 
@@ -84,8 +85,26 @@ def _wrote(command: str) -> bool:
 
 def _ours(cfg: dict) -> set[str]:
     """Which of the hooks `init` writes these settings have."""
-    commands = [h.get("command", "") for groups in cfg.get("hooks", {}).values() for g in groups for h in g.get("hooks", ())]
+    commands = [h.get("command", "") for groups in (cfg.get("hooks") or {}).values() for g in groups for h in g.get("hooks", ())]
     return {n for c in commands if _wrote(c) for n in HOOKS if re.search(rf" hook {n}\b", c)}
+
+
+def _settings(text: str | None, path: str) -> tuple[dict, set[str]]:
+    """A settings file, and which of our hooks it has."""
+    cfg = config.parse(text or "{}", path)
+    try:
+        return cfg, _ours(cfg)
+    except (AttributeError, TypeError) as e:
+        raise config.ConfigError(f"{path} has hooks that aren't written as Claude Code reads them ({e})") from e
+
+
+def _dump(cfg: dict, like: str | None) -> str:
+    """JSON laid out as the file has it: a change to one key shouldn't show up as a change to every line, and no
+    change as none."""
+    if like and json.loads(like) == cfg:
+        return like
+    m = re.search(r"^[ \t]+(?=\S)", like or "", re.M)
+    return json.dumps(cfg, indent=m[0] if m else 2, ensure_ascii=False) + "\n"
 
 
 def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False, bypass_log: bool = False,
@@ -94,15 +113,19 @@ def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False,
     settings file it is in, the project's or this machine's; `shared` puts them in the project's."""
     w = w or Writer(repo)
     files = {True: repo / ".claude/settings.json", False: repo / ".claude/settings.local.json"}
-    cfgs = {k: json.loads(w.read(p) or "{}") for k, p in files.items()}
-    had = {k: _ours(c) for k, c in cfgs.items()}
+    try:
+        read = {k: _settings(w.read(p), w.rel(p)) for k, p in files.items()}
+    except config.ConfigError as e:  # the rest of the setup doesn't need it
+        w.say(f"CHECK {e}. The Claude Code hooks were left as they are: correct the file and run this again")
+        return files[shared]
+    had = {k: ours for k, (_, ours) in read.items()}
     want = {"stop", *(["read-gate"] if read_gate else []), *(["bypass-log"] if bypass_log else []), *had[True], *had[False]}
     project = {n for n in want if shared or n in had[True]}
-    for is_shared, cfg in cfgs.items():
+    for is_shared, (cfg, _) in read.items():
         mine = project if is_shared else want - project
         if not mine and not had[is_shared]:
             continue
-        hooks = cfg.setdefault("hooks", {})
+        hooks = cfg["hooks"] = cfg.get("hooks") or {}
         # Drop the commands an earlier `init` wrote, one by one: a group may hold someone else's as well.
         for event, groups in list(hooks.items()):
             kept = [{**g, "hooks": [h for h in g.get("hooks", ()) if not _wrote(h.get("command", ""))]} for g in groups]
@@ -117,7 +140,7 @@ def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False,
             hooks.setdefault(event, []).extend(entries)
         if not hooks:
             del cfg["hooks"]
-        w.write(files[is_shared], json.dumps(cfg, indent=2) + "\n")
+        w.write(files[is_shared], _dump(cfg, w.read(files[is_shared])))
         if not is_shared and mine:
             _ignore_local(repo, w)
     return files["stop" in project]
@@ -155,25 +178,28 @@ def install_gitguardian(repo: Path, vault_rel: str, extra: tuple[str, ...] = (),
     if text is None:
         items = "".join(f"    - '{x}'\n" for x in paths)
         return p, w.write(p, f"{_GG_COMMENT}version: 2\nsecret:\n  ignored_paths:\n{items}")
-    missing = [x for x in paths if x not in text]
+    lines = (text if text.endswith("\n") else text + "\n").splitlines(keepends=True)
+    indent = lambda i: len(lines[i]) - len(lines[i].lstrip())
+    inline = lambda i: re.sub(r"(^|\s)#.*", "", lines[i].split(":", 1)[1]).strip()  # a value on the key's own line
+    full = [i for i, l in enumerate(lines) if l.strip() and not l.lstrip().startswith("#")]
+    top = next((i for i in full if re.match(r"secret\s*:", lines[i])), None)
+    section = list(takewhile(indent, (i for i in full if top is not None and i > top)))  # other sections have such a key too
+    missing = [x for x in paths if not any(x in lines[i] for i in section)]
     if not missing:
         return p, False
-    lines = text.splitlines(keepends=True)
-    ip = next((i for i, l in enumerate(lines) if re.match(r"^\s*ignored_paths:\s*$", l)), None)
-    if ip is not None:
-        ind = len(lines[ip]) - len(lines[ip].lstrip())
-        # match the indent of the first existing item if any, else two deeper than the key
-        item_ind = next((len(l) - len(l.lstrip()) for l in lines[ip + 1:] if l.strip().startswith("-")), ind + 2)
-        lines[ip + 1:ip + 1] = [" " * item_ind + f"- '{x}'\n" for x in missing]
+    items = lambda n: [" " * n + f"- '{x}'\n" for x in missing]
+    key = next((i for i in section if re.match(r"\s+ignored_paths\s*:", lines[i])), None)
+    if any(inline(i) for i in (top, key) if i is not None):
+        w.say(f"CHECK {w.rel(p)}: its ignored_paths are written on one line, which is yours to change. Add these to them, "
+              "or secret scanners will report the fingerprints: " + ", ".join(f"'{x}'" for x in missing))
+        return p, False
+    if top is None:
+        lines += ["secret:\n", "  ignored_paths:\n", *items(4)]
+    elif key is None:
+        n = indent(section[0]) if section else 2
+        lines[top + 1:top + 1] = [" " * n + "ignored_paths:\n", *items(n + 2)]
     else:
-        sp = next((i for i, l in enumerate(lines) if re.match(r"^secret:\s*$", l)), None)
-        block = ["  ignored_paths:\n"] + [f"    - '{x}'\n" for x in missing]
-        if sp is not None:
-            lines[sp + 1:sp + 1] = block
-        else:
-            if lines and not lines[-1].endswith("\n"):
-                lines[-1] += "\n"
-            lines += ["secret:\n"] + block
+        lines[key + 1:key + 1] = items(next((indent(i) for i in section if i > key and lines[i].lstrip().startswith("-")), indent(key) + 2))
     return p, w.write(p, ("" if re.search(r"(asbuilt|livedocs):", text) else _GG_COMMENT) + "".join(lines))
 
 
@@ -212,7 +238,7 @@ def _join_folders(repo: Path, vault_rel: str, w: Writer) -> bool:
             if f == "stamps.jsonl":
                 lines = dict.fromkeys(l for text in (ours, theirs) for l in text.split("\n") if l.strip())
                 w.write(new, "\n".join(l + "\n" for l in lines))
-            elif f == "config.json" and json.loads(theirs) != json.loads(ours):
+            elif f == "config.json" and config.parse(theirs, w.rel(old)) != config.parse(ours, w.rel(new)):
                 w.say(f"CHECK {w.rel(old)}: it says something else than {w.rel(new)}, which counts. Copy over what you need and delete it")
                 continue
             w.remove(old)
@@ -220,13 +246,14 @@ def _join_folders(repo: Path, vault_rel: str, w: Writer) -> bool:
 
 
 def move_old_folders(repo: Path, vault_rel: str, w: Writer) -> None:
-    """A project set up when the tool was called livedocs: move its two folders, and name the files that
-    still point into them. Nothing else has to change; the old command, notes and settings keep working."""
+    """A project set up when the tool was called livedocs: move its two folders, or what is left in them, and
+    name the files that still point into them. Nothing else has to change; the old command, notes and settings
+    keep working."""
     moved = _join_folders(repo, vault_rel, w)
     for root in (repo, repo / vault_rel):
-        old = names.folder(root)
-        if old.name == names.OLD_FOLDER:
-            w.move(old, root / names.FOLDER)
+        old, new = root / names.OLD_FOLDER, root / names.FOLDER
+        if names.folder(root) == old or any((old / f).exists() and not (new / f).exists() for f in names.TRACKED):
+            w.move(old, new)
             moved = True
     if not moved:
         return
@@ -248,7 +275,11 @@ def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] =
     w = w or Writer(repo)
     move_old_folders(repo, vault_rel, w)
     p = repo / names.FOLDER / "config.json"
-    cfg = json.loads(w.read(p) or "{}")
+    text = w.read(p)
+    cfg = config.parse(text or "{}", w.rel(p))
+    was = cfg.get("vault") or vault_rel
+    if Path(was) != Path(vault_rel):
+        w.say(f"change the vault from {was} to {vault_rel}" + (f": nothing checks the notes in {was} any more" if any((repo / was).rglob("*.md")) else ""))
     cfg["vault"] = vault_rel
     if gate:
         cfg["gate"] = gate
@@ -256,7 +287,7 @@ def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] =
     # note's frontmatter); e.g. ["Reference/Review *", "Sessions/*"].
     globs = cfg.get("snapshot_globs", [])
     cfg["snapshot_globs"] = sorted({*globs, *snapshot_globs}) if snapshot_globs else globs
-    w.write(p, json.dumps(cfg, indent=2) + "\n")
+    w.write(p, _dump(cfg, text))
     # The vault's cache (audit and bypass logs, symbol caches) is per-machine noise; keep it out of git
     # so agents never see it as an unexplained modified file (a 1b finding).
     gi = repo / vault_rel / names.FOLDER / ".gitignore"
@@ -300,14 +331,16 @@ def _update_block(text: str, vault_rel: str) -> tuple[str, bool]:
     after = re.compile(r"^#{1,2} ", re.M).search(text, m.end())
     end = after.start() if after else len(text)
     body = text[m.end():end]
+    if was := re.search(r"^Notes under `(.+?)/` are bound", body, re.M):  # the vault may have moved since
+        body = body.replace(f"`{was[1]}/", f"`{vault_rel}/")
     now = AGENTS_BLOCK.format(vault=vault_rel).split("\n", 2)[2]
     if now.strip() in body:
-        return text, True
+        return text[:m.end()] + body + text[end:], True
     generic = lambda s: s.replace("livedocs", "asbuilt").replace(f"`{vault_rel}/", "`{vault}/")
     all_words, ours = generic(body).split(), False
     for digest, n in sorted(_EARLIER_BLOCKS.items(), key=lambda x: -x[1]):  # the shorter ones start the longer
         words = all_words[:n]
-        if len(words) == n and hashlib.sha256(" ".join(words).encode()).hexdigest()[:16] == digest:
+        if len(words) == n and hashlib.sha256(" ".join(words).encode(errors="surrogateescape")).hexdigest()[:16] == digest:
             upto = next(w.end() for w in re.finditer(r"\S+", body) if generic(body[:w.end()]).split() == words)
             rest = body[upto:].strip("\n")
             body, ours = now.rstrip("\n") + "\n" + (f"\n{rest.lstrip(' ')}\n" if rest.strip() else "") + ("\n" if after else ""), True
@@ -322,25 +355,27 @@ _NEW_COMMANDS = ("New since 0.4: `asbuilt brief` at the start of a session, and 
 
 
 def install_agents_block(repo: Path, vault_rel: str, extra: str = "", w: Writer | None = None) -> Path | None:
-    """The instruction block, in AGENTS.md or else CLAUDE.md, if one exists (channel 3)."""
+    """The instruction block, in AGENTS.md or else CLAUDE.md, if one exists (channel 3). In the other of the two,
+    what an earlier `init` wrote is brought up to date as well."""
     w = w or Writer(repo)
-    for name in ("AGENTS.md", "CLAUDE.md"):
-        p = repo / name
+    first = None
+    for p in (repo / "AGENTS.md", repo / "CLAUDE.md"):
         text = w.read(p)
-        if text is None:
+        if text is None or first and p.resolve() == first.resolve():  # one of them is often a link to the other
             continue
         if _BLOCK_HEADING.search(text):
             new, ours = _update_block(text, vault_rel)
             w.write(p, new)
             if not ours and "asbuilt brief" not in new:
-                w.say(f"keep the wording of {name}'s section on live documentation: it was edited here. {_NEW_COMMANDS}")
-        elif "asbuilt" not in text and "livedocs" not in text:
+                w.say(f"keep the wording of {p.name}'s section on live documentation: it was edited here. {_NEW_COMMANDS}")
+        elif "livedocs" in text or "asbuilt" in text and not first:
+            if "asbuilt brief" not in text:
+                old = " The commands it names as `livedocs` are now `asbuilt`." if "livedocs" in text else ""
+                w.say(f"keep {p.name}: it describes this tool in its own words.{old} {_NEW_COMMANDS}")
+        elif not first:
             w.write(p, text.rstrip("\n") + "\n" + AGENTS_BLOCK.format(vault=vault_rel) + extra)
-        elif "asbuilt brief" not in text:
-            old = " The commands it names as `livedocs` are now `asbuilt`." if "livedocs" in text else ""
-            w.say(f"keep {name}: it describes this tool in its own words.{old} {_NEW_COMMANDS}")
-        return p
-    return None
+        first = first or p
+    return first
 
 
 def check_drift() -> str | None:
