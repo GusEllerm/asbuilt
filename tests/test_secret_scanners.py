@@ -3,6 +3,8 @@
 import json
 import re
 
+import pytest
+
 from asbuilt import install, stamps as st
 
 # The exact line GitGuardian flagged (stamp format v1), trimmed to the relevant binding.
@@ -48,3 +50,31 @@ def test_gitguardian_config_created_and_merged(tmp_path):
     t2 = p2.read_text()
     assert changed2 and "    - 'fixtures/*'" in t2 and "    - 'drift.lock'" in t2 and "  show_secrets: false" in t2
     assert t2.count("ignored_paths:") == 1 and t2.count("secret:") == 1
+
+
+@pytest.mark.parametrize("before, after", [
+    # another section has a key of the same name, which scanners of secrets don't read
+    ("iac:\n  ignored_paths:\n    - infra/old\nsecret:\n  ignored_paths:\n    - tests/**\n",
+     "iac:\n  ignored_paths:\n    - infra/old\nsecret:\n  ignored_paths:\n    - 'drift.lock'\n"),
+    ("iac:\n  ignored_paths:\n    - drift.lock\n", "    - drift.lock\nsecret:\n  ignored_paths:\n    - 'drift.lock'\n"),
+    # the section's own indentation, and a comment after the key
+    ("secret:  # ours\n    show_secrets: false\n", "secret:  # ours\n    ignored_paths:\n      - 'drift.lock'\n"),
+    ("secret:\n    ignored_paths:  # fixtures\n    - tests/**\n", "    ignored_paths:  # fixtures\n    - 'drift.lock'\n"),
+])
+def test_the_paths_go_in_the_section_that_scanners_of_secrets_read(tmp_path, before, after):
+    p = tmp_path / ".gitguardian.yaml"
+    p.write_text("version: 2\n" + before)
+    assert install.install_gitguardian(tmp_path, "vault") == (p, True)
+    assert after in p.read_text()
+    assert install.install_gitguardian(tmp_path, "vault") == (p, False)
+
+
+@pytest.mark.parametrize("text", ['secret:\n  ignored_paths: ["tests/**"]\n', "secret: {show_secrets: false}\n"])
+def test_a_list_on_one_line_is_left_to_its_owner(tmp_path, text):
+    """A second key of the same name went in above it. YAML readers take the last one, so neither side's paths
+    were safe."""
+    p = tmp_path / ".gitguardian.yaml"
+    p.write_text(text)
+    w = install.Writer(tmp_path)
+    assert install.install_gitguardian(tmp_path, "vault", w=w) == (p, False) and p.read_text() == text
+    assert w.log[0].startswith("CHECK .gitguardian.yaml") and "'drift.lock'" in w.log[0] and "'vault/.asbuilt/stamps.jsonl'" in w.log[0]

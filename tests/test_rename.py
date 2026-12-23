@@ -197,6 +197,29 @@ def test_an_upgrade_changes_the_block_and_nothing_this_project_wrote_after_it(tm
     assert p.read_text() == "# Rules\n" + install.AGENTS_BLOCK.format(vault="docs/vault") + "\n" + own.lstrip("\n")
 
 
+def test_an_upgrade_reaches_the_instructions_in_both_files(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        (tmp_path / name).write_text(f"# {name}\n\n" + BLOCK_0_2)
+    assert install.install_agents_block(tmp_path, "docs/vault") == tmp_path / "AGENTS.md"
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        assert (tmp_path / name).read_text() == f"# {name}\n" + install.AGENTS_BLOCK.format(vault="docs/vault")
+    (tmp_path / "CLAUDE.md").write_text("# Mine\n")  # one file is enough for new instructions
+    install.install_agents_block(tmp_path, "docs/vault")
+    assert (tmp_path / "CLAUDE.md").read_text() == "# Mine\n"
+
+
+@pytest.mark.parametrize("block", [BLOCK_0_2, install.AGENTS_BLOCK.format(vault="docs/vault"),
+                                   "## Live documentation (asbuilt)\n\nNotes under `docs/vault/` are bound to code. Ours: run `asbuilt brief`.\n"])
+def test_the_instructions_name_the_vault_that_is_checked(tmp_path, block):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    p = tmp_path / "AGENTS.md"
+    p.write_text("# Rules\n\nOld notes: `docs/vault/`.\n\n" + block)
+    install.install_agents_block(tmp_path, "notes")
+    head, now = p.read_text().split("## Live documentation (asbuilt)\n")
+    assert "`docs/vault/`" in head and "Notes under `notes/` are bound" in now and "docs/vault" not in now
+
+
 def test_an_edited_block_keeps_its_words_and_gets_the_new_commands(tmp_path):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     p = tmp_path / "AGENTS.md"
@@ -232,6 +255,24 @@ def test_an_old_branch_merged_after_the_move_leaves_no_stamps_behind(old_repo, m
     _git(old_repo, "add", "-A")
     assert pre_commit.main() == 0
     assert {r.note: r.state for r in af.verify(old_repo, "vault")} == {NOTE: ck.FRESH, "Concepts/idea.md": ck.FRESH}
+
+
+@needs_drift
+def test_init_finishes_a_move_that_stopped_halfway(old_repo, monkeypatch, capsys):
+    """The new folder was there with its .gitignore, so `init` took the move for done, and left the stamps where
+    nothing reads them."""
+    stp.stamp(old_repo, "vault", NOTE, by="test")
+    _commit(old_repo, "stamps")
+    (old_repo / "vault/.asbuilt").mkdir()
+    (old_repo / "vault/.livedocs/.gitignore").rename(old_repo / "vault/.asbuilt/.gitignore")
+    monkeypatch.chdir(old_repo)
+    init = ["init", "--vault", "vault", "--repo", str(old_repo)]
+    assert cli.main([*init, "--dry-run"]) == 0 and "would move vault/.livedocs/ to vault/.asbuilt/" in capsys.readouterr().out
+    assert cli.main(init) == 0
+    assert (old_repo / "vault/.asbuilt/stamps.jsonl").exists() and not (old_repo / "vault/.livedocs").exists()
+    assert {r.note: r.state for r in af.verify(old_repo, "vault")} == {NOTE: ck.FRESH}
+    capsys.readouterr()
+    assert cli.main(init) == 0 and "nothing to change" in capsys.readouterr().out
 
 
 @needs_drift

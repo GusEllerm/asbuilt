@@ -22,6 +22,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from itertools import takewhile
 from pathlib import Path
 
 from . import githook, names
@@ -155,25 +156,28 @@ def install_gitguardian(repo: Path, vault_rel: str, extra: tuple[str, ...] = (),
     if text is None:
         items = "".join(f"    - '{x}'\n" for x in paths)
         return p, w.write(p, f"{_GG_COMMENT}version: 2\nsecret:\n  ignored_paths:\n{items}")
-    missing = [x for x in paths if x not in text]
+    lines = (text if text.endswith("\n") else text + "\n").splitlines(keepends=True)
+    indent = lambda i: len(lines[i]) - len(lines[i].lstrip())
+    inline = lambda i: re.sub(r"(^|\s)#.*", "", lines[i].split(":", 1)[1]).strip()  # a value on the key's own line
+    full = [i for i, l in enumerate(lines) if l.strip() and not l.lstrip().startswith("#")]
+    top = next((i for i in full if re.match(r"secret\s*:", lines[i])), None)
+    section = list(takewhile(indent, (i for i in full if top is not None and i > top)))  # other sections have such a key too
+    missing = [x for x in paths if not any(x in lines[i] for i in section)]
     if not missing:
         return p, False
-    lines = text.splitlines(keepends=True)
-    ip = next((i for i, l in enumerate(lines) if re.match(r"^\s*ignored_paths:\s*$", l)), None)
-    if ip is not None:
-        ind = len(lines[ip]) - len(lines[ip].lstrip())
-        # match the indent of the first existing item if any, else two deeper than the key
-        item_ind = next((len(l) - len(l.lstrip()) for l in lines[ip + 1:] if l.strip().startswith("-")), ind + 2)
-        lines[ip + 1:ip + 1] = [" " * item_ind + f"- '{x}'\n" for x in missing]
+    items = lambda n: [" " * n + f"- '{x}'\n" for x in missing]
+    key = next((i for i in section if re.match(r"\s+ignored_paths\s*:", lines[i])), None)
+    if any(inline(i) for i in (top, key) if i is not None):
+        w.say(f"CHECK {w.rel(p)}: its ignored_paths are written on one line, which is yours to change. Add these to them, "
+              "or secret scanners will report the fingerprints: " + ", ".join(f"'{x}'" for x in missing))
+        return p, False
+    if top is None:
+        lines += ["secret:\n", "  ignored_paths:\n", *items(4)]
+    elif key is None:
+        n = indent(section[0]) if section else 2
+        lines[top + 1:top + 1] = [" " * n + "ignored_paths:\n", *items(n + 2)]
     else:
-        sp = next((i for i, l in enumerate(lines) if re.match(r"^secret:\s*$", l)), None)
-        block = ["  ignored_paths:\n"] + [f"    - '{x}'\n" for x in missing]
-        if sp is not None:
-            lines[sp + 1:sp + 1] = block
-        else:
-            if lines and not lines[-1].endswith("\n"):
-                lines[-1] += "\n"
-            lines += ["secret:\n"] + block
+        lines[key + 1:key + 1] = items(next((indent(i) for i in section if i > key and lines[i].lstrip().startswith("-")), indent(key) + 2))
     return p, w.write(p, ("" if re.search(r"(asbuilt|livedocs):", text) else _GG_COMMENT) + "".join(lines))
 
 
@@ -220,13 +224,14 @@ def _join_folders(repo: Path, vault_rel: str, w: Writer) -> bool:
 
 
 def move_old_folders(repo: Path, vault_rel: str, w: Writer) -> None:
-    """A project set up when the tool was called livedocs: move its two folders, and name the files that
-    still point into them. Nothing else has to change; the old command, notes and settings keep working."""
+    """A project set up when the tool was called livedocs: move its two folders, or what is left in them, and
+    name the files that still point into them. Nothing else has to change; the old command, notes and settings
+    keep working."""
     moved = _join_folders(repo, vault_rel, w)
     for root in (repo, repo / vault_rel):
-        old = names.folder(root)
-        if old.name == names.OLD_FOLDER:
-            w.move(old, root / names.FOLDER)
+        old, new = root / names.OLD_FOLDER, root / names.FOLDER
+        if names.folder(root) == old or any((old / f).exists() and not (new / f).exists() for f in names.TRACKED):
+            w.move(old, new)
             moved = True
     if not moved:
         return
@@ -300,14 +305,16 @@ def _update_block(text: str, vault_rel: str) -> tuple[str, bool]:
     after = re.compile(r"^#{1,2} ", re.M).search(text, m.end())
     end = after.start() if after else len(text)
     body = text[m.end():end]
+    if was := re.search(r"^Notes under `(.+?)/` are bound", body, re.M):  # the vault may have moved since
+        body = body.replace(f"`{was[1]}/", f"`{vault_rel}/")
     now = AGENTS_BLOCK.format(vault=vault_rel).split("\n", 2)[2]
     if now.strip() in body:
-        return text, True
+        return text[:m.end()] + body + text[end:], True
     generic = lambda s: s.replace("livedocs", "asbuilt").replace(f"`{vault_rel}/", "`{vault}/")
     all_words, ours = generic(body).split(), False
     for digest, n in sorted(_EARLIER_BLOCKS.items(), key=lambda x: -x[1]):  # the shorter ones start the longer
         words = all_words[:n]
-        if len(words) == n and hashlib.sha256(" ".join(words).encode()).hexdigest()[:16] == digest:
+        if len(words) == n and hashlib.sha256(" ".join(words).encode(errors="surrogateescape")).hexdigest()[:16] == digest:
             upto = next(w.end() for w in re.finditer(r"\S+", body) if generic(body[:w.end()]).split() == words)
             rest = body[upto:].strip("\n")
             body, ours = now.rstrip("\n") + "\n" + (f"\n{rest.lstrip(' ')}\n" if rest.strip() else "") + ("\n" if after else ""), True
@@ -322,25 +329,27 @@ _NEW_COMMANDS = ("New since 0.4: `asbuilt brief` at the start of a session, and 
 
 
 def install_agents_block(repo: Path, vault_rel: str, extra: str = "", w: Writer | None = None) -> Path | None:
-    """The instruction block, in AGENTS.md or else CLAUDE.md, if one exists (channel 3)."""
+    """The instruction block, in AGENTS.md or else CLAUDE.md, if one exists (channel 3). In the other of the two,
+    what an earlier `init` wrote is brought up to date as well."""
     w = w or Writer(repo)
-    for name in ("AGENTS.md", "CLAUDE.md"):
-        p = repo / name
+    first = None
+    for p in (repo / "AGENTS.md", repo / "CLAUDE.md"):
         text = w.read(p)
-        if text is None:
+        if text is None or first and p.resolve() == first.resolve():  # one of them is often a link to the other
             continue
         if _BLOCK_HEADING.search(text):
             new, ours = _update_block(text, vault_rel)
             w.write(p, new)
             if not ours and "asbuilt brief" not in new:
-                w.say(f"keep the wording of {name}'s section on live documentation: it was edited here. {_NEW_COMMANDS}")
-        elif "asbuilt" not in text and "livedocs" not in text:
+                w.say(f"keep the wording of {p.name}'s section on live documentation: it was edited here. {_NEW_COMMANDS}")
+        elif "livedocs" in text or "asbuilt" in text and not first:
+            if "asbuilt brief" not in text:
+                old = " The commands it names as `livedocs` are now `asbuilt`." if "livedocs" in text else ""
+                w.say(f"keep {p.name}: it describes this tool in its own words.{old} {_NEW_COMMANDS}")
+        elif not first:
             w.write(p, text.rstrip("\n") + "\n" + AGENTS_BLOCK.format(vault=vault_rel) + extra)
-        elif "asbuilt brief" not in text:
-            old = " The commands it names as `livedocs` are now `asbuilt`." if "livedocs" in text else ""
-            w.say(f"keep {name}: it describes this tool in its own words.{old} {_NEW_COMMANDS}")
-        return p
-    return None
+        first = first or p
+    return first
 
 
 def check_drift() -> str | None:
