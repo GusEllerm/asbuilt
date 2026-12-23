@@ -25,7 +25,7 @@ import sys
 from itertools import takewhile
 from pathlib import Path
 
-from . import githook, names
+from . import config, githook, names
 from .githook import PRE_COMMIT  # noqa: F401  (part of this module's surface)
 from .writer import Writer
 
@@ -85,8 +85,26 @@ def _wrote(command: str) -> bool:
 
 def _ours(cfg: dict) -> set[str]:
     """Which of the hooks `init` writes these settings have."""
-    commands = [h.get("command", "") for groups in cfg.get("hooks", {}).values() for g in groups for h in g.get("hooks", ())]
+    commands = [h.get("command", "") for groups in (cfg.get("hooks") or {}).values() for g in groups for h in g.get("hooks", ())]
     return {n for c in commands if _wrote(c) for n in HOOKS if re.search(rf" hook {n}\b", c)}
+
+
+def _settings(text: str | None, path: str) -> tuple[dict, set[str]]:
+    """A settings file, and which of our hooks it has."""
+    cfg = config.parse(text or "{}", path)
+    try:
+        return cfg, _ours(cfg)
+    except (AttributeError, TypeError) as e:
+        raise config.ConfigError(f"{path} has hooks that aren't written as Claude Code reads them ({e})") from e
+
+
+def _dump(cfg: dict, like: str | None) -> str:
+    """JSON laid out as the file has it: a change to one key shouldn't show up as a change to every line, and no
+    change as none."""
+    if like and json.loads(like) == cfg:
+        return like
+    m = re.search(r"^[ \t]+(?=\S)", like or "", re.M)
+    return json.dumps(cfg, indent=m[0] if m else 2, ensure_ascii=False) + "\n"
 
 
 def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False, bypass_log: bool = False,
@@ -95,15 +113,19 @@ def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False,
     settings file it is in, the project's or this machine's; `shared` puts them in the project's."""
     w = w or Writer(repo)
     files = {True: repo / ".claude/settings.json", False: repo / ".claude/settings.local.json"}
-    cfgs = {k: json.loads(w.read(p) or "{}") for k, p in files.items()}
-    had = {k: _ours(c) for k, c in cfgs.items()}
+    try:
+        read = {k: _settings(w.read(p), w.rel(p)) for k, p in files.items()}
+    except config.ConfigError as e:  # the rest of the setup doesn't need it
+        w.say(f"CHECK {e}. The Claude Code hooks were left as they are: correct the file and run this again")
+        return files[shared]
+    had = {k: ours for k, (_, ours) in read.items()}
     want = {"stop", *(["read-gate"] if read_gate else []), *(["bypass-log"] if bypass_log else []), *had[True], *had[False]}
     project = {n for n in want if shared or n in had[True]}
-    for is_shared, cfg in cfgs.items():
+    for is_shared, (cfg, _) in read.items():
         mine = project if is_shared else want - project
         if not mine and not had[is_shared]:
             continue
-        hooks = cfg.setdefault("hooks", {})
+        hooks = cfg["hooks"] = cfg.get("hooks") or {}
         # Drop the commands an earlier `init` wrote, one by one: a group may hold someone else's as well.
         for event, groups in list(hooks.items()):
             kept = [{**g, "hooks": [h for h in g.get("hooks", ()) if not _wrote(h.get("command", ""))]} for g in groups]
@@ -118,7 +140,7 @@ def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False,
             hooks.setdefault(event, []).extend(entries)
         if not hooks:
             del cfg["hooks"]
-        w.write(files[is_shared], json.dumps(cfg, indent=2) + "\n")
+        w.write(files[is_shared], _dump(cfg, w.read(files[is_shared])))
         if not is_shared and mine:
             _ignore_local(repo, w)
     return files["stop" in project]
@@ -216,7 +238,7 @@ def _join_folders(repo: Path, vault_rel: str, w: Writer) -> bool:
             if f == "stamps.jsonl":
                 lines = dict.fromkeys(l for text in (ours, theirs) for l in text.split("\n") if l.strip())
                 w.write(new, "\n".join(l + "\n" for l in lines))
-            elif f == "config.json" and json.loads(theirs) != json.loads(ours):
+            elif f == "config.json" and config.parse(theirs, w.rel(old)) != config.parse(ours, w.rel(new)):
                 w.say(f"CHECK {w.rel(old)}: it says something else than {w.rel(new)}, which counts. Copy over what you need and delete it")
                 continue
             w.remove(old)
@@ -253,7 +275,11 @@ def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] =
     w = w or Writer(repo)
     move_old_folders(repo, vault_rel, w)
     p = repo / names.FOLDER / "config.json"
-    cfg = json.loads(w.read(p) or "{}")
+    text = w.read(p)
+    cfg = config.parse(text or "{}", w.rel(p))
+    was = cfg.get("vault") or vault_rel
+    if Path(was) != Path(vault_rel):
+        w.say(f"change the vault from {was} to {vault_rel}" + (f": nothing checks the notes in {was} any more" if any((repo / was).rglob("*.md")) else ""))
     cfg["vault"] = vault_rel
     if gate:
         cfg["gate"] = gate
@@ -261,7 +287,7 @@ def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] =
     # note's frontmatter); e.g. ["Reference/Review *", "Sessions/*"].
     globs = cfg.get("snapshot_globs", [])
     cfg["snapshot_globs"] = sorted({*globs, *snapshot_globs}) if snapshot_globs else globs
-    w.write(p, json.dumps(cfg, indent=2) + "\n")
+    w.write(p, _dump(cfg, text))
     # The vault's cache (audit and bypass logs, symbol caches) is per-machine noise; keep it out of git
     # so agents never see it as an unexplained modified file (a 1b finding).
     gi = repo / vault_rel / names.FOLDER / ".gitignore"

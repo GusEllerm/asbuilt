@@ -504,6 +504,16 @@ def test_a_new_vault_leaves_an_existing_claude_md_alone(tmp_path):
     assert (tmp_path / "CLAUDE.md").read_text().startswith("# Mine\n\n## Live documentation (asbuilt)") and not (tmp_path / "AGENTS.md").exists()
 
 
+def test_a_new_vault_keeps_the_front_page_that_is_there(tmp_path):
+    """An empty Home.md next to it is what `brief` would read instead."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "docs/vault").mkdir(parents=True)
+    (tmp_path / "docs/vault/Start Here.md").write_text("# Shop\n\n## Current status\n\nSelling.\n")
+    log = scaffold.new_vault(tmp_path, "docs/vault")
+    assert not (tmp_path / "docs/vault/Home.md").exists() and any("Start Here.md" in l and l.startswith("keep") for l in log)
+    assert "`docs/vault/Start Here.md`" in (tmp_path / "AGENTS.md").read_text() and "Selling." in br.brief(tmp_path, "docs/vault")
+
+
 BLOCK_0_2 = """## Live documentation (livedocs)
 
 Notes under `docs/vault/` are bound to the code they mention (names in backticks). A pre-commit gate blocks

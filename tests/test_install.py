@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from asbuilt import githook, install
+from asbuilt import cli, config, githook, install
 
 BARE_PATH = "/usr/bin:/bin"
 
@@ -245,6 +247,11 @@ def test_this_machines_settings_stay_out_of_git(tmp_path, monkeypatch):
     assert (tmp_path / "r/.gitignore").read_text() == "dist/\n"
 
 
+# --- a setup that stops changes nothing, and what it can't do it says (the review of 0.5) ---
+
+NEEDS_USER = pytest.mark.skipif(os.geteuid() == 0, reason="root can write to a read-only file")
+
+
 @pytest.fixture
 def project(tmp_path):
     """A repository with a vault that was there first, as `init` finds it."""
@@ -253,6 +260,90 @@ def project(tmp_path):
     (r / "vault/A.md").write_text("# A\n")
     (r / "AGENTS.md").write_text("# Rules\n")
     return r
+
+
+def _tree(repo: Path) -> dict[str, bytes]:
+    return {p.relative_to(repo).as_posix(): p.read_bytes() for p in repo.rglob("*") if p.is_file()}
+
+
+def _cli(repo: Path, *a: str, vault: str = "vault") -> int:
+    return cli.main(["init", "--vault", vault, "--repo", str(repo), *a])
+
+
+def test_init_wants_a_vault_that_is_there(project, capsys):
+    """A mistyped name used to become the vault: from then on the gate and `verify` passed everything."""
+    assert _cli(project) == 0
+    before = _tree(project)
+    for dry in ((), ("--dry-run",)):
+        assert _cli(project, *dry, vault="valut") == 2
+        assert "no folder valut" in (err := capsys.readouterr().err) and "asbuilt new-vault valut" in err
+    assert _tree(project) == before and config.load(project)["vault"] == "vault"
+
+
+def test_init_says_that_it_changes_the_vault(project, capsys):
+    _cli(project)
+    (project / "notes").mkdir()
+    capsys.readouterr()
+    assert _cli(project, vault="notes") == 0
+    assert "change the vault from vault to notes: nothing checks the notes in vault any more" in capsys.readouterr().out
+    _cli(project, vault="notes")
+    assert "change the vault" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("obstacle, says", [
+    pytest.param(lambda r: (r / "AGENTS.md").chmod(0o444), "can't write AGENTS.md: it is read-only", marks=NEEDS_USER),
+    (lambda r: (r / ".githooks").write_text("x"), "can't write .githooks/pre-commit: .githooks is not a folder"),
+    (lambda r: ((r / ".asbuilt").mkdir(), (r / ".asbuilt/config.json").write_text('{"vault": "vault",}')), "config.json is not valid JSON"),
+    (lambda r: ((r / ".asbuilt").mkdir(), (r / ".asbuilt/config.json").write_text("[]")), "config.json has to be a JSON object"),
+    (lambda r: shutil.rmtree(r / ".git"), "has to be a git repository"),
+])
+def test_what_stops_init_stops_it_before_the_first_write(project, obstacle, says, capsys):
+    obstacle(project)
+    before = _tree(project)
+    for dry in (("--dry-run",), ()):
+        assert _cli(project, *dry) == 2
+        assert says in capsys.readouterr().err
+    assert _tree(project) == before
+
+
+def test_a_failure_nobody_could_foresee_says_what_was_done(project, capsys):
+    (project / ".git/config.lock").write_text("")  # another git at work
+    assert _cli(project) == 2
+    err = capsys.readouterr().err
+    assert "Done before that:" in err and "create .asbuilt/config.json" in err and "set git config" not in err
+    (project / ".git/config.lock").unlink()
+    assert _cli(project) == 0 and _conf(project, "core.hooksPath") == ".githooks"
+
+
+@pytest.mark.parametrize("text", ['{\n  // mine\n  "env": {}\n}\n', "[]\n", '{"hooks": {"Stop": "say done"}}\n'])
+def test_settings_init_cannot_read_are_left_and_the_rest_is_set_up(project, text, capsys):
+    p = project / ".claude/settings.json"
+    p.parent.mkdir()
+    p.write_text(text)
+    for dry in (("--dry-run",), ()):
+        assert _cli(project, *dry) == 0
+        assert "CHECK .claude/settings.json" in (out := capsys.readouterr().out) and "Claude Code hooks were left as they are" in out
+    assert p.read_text() == text and not (project / ".claude/settings.local.json").exists()
+    assert _conf(project, "core.hooksPath") == ".githooks" and "asbuilt brief" in (project / "AGENTS.md").read_text()
+
+
+def test_init_changes_only_its_own_lines_of_a_settings_file(project):
+    p = project / ".claude/settings.json"
+    p.parent.mkdir()
+    p.write_text('{\n\t"env": {\n\t\t"NAME": "café"\n\t},\n\t"hooks": null\n}\n')
+    _cli(project, "--shared")
+    text = p.read_text()
+    assert text.startswith('{\n\t"env": {\n\t\t"NAME": "café"\n\t},\n\t"hooks": {\n\t\t"Stop"') and "hook stop" in text
+
+
+def test_a_byte_that_is_not_utf_8_stays(project):
+    (project / "AGENTS.md").write_bytes(b"# R\xe8gles\n")
+    hook = project / ".githooks/pre-commit"
+    hook.parent.mkdir()
+    hook.write_bytes(b"#!/bin/sh\n# v\xe9rifier\n" + githook._EARLIER[0].encode())
+    assert _cli(project) == 0
+    assert (project / "AGENTS.md").read_bytes().startswith(b"# R\xe8gles\n\n## Live documentation (asbuilt)")
+    assert hook.read_bytes().startswith(b"#!/bin/sh\n# v\xe9rifier\n") and b"asbuilt" in hook.read_bytes()
 
 
 # --- hook managers: git runs what they generate, and the project's own hooks are in another file ---
