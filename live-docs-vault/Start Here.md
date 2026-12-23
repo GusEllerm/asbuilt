@@ -21,9 +21,9 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 
 *As of 2026-12-23.*
 
-- **Steps 1–4 of the [[Roadmap]] are built and tested, and nothing is released.** The work is in four local branches, each on top of the one before: `fix/0.2.3`, `rename/asbuilt` (0.3), `gate/0.4`, `brief/0.5`. PyPI still has livedocs 0.2.2, and every adopter still runs it.
+- **Steps 1–4 of the [[Roadmap]] are built and tested. livedocs 0.2.3 is released** (2026-12-23, D26), the last version under that name; `main` is at it. asbuilt 0.5.0 is not released: it is in local branches, each on top of the one before: `rename/asbuilt` (0.3), `gate/0.4`, `brief/0.5`. Every adopter still runs livedocs 0.2.2.
 - **What is new:** the stamps file stays small, hashes survive Python 3.15, the name asbuilt with every old name still read, config files bind by key, ambiguous names ask, code that arrives late binds, `asbuilt ack`, `"gate": "branch"`, `asbuilt brief`, claims that expire (*until* and a name), `asbuilt stamp --all`, a new README and guide. How each was built: [[Decision Log#Where the proposals stand (agent summary, 2026-10-23)]].
-- **Next: release it.** The steps, in order, are in [[2026-12-23 Building the Roadmap]]. Publishing, renaming the GitHub repository and moving other projects wait for the user.
+- **Next: release asbuilt 0.5.0, soon.** The page of livedocs 0.2.3 on PyPI already sends people to `asbuilt`, which isn't there yet, and the name is anyone's until the first release. The steps, in order, are in [[2026-12-23 Building the Roadmap]]. Publishing, renaming the GitHub repository and moving other projects wait for the user.
 - **Open for the user:** [[Decision Log#Open for the user (2026-12-23)]].
 - **Adopters** (eleven projects) need `asbuilt init` and `asbuilt rebind` once each. In four of them 13 notes had stopped being checked without a word; `verify` names them after the upgrade, so their CI goes red until somebody reads them. One private service asked that changes to its stamps file go to its owners as a proposal first.
 - **Note for agents:** develop in a worktree or on a branch here; the user's global tool is the PyPI release (D20), so neither reaches other projects' gates.

@@ -41,6 +41,7 @@ For a decision that needs more than one row, write a note from the [[Decision]] 
 | D16 | 2026-09-23 | **MIT licence.** (Recorded 2026-10-23; the choice is in the session log.) | user | [[2026-09-23 Runs 1 and 2]] |
 | D24 | 2026-12-22 | **The tool, package and repository are renamed `asbuilt`** (from as-built drawings: the record of what was really built, for whoever works on it next). Chosen over `moored` and `notebound`. Accepts P40; how the old names keep working is the agent's to design. | user | [[2026-12-22 Adopter Study and Roadmap]] |
 | D25 | 2026-12-22 | **[[Roadmap]] accepted in its proposed order, and steps 1–4 (P37–P49) are to be built.** Step 5 (P50–P52) stays proposed. | user | [[2026-12-22 Adopter Study and Roadmap]] |
+| D26 | 2026-12-23 | **Release livedocs 0.2.3** to PyPI, the last version under that name, before the repository is renamed. | user | [[2026-12-23 Building the Roadmap]] |
 | D23 | 2026-10-24 | **Release 0.2.2:** `livedocs coverage` reports mentions that resolve only against files not yet `git add`ed apart from dangling ones, naming the files (from the personal-website session's adoption of 0.2.1). | user | [[2026-10-24 Doc Staleness Review]] |
 | D22 | 2026-10-24 | **The repository `GusEllerm/vault-drift` is public.** GitHub's event log shows it made public on 2026-09-23 at 00:10 UTC by the user, the minute its remote was recorded (`51ebc9b`), so D17's "stays private" (2026-09-24) rested on a mistaken premise; the vault had called it private since. Recorded on 2026-10-24 when the ellerm.com page, which links here, found the discrepancy. Supersedes D17's visibility half. | user | [[2026-10-24 Doc Staleness Review]] |
 | D21 | 2026-10-23 | **Release 0.2.1:** the Obsidian/GUI hook fixes and path rules (P33–P35) and `livedocs signatures` (P36), whose request the user confirmed in this session. | user | [[2026-10-23 TypeScript Support]] |
@@ -187,7 +188,7 @@ Made by agents under D25, within the roadmap. The user can overrule any of them.
 
 ## Open for the user (2026-12-23)
 
-1. **Release and publish** 0.2.3 (as `livedocs`) and 0.5.0 (as `asbuilt`), rename the GitHub repository, and set up PyPI's trusted publisher for the new name. Steps in [[2026-12-23 Building the Roadmap]].
+1. **Rename the GitHub repository, set up PyPI's trusted publisher for `asbuilt`, and release 0.5.0.** (0.2.3 is released: D26.) Steps in [[2026-12-23 Building the Roadmap]].
 2. **Should `"gate": "branch"` be the default,** or recommended for projects that merge through pull requests? 65% of hand acks repeat a note acked the same day. The agent kept every commit as the default, because without a required CI job the branch mode checks nothing.
 3. **Should `init` add a Claude Code SessionStart hook that runs `brief`?** Now `AGENTS.md` asks the agent to run it.
 4. **Should this vault be gated by its own tool?** It isn't stamped today.
