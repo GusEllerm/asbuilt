@@ -69,8 +69,7 @@ def cmd_stamp(args: argparse.Namespace) -> int:
 
 
 def cmd_rebind(args: argparse.Namespace) -> int:
-    from . import stamp as stp, __version__
-    from . import affected as af
+    from . import affected as af, stamp as stp, stamps as st, __version__
     try:
         r = stp.rebind(Path(args.repo), args.vault, reason=args.reason or f"rebind: asbuilt {__version__} binding rules")
     except (stp.StampError, af.CannotVerify) as e:
@@ -79,10 +78,10 @@ def cmd_rebind(args: argparse.Namespace) -> int:
     print(f"rebound {len(r.done)} notes; {r.unchanged} already bind what they should"
           + (f"; {len(r.edited)} edited since their stamp, left for their commit: " + ", ".join(r.edited) if r.edited else ""))
     if r.changed:
-        print(f"{len(r.changed)} left as they are, because code they name changed and nobody has reconciled them "
+        print(f"{len(r.changed)} left as they are, because code they name changed (or does not parse) and nobody has reconciled them "
               "(`asbuilt check <note>`): " + ", ".join(r.changed))
     if r.done:
-        print("Then: git add drift.lock", f"{args.vault}/.asbuilt/stamps.jsonl", "&& git commit")
+        print(f"Then: git add drift.lock {st.stamps_rel(args.repo, args.vault)} && git commit")
     return 0
 
 
@@ -333,6 +332,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
               (f" ({len(benign)} of the changed only in ways that can't make the note wrong)" if benign else ""))
         for line in af.summary_lines(bad):
             print("  " + line)
+        if skipped := af.unparsed(reports):
+            print("  " + skipped)
         if bad:
             print("Unreconciled notes: this commit changed code they mention without an update or ack (pre-commit skipped?).")
     # A check that could not run must not pass: drift missing in CI read as success until 0.2.3.

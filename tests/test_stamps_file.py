@@ -74,9 +74,8 @@ def test_compact_keeps_what_the_lock_matches_and_drops_deleted_notes(tmp_path):
     p = st.stamps_path(vault)
     p.parent.mkdir()
     p.write_text("".join(s.to_json() + "\n" for s in lines))
-    assert st.compact(vault, {("vault/a.md", "p.py#T"): "locked"}, "vault") == (4, 2)
-    assert [s.bindings["p.py#T"].sig for s in st.load(vault).for_note("a.md")] == ["locked", "newest"]
-    assert st.compact(vault, {("vault/a.md", "p.py#T"): "newest"}, "vault") == (2, 1)
+    assert st.compact(vault, {("vault/a.md", "p.py#T"): "locked"}, "vault") == (4, 1)
+    assert [s.bindings["p.py#T"].sig for s in st.load(vault).for_note("a.md")] == ["locked"]  # what check compares with
 
 
 @needs_drift

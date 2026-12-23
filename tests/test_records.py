@@ -12,6 +12,7 @@ from asbuilt import check as ck, cli, config, drift_io, githook, install, stamp 
 from asbuilt.hooks import pre_commit
 
 pytestmark = pytest.mark.skipif(shutil.which("drift") is None, reason="drift is not installed")
+V = "docs/vault"
 STAMPS = "docs/vault/.asbuilt/stamps.jsonl"
 
 
@@ -101,7 +102,7 @@ def test_a_merge_of_an_edited_note_and_an_auto_ack_keeps_the_note_checked(repo):
     _sub(repo, "src/pkg/a.py", "# c1", "# another comment")
     _commit(repo)  # acked by the gate
     _git(repo, "merge", "-q", "side", "-m", "m")
-    assert ck.mechanically_benign(_state(repo)) and _verify() == 0
+    assert _state(repo).state == ck.FRESH and _verify() == 0  # each binding from the branch that agrees with the lock
     _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
     _commit(repo, blocked=True)
     _git(repo, "commit", "-qm", "skipped the gate")
