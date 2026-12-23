@@ -58,7 +58,7 @@ def cmd_stamp(args: argparse.Namespace) -> int:
         args.note = stp.find_note(args.repo, args.vault, args.note)
         r = stp.stamp(Path(args.repo), args.vault, args.note, by=args.by, verdict=verdict,
                       reason=args.reason or "", file_anchors=args.file_anchors)
-    except stp.StampError as e:
+    except (stp.StampError, st.Busy) as e:
         print(f"refused: {e}", file=sys.stderr)
         return 2
     print(f"stamped {args.note}: {r.linked} bindings, {len(r.stamp.unresolved)} unresolved mentions, verdict={r.stamp.verdict}")
@@ -78,15 +78,15 @@ def cmd_rebind(args: argparse.Namespace) -> int:
 
 
 def cmd_compact(args: argparse.Namespace) -> int:
-    from . import drift_io, install, stamps as st
+    from . import install, stamp as stp, stamps as st
     vault = Path(args.repo) / args.vault
     p = st.stamps_path(vault)
     size = p.stat().st_size if p.exists() else 0
-    before, kept = st.compact(vault, drift_io.lock(args.repo), args.vault)
+    before, kept = stp.compact(args.repo, args.vault)
     install.install_attributes(Path(args.repo), args.vault)
     print(f"kept {kept} of {before} stamps ({size / 1e6:.1f} MB → {(p.stat().st_size if p.exists() else 0) / 1e6:.1f} MB); "
           "the dropped ones are superseded, and stay in git history")
-    print(f"Then: git add {args.vault}/.livedocs && git commit")
+    print(f"Then: git add drift.lock {args.vault}/.livedocs && git commit")
     return 0
 
 
@@ -141,6 +141,7 @@ def _resolve(args: argparse.Namespace) -> None:
         args.vault = config.load(args.repo).get("vault")
         if not args.vault:
             raise SystemExit("livedocs: --vault is required (or run `livedocs init --vault <path>` first)")
+    args.vault = config.vault_path(args.repo, args.vault)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -249,9 +250,14 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_grade)
 
     args = ap.parse_args(argv)
-    if hasattr(args, "vault") and args.cmd != "new-vault":
-        _resolve(args)
-    return args.fn(args)
+    from .config import ConfigError
+    try:
+        if hasattr(args, "vault") and args.cmd != "new-vault":
+            _resolve(args)
+        return args.fn(args)
+    except ConfigError as e:
+        print(f"livedocs: {e}", file=sys.stderr)
+        return 2
 
 
 def cmd_grade(args: argparse.Namespace) -> int:
@@ -293,13 +299,22 @@ def cmd_affected(args: argparse.Namespace) -> int:
 
 def cmd_verify(args: argparse.Namespace) -> int:
     from . import affected as af, check as ck
-    reports = af.verify(Path(args.repo), args.vault)
-    bad = [r for r in reports if r.state in (ck.CHANGED, ck.BROKEN)]
+    try:
+        reports = af.verify(Path(args.repo), args.vault)
+    except af.CannotVerify as e:
+        print(f"livedocs verify: nothing was checked: {e}", file=sys.stderr)
+        return 2
+    # The gate's rule: a change that can't have made the note wrong (comments, a move) is acked by the
+    # next commit that touches the code, and is no reason for CI to fail.
+    benign = [r for r in reports if ck.mechanically_benign(r)]
+    bad = [r for r in reports if r.state in (ck.CHANGED, ck.BROKEN) and r not in benign]
     if args.json:
         print(json.dumps([r.to_dict() for r in reports], indent=1))
     else:
         counts = Counter(r.state for r in reports)
-        print(f"livedocs verify: {len(reports)} stamped notes — " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+        print(f"livedocs verify: {len(reports)} stamped notes" + (" — " if counts else "") +
+              ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) +
+              (f" ({len(benign)} of the changed only in ways that can't make the note wrong)" if benign else ""))
         for line in af.summary_lines(bad):
             print("  " + line)
         if bad:
@@ -355,8 +370,10 @@ def cmd_install(args: argparse.Namespace) -> int:
 
 def cmd_new_vault(args: argparse.Namespace) -> int:
     from . import install, scaffold
+    from . import config
     repo = Path(args.repo or _repo_default()).resolve()
-    _report(scaffold.new_vault(repo, args.vault.strip("/"), name=args.name, scaffold_modules=args.scaffold_modules,
+    args.vault = config.vault_path(repo, args.vault)
+    _report(scaffold.new_vault(repo, args.vault, name=args.name, scaffold_modules=args.scaffold_modules,
                                dry=args.dry_run), args.dry_run)
     if args.dry_run:
         return 0

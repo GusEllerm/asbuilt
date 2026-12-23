@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 import re
 from pathlib import Path
 
 from .mentions import frontmatter_end
+
+
+class ConfigError(ValueError):
+    pass
 
 
 def load(repo: str | Path) -> dict:
@@ -16,8 +21,20 @@ def load(repo: str | Path) -> dict:
         return {}
     try:
         return json.loads(p.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        return {}
+    except json.JSONDecodeError as e:  # read as empty, it would switch the gate off without a word
+        raise ConfigError(f"{p} is not valid JSON ({e})") from e
+
+
+def vault_path(repo: str | Path, vault: str) -> str:
+    """The vault's path from the repository root, spelled the one way git spells it: `docs/vault/`, `./docs/vault`
+    and an absolute path all mean `docs/vault`. Every lookup compares this text, so another spelling matched
+    no note and `verify` passed."""
+    root = os.path.realpath(repo)
+    path = os.path.expanduser(vault)
+    rel = os.path.relpath(os.path.realpath(path), root) if os.path.isabs(path) else os.path.normpath(path)
+    if rel == os.curdir or rel.split(os.sep)[0] == os.pardir:
+        raise ConfigError(f"the vault has to be a folder inside the repository, not {vault!r}")
+    return Path(rel).as_posix()
 
 
 def ignored(repo: str | Path, path: str, cfg: dict | None = None) -> bool:

@@ -63,6 +63,5 @@ def test_stamp_roundtrip(tmp_path):
     loaded = st.load(tmp_path).for_note("a.md")
     assert loaded == [s]
     lock = {("v/a.md", "p.py#T"): "ab"}
-    assert st.matching(loaded, "sha256:x", lock, "v/a.md") is loaded[0]
-    assert st.matching(loaded, "sha256:x", {("v/a.md", "p.py#T"): "ZZ"}, "v/a.md") is None
-    assert st.matching(loaded, "sha256:other", lock, "v/a.md") is None
+    assert st.vouched(loaded, lock, "v/a.md") == (loaded[0], set())
+    assert st.vouched(loaded, {("v/a.md", "p.py#T"): "ZZ"}, "v/a.md") == (loaded[0], {"p.py#T"})

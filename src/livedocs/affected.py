@@ -23,7 +23,8 @@ def affected(repo: str | Path, vault_rel: str, *, cached: bool = False, base: st
              changed: list[str] | None = None, snapshot: str | Path | None = None,
              refine: bool = False) -> list[ck.Report]:
     """Reports for every note bound to a changed file. `snapshot` runs the checks against a
-    checkout-index copy (the pre-commit gate) while git operations use `repo`."""
+    checkout-index copy (the pre-commit gate) while git operations use `repo`; the gate has stamped the
+    notes this commit edits, so any other edited note there was committed without a stamp."""
     repo = Path(repo)
     if changed is None:
         changed = gitx.changed_files(repo, cached=cached, base=base)
@@ -36,7 +37,23 @@ def affected(repo: str | Path, vault_rel: str, *, cached: bool = False, base: st
     except drift_io.DriftError as e:
         return [ck.Report(n, ck.UNKNOWN, [f"{ck.CHECKER_ERROR}: {e}"]) for n in notes]
     all_stamps = st.load(files_root / vault_rel)
-    return [ck.check(files_root, vault_rel, n, drift_json=dj, all_stamps=all_stamps, refine=refine, git_repo=repo) for n in notes]
+    return [ck.check(files_root, vault_rel, n, drift_json=dj, all_stamps=all_stamps, refine=refine, git_repo=repo,
+                     compare_edited=snapshot is not None) for n in notes]
+
+
+class CannotVerify(RuntimeError):
+    """The records to check against are not there: that must not read as a pass."""
+
+
+def records_missing(lock: dict | None, all_stamps: st.Stamps, vault_rel: str) -> str | None:
+    """Why the stamps and drift.lock (None: there is no such file) can't be checked against each other."""
+    if lock is None and any(s.bindings for s in all_stamps):
+        return "drift.lock is missing, so nothing says which code the notes are bound to. Restore it from git"
+    bound = {d for d, _ in lock or () if d.startswith(f"{vault_rel}/")}
+    if bound and not all_stamps.notes():
+        return (f"drift.lock binds {len(bound)} notes in {vault_rel}, but {vault_rel}/{st.STAMPS_REL} is missing or "
+                "empty. Restore it from git")
+    return None
 
 
 def verify(repo: str | Path, vault_rel: str, *, refine: bool = False) -> list[ck.Report]:
@@ -44,15 +61,24 @@ def verify(repo: str | Path, vault_rel: str, *, refine: bool = False) -> list[ck
     made with --no-verify, merges and rebases, which pre-commit never sees."""
     repo = Path(repo)
     vault = repo / vault_rel
+    if not vault.is_dir():
+        raise CannotVerify(f"there is no vault at {vault_rel}")
     all_stamps = st.load(vault)
     notes = all_stamps.notes()
+    if why := records_missing(drift_io.lock(repo) if (repo / "drift.lock").exists() else None, all_stamps, vault_rel):
+        raise CannotVerify(why)
     if not notes:
         return []
+    try:
+        editing = set(gitx.changed_files(repo))  # an edit in progress: the commit that contains it stamps it
+    except gitx.GitError:
+        editing = set()
     try:
         dj = drift_io.check_json(repo)
     except drift_io.DriftError as e:
         return [ck.Report(n, ck.UNKNOWN, [f"{ck.CHECKER_ERROR}: {e}"]) for n in notes]
-    return [ck.check(repo, vault_rel, n, drift_json=dj, all_stamps=all_stamps, refine=refine) for n in notes]
+    return [ck.check(repo, vault_rel, n, drift_json=dj, all_stamps=all_stamps, refine=refine,
+                     compare_edited=f"{vault_rel}/{n}" not in editing) for n in notes]
 
 
 def _why(r: ck.Report) -> str:

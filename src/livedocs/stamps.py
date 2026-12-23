@@ -8,15 +8,23 @@ means nothing, because a union merge can put an old line after a newer one: `sta
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import re
-from dataclasses import dataclass, field, asdict
+import tempfile
+import time
+from dataclasses import dataclass, field, fields, asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .mentions import frontmatter_end
+
+try:
+    import fcntl
+except ImportError:  # Windows: no lock, as before 0.2.3
+    fcntl = None
 
 STAMPS_REL = ".livedocs/stamps.jsonl"
 INITIAL, UPDATE, ACK = "initial", "update", "ack"
@@ -58,7 +66,8 @@ class Stamp:
         d = json.loads(line)
         d.pop("v", None)  # v1 lines have no version; both formats read the same way
         d["bindings"] = {k: _binding_in(v) for k, v in d["bindings"].items()}
-        return cls(**d)
+        known = {f.name for f in fields(cls)}  # a later version may add fields
+        return cls(**{k: v for k, v in d.items() if k in known})
 
 
 def _tag(prefix: str, h: str) -> str:
@@ -155,13 +164,53 @@ def load(vault: str | Path) -> Stamps:
     return Stamps(_lines(stamps_path(vault)))
 
 
+LOCK_WAIT_S = 60
+_held: set[str] = set()  # vaults this process has locked: stamping locks, and so does the write inside it
+
+
+class Busy(RuntimeError):
+    pass
+
+
+@contextlib.contextmanager
+def writing(vault: str | Path):
+    """One writer at a time. An agent acks several notes with parallel commands; each rewrites the stamps
+    file and drift.lock, and without this the last one wins (24 parallel `drift link`s left 8 bindings)."""
+    p = stamps_path(vault).parent / "cache" / "write.lock"
+    if fcntl is None or str(p) in _held:
+        yield
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("w") as f:
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    raise Busy(f"another livedocs has been writing to {vault} for {LOCK_WAIT_S} s") from None
+                time.sleep(0.05)
+        _held.add(str(p))
+        try:
+            yield
+        finally:
+            _held.discard(str(p))  # closing the file releases the lock
+
+
 def _write(p: Path, lines: list[bytes]) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".tmp")
-    # A blank line between stamps: git then merges two branches that stamped neighbouring notes without a
-    # conflict, on GitHub too, where a pull request ignores `merge=union`.
-    tmp.write_bytes(b"\n".join(l + b"\n" for l in lines))
-    os.replace(tmp, p)  # an interrupted write must not leave half a file
+    fd, tmp = tempfile.mkstemp(prefix=p.name, dir=p.parent)
+    try:
+        # A blank line between stamps: git then merges two branches that stamped neighbouring notes without
+        # a conflict, on GitHub too, where a pull request ignores `merge=union`.
+        with os.fdopen(fd, "wb") as f:
+            f.write(b"\n".join(l + b"\n" for l in lines))
+        os.chmod(tmp, p.stat().st_mode & 0o777 if p.exists() else 0o644)  # mkstemp makes it private
+        os.replace(tmp, p)  # an interrupted write must not leave half a file
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def put(vault: str | Path, stamp: Stamp) -> None:
@@ -169,42 +218,50 @@ def put(vault: str | Path, stamp: Stamp) -> None:
     note goes in note order rather than at the end, so branches that stamp different notes rarely touch
     the same lines."""
     p = stamps_path(vault)
-    lines = _lines(p)
-    notes = [_note_of(l) for l in lines]
-    at = next((i for i, n in enumerate(notes) if n == stamp.note), None)
-    if at is None:
-        at = next((i for i, n in enumerate(notes) if n > stamp.note), len(lines))
     new = stamp.to_json().encode()
-    _write(p, [l for l, n in zip(lines[:at], notes) if n != stamp.note] + [new]
-           + [l for l, n in zip(lines[at:], notes[at:]) if n != stamp.note])
+    with writing(vault):
+        lines = _lines(p)
+        notes = [_note_of(l) for l in lines]
+        at = next((i for i, n in enumerate(notes) if n == stamp.note), None)
+        if at is None:
+            at = next((i for i, n in enumerate(notes) if n > stamp.note), len(lines))
+        _write(p, [l for l, n in zip(lines[:at], notes) if n != stamp.note] + [new]
+               + [l for l, n in zip(lines[at:], notes[at:]) if n != stamp.note])
 
 
 def forget(vault: str | Path, note: str) -> None:
     """Drop a deleted note's stamps."""
     p = stamps_path(vault)
-    lines = _lines(p)
-    kept = [l for l in lines if _note_of(l) != note]
-    if len(kept) != len(lines):
-        _write(p, kept)
+    with writing(vault):
+        lines = _lines(p)
+        kept = [l for l in lines if _note_of(l) != note]
+        if len(kept) != len(lines):
+            _write(p, kept)
 
 
 def compact(vault: str | Path, lock: dict[tuple[str, str], str], vault_rel: str) -> tuple[int, int]:
-    """Keep each existing note's latest stamp, and the one drift.lock matches if that is another (after a
-    merge); drop the rest. Returns (stamps before, stamps kept)."""
+    """Keep each existing note's latest stamp, and the one its text is compared with if that is another
+    (after a merge); drop the rest. Returns (stamps before, stamps kept)."""
     vault = Path(vault)
-    all_stamps = load(vault)
-    before = sum(len(v) for v in all_stamps._lines.values())
-    out: list[bytes] = []
-    for note in all_stamps.notes():
-        f = vault / note
-        if not f.exists():
-            continue
-        stamps = all_stamps.for_note(note)
-        current = matching(stamps, note_hash(f.read_text(encoding="utf-8")), lock, f"{vault_rel}/{note}" if vault_rel else note)
-        keep = [stamps[-1]] if current is None or current is stamps[-1] else [current, stamps[-1]]
-        out += [s.to_json().encode() for s in keep]
-    if before:
-        _write(stamps_path(vault), out)
+    with writing(vault):
+        all_stamps = load(vault)
+        before = sum(len(v) for v in all_stamps._lines.values())
+        out: list[bytes] = []
+        for note in all_stamps.notes():
+            f = vault / note
+            if not f.exists():
+                continue
+            stamps = all_stamps.for_note(note)
+            text_hash = note_hash(f.read_text(encoding="utf-8"))
+            ours = [s for s in stamps if s.note_hash == text_hash]
+            keep = [stamps[-1]]
+            if ours:
+                now = vouched(ours, lock, f"{vault_rel}/{note}" if vault_rel else note)[0]
+                if now is not stamps[-1]:  # another stamp, or (after a merge) one put together from two
+                    keep = [now, *(keep if any(now is s for s in ours) or stamps[-1] not in ours else ())]
+            out += [s.to_json().encode() for s in keep]
+        if before:
+            _write(stamps_path(vault), out)
     return before, len(out)
 
 
@@ -214,14 +271,25 @@ def for_note(all_stamps: "Stamps | list[Stamp]", note: str) -> list[Stamp]:
     return [s for s in all_stamps if s.note == note]
 
 
-def matching(note_stamps: list[Stamp], current_hash: str, lock: dict[tuple[str, str], str], doc: str) -> Stamp | None:
-    """Newest stamp whose note_hash matches and whose bindings are all in drift.lock with the same sig."""
-    for s in reversed(note_stamps):
-        if s.note_hash != current_hash:
-            continue
-        if all(lock.get((doc, t)) == b.sig for t, b in s.bindings.items()):
-            return s
-    return None
+def vouched(stamps: list[Stamp], lock: dict[tuple[str, str], str], doc: str) -> tuple[Stamp, set[str]]:
+    """What `stamps` (one note's, oldest first) vouch for, and the targets where drift.lock says otherwise.
+
+    Normally the newest stamp, with nothing left over. After a merge, git may have combined two branches'
+    drift.lock: the newest stamp then takes each binding the lock doesn't agree with from the other branch's
+    stamp. Where no stamp agrees, the lock can't say what changed, and the caller compares with the stamp.
+    (Until 0.2.3 one such binding made the whole note `unknown`, and `unknown` passes.)"""
+    newest = stamps[-1]
+    agrees = lambda s, t: t in s.bindings and s.bindings[t].sig == lock.get((doc, t))
+    whole = next((s for s in reversed(stamps) if all(agrees(s, t) for t in s.bindings)), None)
+    if whole is not None:
+        return whole, set()
+    bindings, odd = {}, set()
+    for t, b in newest.bindings.items():
+        other = next((s for s in reversed(stamps) if agrees(s, t)), None)
+        bindings[t] = other.bindings[t] if other else b
+        if other is None:
+            odd.add(t)
+    return replace(newest, bindings=bindings), odd
 
 
 def latest(note_stamps: list[Stamp]) -> Stamp | None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -98,12 +99,15 @@ def find_note(repo: str | Path, vault_rel: str, arg: str) -> str:
     """The vault-relative path of the note `arg` names. Agents and people write a note's path from the
     vault, from the repository root (as git prints it) or from the current directory, with or without
     `.md`; all of them mean the same note."""
-    vault = Path(repo).resolve() / vault_rel
-    for base in (vault, Path(repo).resolve(), Path.cwd()):
+    root = Path(repo).resolve()
+    vault = root / vault_rel
+    for base in (vault, root, Path.cwd()):
         for name in (arg, arg + ".md"):
-            p = (base / name).resolve()
-            if p.suffix == ".md" and p.is_file() and p.is_relative_to(vault.resolve()):
-                return p.relative_to(vault.resolve()).as_posix()
+            p = Path(os.path.normpath(base / name))  # not resolve(): a note may be a link to another file
+            if not p.is_relative_to(vault):  # the repository reached through a link (/var on macOS)
+                p = p.parent.resolve() / p.name
+            if p.suffix == ".md" and p.is_file() and p.is_relative_to(vault):
+                return p.relative_to(vault).as_posix()
     raise StampError(f"no note called {arg!r} in {vault_rel}/")
 
 
@@ -111,10 +115,23 @@ def forget(repo: str | Path, vault_rel: str, note: str) -> None:
     """Drop a deleted (or renamed) note's stamps and bindings."""
     repo = Path(repo)
     doc = f"{vault_rel}/{note}" if vault_rel else note
-    for d, t in drift_io.lock(repo):
-        if d == doc:
-            drift_io.unlink(repo, d, t)
-    st.forget(repo / vault_rel, note)
+    with st.writing(repo / vault_rel):
+        for d, t in drift_io.lock(repo):
+            if d == doc:
+                drift_io.unlink(repo, d, t)
+        st.forget(repo / vault_rel, note)
+
+
+def compact(repo: str | Path, vault_rel: str) -> tuple[int, int]:
+    """Drop superseded stamps, and the stamps and bindings of notes that are gone."""
+    repo = Path(repo)
+    vault, prefix = repo / vault_rel, f"{vault_rel}/"
+    for note in sorted({d[len(prefix):] for d, _ in drift_io.lock(repo) if d.startswith(prefix)}):
+        if not (vault / note).exists():
+            for d, t in drift_io.lock(repo):
+                if d == prefix + note:
+                    drift_io.unlink(repo, d, t)
+    return st.compact(vault, drift_io.lock(repo), vault_rel)
 
 
 def _says_the_same(a: st.Stamp, b: st.Stamp) -> bool:
@@ -122,15 +139,45 @@ def _says_the_same(a: st.Stamp, b: st.Stamp) -> bool:
            (b.note_hash, b.bindings, b.mentions, b.unresolved, b.dangling)
 
 
+def _previous(vault: Path, note: str, text_hash: str) -> st.Stamp | None:
+    """The newest stamp of this text, else the newest of all: after a merge the newer one may be the other
+    branch's, of the note as it was."""
+    stamps = st.load(vault).for_note(note)
+    return st.latest([s for s in stamps if s.note_hash == text_hash]) or st.latest(stamps)
+
+
+def _refuse(previous: st.Stamp | None, current: str, verdict: str | None, reason: str) -> None:
+    if verdict == st.ACK:
+        if previous is None:
+            raise StampError("--ack needs an earlier stamp")
+        if previous.note_hash != current:
+            raise StampError("note body changed since the last stamp: that is an update, not an ack")
+        if not reason:
+            raise StampError("--ack requires --reason")
+    elif verdict in (None, st.UPDATE) and previous is not None and previous.note_hash == current:
+        raise StampError("note body unchanged since the last stamp: use --ack --reason to re-verify without edits")
+
+
 def stamp(repo: str | Path, vault_rel: str, note: str, *, by: str, verdict: str | None = None,
           reason: str = "", file_anchors: bool = False, idx: sy.SymbolIndex | None = None,
           only_if_changed: bool = False) -> StampResult:
     repo = Path(repo)
+    text = (repo / vault_rel / note).read_text(encoding="utf-8")
+    if not config.is_snapshot(repo, note, text):
+        current = st.note_hash(text)
+        _refuse(_previous(repo / vault_rel, note, current), current, verdict, reason)
+        idx = idx or sy.index(repo, "WORKTREE")  # the slow part: before the lock, so parallel acks share it
+    with st.writing(repo / vault_rel):
+        return _stamp(repo, vault_rel, note, by, verdict, reason, file_anchors, idx, only_if_changed)
+
+
+def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, reason: str, file_anchors: bool,
+           idx: sy.SymbolIndex | None, only_if_changed: bool) -> StampResult:
     vault = repo / vault_rel
     doc = f"{vault_rel}/{note}" if vault_rel else note
     text = (vault / note).read_text(encoding="utf-8")
     current = st.note_hash(text)
-    previous = st.latest(st.for_note(st.load(vault), note))
+    previous = _previous(vault, note, current)
 
     if verdict is None:
         verdict = st.INITIAL if previous is None else st.UPDATE
@@ -147,17 +194,8 @@ def stamp(repo: str | Path, vault_rel: str, note: str, *, by: str, verdict: str 
                      stamped=st.now_iso(), by=by, verdict=verdict, reason=reason or "snapshot", snapshot=True)
         st.put(vault, s)
         return StampResult(s, 0, [])
-    if verdict == st.ACK:
-        if previous is None:
-            raise StampError("--ack needs an earlier stamp")
-        if previous.note_hash != current:
-            raise StampError("note body changed since the last stamp: that is an update, not an ack")
-        if not reason:
-            raise StampError("--ack requires --reason")
-    elif verdict == st.UPDATE and previous is not None and previous.note_hash == current:
-        raise StampError("note body unchanged since the last stamp: use --ack --reason to re-verify without edits")
+    _refuse(previous, current, verdict, reason)
 
-    idx = idx or sy.index(repo, "WORKTREE")
     mode = path_anchor_mode(repo, file_anchors)
     ms = mn.mentions(text)
     resolutions = sy.resolve_note(doc, text, idx, ms)
@@ -254,15 +292,17 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
     stamp (1,027 of one adopter's 1,043 rebind stamps said nothing new). Returns (rebound, edited, unchanged)."""
     repo = Path(repo)
     vault = repo / vault_rel
-    all_stamps = st.load(vault)
     idx = sy.index(repo, "WORKTREE")
     done, skipped, unchanged = [], [], 0
-    for note in all_stamps.notes():
+    for note in st.load(vault).notes():
         p = vault / note
-        latest = st.latest(st.for_note(all_stamps, note))
-        if not p.exists() or latest is None or latest.snapshot:
+        if not p.exists():
             continue
-        if latest.note_hash != st.note_hash(p.read_text(encoding="utf-8")):
+        text_hash = st.note_hash(p.read_text(encoding="utf-8"))
+        latest = _previous(vault, note, text_hash)
+        if latest is None or latest.snapshot:
+            continue
+        if latest.note_hash != text_hash:
             skipped.append(note)
             continue
         if stamp(repo, vault_rel, note, by=by, verdict=st.ACK, reason=reason, idx=idx, only_if_changed=True).unchanged:

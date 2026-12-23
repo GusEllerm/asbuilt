@@ -19,6 +19,7 @@ import json
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -154,8 +155,13 @@ def install_attributes(repo: Path, vault_rel: str, w: Writer | None = None) -> N
     w = w or Writer(repo)
     p = repo / vault_rel / ".livedocs" / ".gitattributes"
     text = w.read(p) or ""
-    if "stamps.jsonl" not in text:
-        w.write(p, text + ATTRIBUTES)
+    if "stamps.jsonl" in text:
+        return
+    stamps = f"{vault_rel}/.livedocs/stamps.jsonl"
+    out = subprocess.run(["git", "-C", str(repo), "check-attr", "merge", "--", stamps], capture_output=True, text=True).stdout
+    if out.strip() and not out.strip().endswith(": unspecified"):
+        return  # the project has its own rule for this file, and a rule closer to the file would win
+    w.write(p, text + ATTRIBUTES)
 
 
 def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] = (), w: Writer | None = None) -> Path:
@@ -218,7 +224,7 @@ def check_languages(repo: Path) -> str | None:
     those notes would silently bind nothing (the failure the 0.1.2 code-discovery fix was about)."""
     from . import gitx, ts
     try:
-        files = gitx.run(repo, "ls-files").split("\n")
+        files = gitx.paths(repo, "ls-files")
     except gitx.GitError:
         return None
     if any(ts.is_ts(f) for f in files) and not ts.available():

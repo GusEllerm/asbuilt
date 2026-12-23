@@ -22,7 +22,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config, configkeys, ts
+from . import config, configkeys, gitx, ts
 from .mentions import CAPS, DOTTED, NAME, PATH, Mention
 
 FUNCTION, CLASS, METHOD, ATTRIBUTE, CONSTANT, FILE = "function", "class", "method", "attribute", "constant", "file"
@@ -263,9 +263,9 @@ def index(repo: str | Path, ref: str = "HEAD", roots: tuple[str, ...] | None = N
         all_files = {str(p.relative_to(repo)) for p in repo.rglob("*") if p.is_file()}
     elif ref == "WORKTREE":
         extra = ("--others", "--exclude-standard") if untracked else ()  # not yet committed, not ignored
-        all_files = {l for l in _git(repo, "ls-files", "--cached", *extra).split("\n") if l}
+        all_files = set(gitx.paths(repo, "ls-files", "--cached", *extra))
     else:
-        all_files = {l for l in _git(repo, "ls-tree", "-r", "--name-only", ref).split("\n") if l}
+        all_files = set(gitx.paths(repo, "ls-tree", "-r", "--name-only", ref))
     cfg = config.load(repo)
     if cfg.get("ignore_paths"):
         all_files = {f for f in all_files if not config.ignored(repo, f, cfg)}

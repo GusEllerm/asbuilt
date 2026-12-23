@@ -95,6 +95,10 @@ def anchors_for(check: dict, doc: str) -> list[dict] | None:
 BROKEN_CODES = frozenset({"symbol_not_found", "file_not_found"})
 
 
+def parse_lock(text: str) -> dict[tuple[str, str], str]:
+    return {(b["doc"], b["target"]): b["sig"] for b in tomllib.loads(text).get("bindings", ())}
+
+
 _LOCKS: dict[str, tuple[tuple[int, int, int], dict[tuple[str, str], str]]] = {}
 
 
@@ -109,7 +113,6 @@ def lock(repo: str | Path, lock_path: str = "drift.lock") -> dict[tuple[str, str
     key, version = str(p.resolve()), (stt.st_ino, stt.st_mtime_ns, stt.st_size)
     hit = _LOCKS.get(key)
     if hit is None or hit[0] != version:
-        data = tomllib.loads(p.read_text(encoding="utf-8"))
-        hit = (version, {(b["doc"], b["target"]): b["sig"] for b in data.get("bindings", ())})
+        hit = (version, parse_lock(p.read_text(encoding="utf-8")))
         _LOCKS[key] = hit
     return dict(hit[1])

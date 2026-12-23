@@ -212,8 +212,8 @@ def compare(path: str, old: str | None, new: str | None) -> list[Change]:
 
 
 def _changed(repo: Path, args: list[str]) -> list[tuple[str, str]]:
-    out = gitx.run(repo, "diff", "--name-status", "--no-renames", *args)
-    return [(l.split("\t", 1)[0][0], l.split("\t", 1)[1]) for l in out.splitlines() if "\t" in l]
+    out = gitx.paths(repo, "diff", "--name-status", "--no-renames", *args)  # status, path, status, path, …
+    return [(status[0], path) for status, path in zip(out[::2], out[1::2])]
 
 
 def _index_blob(repo: Path, path: str) -> str | None:

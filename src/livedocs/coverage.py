@@ -72,10 +72,10 @@ def coverage(repo: str | Path, vault_rel: str) -> list[NoteCoverage]:
 def _has_untracked_code(repo: Path) -> bool:
     from . import gitx
     try:
-        out = gitx.run(repo, "ls-files", "--others", "--exclude-standard")
+        files = gitx.paths(repo, "ls-files", "--others", "--exclude-standard")
     except gitx.GitError:
         return False
-    return any(sy.is_code(f) or f.endswith((".json", ".jsonc")) for f in out.splitlines())
+    return any(sy.is_code(f) or f.endswith((".json", ".jsonc")) for f in files)
 
 
 def report(rows: list[NoteCoverage], as_json: bool = False) -> str:
