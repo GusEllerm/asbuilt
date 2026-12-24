@@ -64,8 +64,8 @@ Agent decisions; the user can change each.
 
 ## Open threads / next steps
 
-1. **The user:** have the fixes to stage 3 checked, then merge the three branches (D34). They are stacked, so they merge in order.
-2. **Stage 4** (one lock for all writers, `Workspace`, `RecordStore`, `SnapshotSession`) is not started, as agreed. Until stage 7, everything written by livedocs and by 0.1 is still read: `py2:` and bare hashes, `.livedocs/`, `file_anchors`.
+1. **Done (D35):** the architect passed the fixes to stage 3, and the three branches are merged into `main` as pull requests 2, 3 and 4, with CI green after each.
+2. **Stage 4** (one lock for all writers, `Workspace`, `RecordStore`, `SnapshotSession`) is not started, as agreed: its brief comes from the user's architect. Until stage 7, everything written by livedocs and by 0.1 is still read: `py2:` and bare hashes, `.livedocs/`, `file_anchors`.
 3. The blueprint makes 0.5.0 the version to upgrade through; D33 says 0.5.1.
 4. Seen and left as it was: `signatures` leaves out `tests/`, `scripts/` and the like even if `code_roots` names them, while the index then reads them.
 5. In TypeScript, `signatures` shows an exported namespace whole, so a change in the body of a function in it, or in a name that it doesn't export, is listed as a change of its signature. Seen while the tests were written, and left as it was.
