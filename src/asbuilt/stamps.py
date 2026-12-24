@@ -279,11 +279,11 @@ class Busy(RuntimeError):
 def writing(vault: str | Path):
     """One writer at a time. An agent acks several notes with parallel commands; each rewrites the stamps
     file and drift.lock, and without this the last one wins (24 parallel `drift link`s left 8 bindings)."""
-    p = stamps_path(vault).parent / "cache" / "write.lock"
+    p = stamps_path(vault).parent / "cache" / "write.lock"  # as `names.cache` has it, which makes the folder
     if fcntl is None or str(p) in _held:
         yield
         return
-    p.parent.mkdir(parents=True, exist_ok=True)
+    names.cache(vault)
     with p.open("w") as f:
         deadline = time.monotonic() + LOCK_WAIT_S
         while True:

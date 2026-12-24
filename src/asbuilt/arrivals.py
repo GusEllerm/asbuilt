@@ -21,7 +21,7 @@ def _last(name: str) -> str:
     return name.rsplit(".", 1)[-1]
 
 
-def _defined(path: str, source: str | None) -> set[str]:
+def defined(path: str, source: str | None) -> set[str]:
     """The names `source` defines, each by its last part, as far as a mention could mean them."""
     if source is None:
         return set()
@@ -98,7 +98,7 @@ def notes(repo: Path, vault_rel: str, staged: list[str], all_stamps: st.Stamps, 
         # Parsing is what costs here, so only a file with one of the words in it is parsed.
         if not (sy.is_code(p) or not sy.is_excluded(p)) or not wanted.names.keys() & {*_WORD.findall(a or ""), *_WORD.findall(b or ""), *_file_names(p)}:
             continue
-        before, after = _defined(p, a), _defined(p, b)
+        before, after = defined(p, a), defined(p, b)
         for name in before ^ after:
             hits |= {(n, raw) for n, raw, several in wanted.names.get(name, ()) if several or name in after}
     out: dict[str, list[str]] = {}

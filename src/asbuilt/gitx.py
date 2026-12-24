@@ -27,6 +27,14 @@ def paths(repo: str | Path, *args: str) -> list[str]:
     return [x for x in p.stdout.decode("utf-8", "surrogateescape").split("\0") if x]
 
 
+def grep(repo: str | Path, *args: str) -> list[str]:
+    """The files that `git grep` finds something in (`<ref>:<path>` when it looks in a commit)."""
+    p = subprocess.run(["git", "-C", str(repo), "grep", "-lz", *args], capture_output=True, timeout=120)
+    if p.returncode > 1:  # 1: nothing found
+        raise GitError(f"git grep {' '.join(args)}: {p.stderr.decode(errors='replace').strip()}")
+    return [x for x in p.stdout.decode("utf-8", "surrogateescape").split("\0") if x]
+
+
 def unstaged_files(repo: str | Path) -> list[str]:
     """Files whose text here is not what is staged, so not what a commit would contain."""
     return paths(repo, "diff", "--name-only", "--no-renames")

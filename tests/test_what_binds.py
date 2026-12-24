@@ -445,6 +445,14 @@ def test_finding_arrivals_starts_few_processes_and_parses_only_what_may_matter(r
 
 # --- plain words, and `rebind`
 
+def _unbind(repo, word, target):
+    """N.md as a version left it that couldn't see the code."""
+    p = repo / V / ".asbuilt/stamps.jsonl"
+    p.write_text("".join(json.dumps(s | {"bindings": {}, "mentions": {}, "unresolved": [word]} if (s := json.loads(l))["note"] == "N.md" else s) + "\n"
+                         for l in p.read_text().splitlines() if l))
+    drift_io.unlink(repo, f"{V}/N.md", target)
+
+
 def test_rebind_leaves_a_word_whose_code_came_after_the_note(repo, capsys):
     """Found moving an adopter: `kind`, a field of its event format, was bound to a variable in a later script."""
     _note(repo, "An event has a `kind`, and `later_helper()` reads it.")
@@ -456,7 +464,69 @@ def test_rebind_leaves_a_word_whose_code_came_after_the_note(repo, capsys):
     assert _targets(repo) == {"src/pkg/tool.py#later_helper"}  # a call can only be about code
     capsys.readouterr()
     assert cli.main(["coverage"]) == 0
-    assert "nothing checks yet" not in capsys.readouterr().out  # and it isn't offered again
+    out = capsys.readouterr().out
+    assert "nothing checks yet" not in out  # `rebind` wouldn't bind it
+    assert "code written after the note" in out and "N.md: `kind` → `src/pkg/tool.py#kind`" in out
+
+
+@pytest.mark.parametrize("move", ["file", "language", "scope"])
+def test_rebind_binds_a_word_whose_code_moved_since(repo, move, capsys):
+    """The word's code is in another file by now, and it was the name of some code when the note was written."""
+    (repo / "src/pkg/tool.py").write_text("def total():\n    return 1\n")
+    _note(repo, "The `total` is right.")
+    _commit(repo)
+    _git(repo, "rm", "-q", "src/pkg/tool.py")
+    new, src = {"file": ("src/pkg/sums.py", "def total():\n    return 1 + 0\n"), "language": ("web/sums.ts", "export function total() { return 1; }\n"),
+                "scope": ("src/pkg/sums.py", "class Bill:\n    def total(self):\n        return 1\n")}[move]
+    (repo / new).parent.mkdir(exist_ok=True)
+    (repo / new).write_text(src)
+    _unbind(repo, "total", "src/pkg/tool.py#total")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "past the gate")
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0
+    assert {t.split("#")[0] for t in _targets(repo)} == {new} and "written after the note" not in capsys.readouterr().out
+
+
+@pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="ssh-keygen is not installed")
+def test_a_signed_history_says_when_a_note_was_written(repo):
+    """With `log.showSignature`, git log prints the signature before what was asked for."""
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(repo / ".git/key")], check=True)
+    for k, v in (("gpg.format", "ssh"), ("user.signingkey", str(repo / ".git/key.pub")), ("commit.gpgsign", "true"), ("log.showSignature", "true")):
+        _git(repo, "config", k, v)
+    (repo / "src/pkg/tool.py").write_text("kind = 1\n")
+    _note(repo, "An event has a `kind`.")
+    _commit(repo)
+    _unbind(repo, "kind", "src/pkg/tool.py")
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/tool.py"}
+
+
+def test_rebind_says_what_it_leaves_and_what_it_drops(repo, capsys):
+    (repo / "src/pkg/big.ts").write_text("export const a = 1;\n")
+    _note(repo, "An event has a `kind`, see `src/pkg/big.ts`.")
+    _commit(repo)
+    (repo / "src/pkg/tool.py").write_text("kind = 1\n")
+    (repo / ".asbuilt/config.json").write_text('{"vault": "docs/vault", "path_anchors": "default-export"}')
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "past the gate")
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0
+    out = capsys.readouterr().out
+    assert "1 word in 1 note is also the name of code written after the note, so nothing binds it" in out
+    assert """Nothing checks these any more: a path to a module binds only its default export. Name the code the sentence is about, as `path/to/file#name`:
+  N.md: `src/pkg/big.ts` (line 3)
+""" in out
+
+
+def test_rebind_leaves_a_word_that_other_code_had_and_has(repo):
+    """`status` was a field of a config file, and still is. That says nothing about the script that came later."""
+    (repo / "package.json").write_text('{"extra": {"status": 1}}\n')
+    _note(repo, "Every note has a `status`.")
+    _commit(repo)
+    (repo / "src/pkg/tool.py").write_text("def status():\n    return 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "past the gate")
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == set()
 
 
 def test_rebind_binds_a_word_whose_code_was_there(repo):
@@ -464,10 +534,7 @@ def test_rebind_binds_a_word_whose_code_was_there(repo):
     (repo / "src/pkg/tool.py").write_text("kind = 1\n")
     _note(repo, "An event has a `kind`.")
     _commit(repo)
-    p = repo / V / ".asbuilt/stamps.jsonl"
-    p.write_text("".join(json.dumps(s | {"bindings": {}, "mentions": {}, "unresolved": ["kind"]} if (s := json.loads(l))["note"] == "N.md" else s) + "\n"
-                         for l in p.read_text().splitlines() if l))
-    drift_io.unlink(repo, f"{V}/N.md", "src/pkg/tool.py")
+    _unbind(repo, "kind", "src/pkg/tool.py")
     assert cli.main(["rebind"]) == 0
     assert _targets(repo) == {"src/pkg/tool.py"}
 
@@ -475,7 +542,7 @@ def test_rebind_binds_a_word_whose_code_was_there(repo):
 # --- why a name isn't checked any more
 
 @pytest.mark.parametrize("change, says", [
-    (lambda p: p.write_text("export const a = 1;\n" * 601), "src/pkg/big.ts is over 600 lines, and a path to a module that long binds only its default export"),
+    (lambda p: p.write_text("export const a = 1;\n" * 601), "any more: a path to a module of over 600 lines binds only its default export. Name the code"),
     (lambda p: p.unlink(), "because the code it named is gone"),
 ])
 def test_a_dropped_path_gets_its_real_reason(repo, change, says, capsys):
@@ -503,7 +570,34 @@ def test_a_path_the_settings_leave_out_is_not_called_gone(repo, capsys):
     capsys.readouterr()
     _commit(repo)
     out = capsys.readouterr().out
-    assert "web/smoke.mjs is not among the files read as code here" in out and "is gone" not in out
+    assert "nothing checks `web/smoke.mjs` (line 3) any more: outside the `code_roots` in .asbuilt/config.json\n" in out
+    assert "is gone" not in out and "Name the code" not in out  # which would not bind it
+
+
+@pytest.mark.parametrize("mention, file", [("`tools.yml`", "tools.yml"), ("`src/pkg/a.py#foo`", "src/pkg/a.py")])
+def test_a_file_the_settings_ignore_is_not_called_gone(repo, mention, file, capsys):
+    (repo / "tools.yml").write_text("a: 1\n")
+    _note(repo, f"See {mention}.")
+    _commit(repo)
+    assert _targets(repo)
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": "docs/vault", "ignore_paths": [file]}))
+    _note(repo, f"Corrected: see {mention}.")
+    capsys.readouterr()
+    _commit(repo)
+    out = capsys.readouterr().out
+    assert "any more: left out by `ignore_paths` in .asbuilt/config.json" + (f" ({file})" if "#" in mention else "") + "\n" in out and "is gone" not in out
+
+
+def test_a_name_that_is_gone_from_a_file_that_is_here_is_called_gone(repo, capsys):
+    _note(repo, "See `src/pkg/a.py#foo`.")
+    _commit(repo)
+    (repo / "src/pkg/a.py").write_text("def other():\n    return 1\n")
+    for n in ("A.md", "B.md"):
+        _note(repo, "Nothing.", n)
+    _note(repo, "Corrected: see `src/pkg/a.py#foo`.")
+    capsys.readouterr()
+    _commit(repo)
+    assert "because the code it named is gone" in capsys.readouterr().out
 
 
 # --- the versions of a workflow's actions
@@ -526,10 +620,23 @@ BUMPED = WORKFLOW.replace("@v4", "@v5").replace("36300bab3f61b84e19f32b6bd26b789
     ("runs pytest", BUMPED.replace("setup-uv", "setup-ruff"), True),
     ("runs pytest", BUMPED + "      - run: ls\n", True),
     ("checks out with v4", BUMPED, True),
-    ("uses setup-uv 10", BUMPED, False),  # a bare number says too little to go by
+    ("uses setup-uv 10", BUMPED, True),
+    ("runs 10 jobs", BUMPED, False),  # a bare number says too little to go by
+    ("needs a contrast of 4.5", BUMPED, False),
+    ("has to stay below v5 of checkout", BUMPED, True),
+    ("needs astral-sh/setup-uv older than 11", BUMPED, True),
+    ("has V4 of checkout", BUMPED, True),
+    ("pins setup-uv,\nat an old release", BUMPED, True),
+    ("runs setup-uv first", BUMPED, False),
+    ("does a checkout for each release", BUMPED, False),  # not the action
+    ("uses `checkout` at its latest", BUMPED, True),
+    ("runs pytest", BUMPED.replace("@v5", "@main"), True),
+    ("runs pytest", BUMPED.replace("@v5", "@" + "b" * 40), True),
+    ("runs pytest", BUMPED.replace(" # v11.0.0", ""), True),
     ("pins setup-uv at v10.4", BUMPED, True),
     ("pins setup-uv at 36300bab3f61", BUMPED, True),
-    ("is on v4.1 and v40 of something else", BUMPED, False),
+    ("pins it at 10.4.2", BUMPED, True),
+    ("is on v40 and 4.1 of something else", BUMPED, False),
 ])
 def test_other_versions_of_the_same_actions_ask_only_a_note_that_says_the_version(repo, says, after, asks, capsys):
     """Every Dependabot pull request asked about each note that names the workflow, and held up the deploy."""
@@ -542,10 +649,28 @@ def test_other_versions_of_the_same_actions_ask_only_a_note_that_says_the_versio
     _git(repo, "commit", "-qam", "a bot, past the gate")
     capsys.readouterr()
     assert _verify() == int(asks)
-    if not asks:
+    if asks:
+        assert cli.main(["check", "N.md"]) == 1 and "ci.yml#" not in capsys.readouterr().out
+    else:
         assert "can't make the note wrong" in capsys.readouterr().out
         assert cli.main(["ack"]) == 0
         assert _state(repo, "N.md").state == ck.FRESH
+
+
+@pytest.mark.parametrize("was, now, mention", [
+    ("jobs:\n  a:\n    uses: org/repo/.github/workflows/x.yml@v1\n", "@v2", "ci.yml"),  # another repository's workflow, not an action
+    ("steps:\n  - run: |\n      cat > x.yml <<E\n      - uses: actions/checkout@v1\n", "@v2", "ci.yml"),  # what a script writes
+    ("steps:\n  - uses: actions/checkout@v1\n", "@v2", "ci.yml#*"),  # every change was asked for
+])
+def test_what_looks_like_an_actions_version_and_is_not_one_asks(repo, was, now, mention):
+    ci = repo / ".github/workflows/ci.yml"
+    ci.parent.mkdir(parents=True)
+    ci.write_text(was)
+    _note(repo, f"See `.github/workflows/{mention}`.")
+    _commit(repo)
+    ci.write_text(was.replace("@v1", now))
+    _git(repo, "commit", "-qam", "past the gate")
+    assert _verify() == 1
 
 
 # --- what `verify` and `compact` say about the notes they can say nothing about
@@ -559,8 +684,21 @@ def test_verify_says_why_a_note_is_unknown(repo, capsys):
     capsys.readouterr()
     assert _verify() == 0
     out = capsys.readouterr().out
-    assert "unknown (1), names no code that is here, so nothing checks it: N.md" in out
+    assert "unknown (1), bound to no code, so nothing checks it: N.md" in out
     assert "unknown (1), the note is gone and its stamp is still here, which `asbuilt compact` drops: Gone.md" in out
     assert cli.main(["compact"]) == 0
     assert "no stamp is left for 1 note that is gone: Gone.md" in capsys.readouterr().out
     assert _verify() == 0 and "is gone" not in capsys.readouterr().out
+
+
+def test_verify_lists_a_note_once(repo, capsys):
+    """A note that waited for its code is not also one that is bound to no code."""
+    _note(repo, "Calls `soon_here()`.")
+    _commit(repo)
+    (repo / "src/pkg/tool.py").write_text("def soon_here():\n    return 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "past the gate")
+    capsys.readouterr()
+    assert _verify() == 0
+    out = capsys.readouterr().out
+    assert "is here now, as after a merge" in out and "bound to no code" not in out and out.count("N.md") == 1

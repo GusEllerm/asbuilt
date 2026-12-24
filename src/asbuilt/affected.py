@@ -158,7 +158,7 @@ def unparsed(rs: list[ck.Report]) -> str | None:
 def unknown(rs: list[ck.Report], notes: int = 12) -> list[str]:
     """Why nothing can be said about the notes that are `unknown`, for `verify`: each reason with its notes. Files that
     don't parse and texts without a stamp have lines of their own (`unparsed`, `uncovered`)."""
-    says = {"unbound": "names no code that is here, so nothing checks it",
+    says = {"unbound": "bound to no code, so nothing checks it",
             "note-missing": "the note is gone and its stamp is still here, which `asbuilt compact` drops",
             ck.EDITED: "edited since its stamp, and the commit that contains the edit stamps it",
             ck.WAS_DATED: "a dated record when it was stamped, and no longer one: `asbuilt ack` binds it",

@@ -10,25 +10,32 @@ Fixes from moving eleven projects off livedocs.
 **Fewer needless questions**
 
 - A workflow that only uses other versions of the same actions no longer asks about the notes that name it, so a
-  Dependabot pull request passes `asbuilt verify`. A note that says the old version (`v4`) is still asked about.
-- `rebind` leaves a plain word (`kind`, `check`) alone if the code that has the name was written after the note. 0.5.0
-  bound such words to unrelated code. Editing the note binds them, as before.
+  Dependabot pull request that updates actions passes `asbuilt verify`. A note that says something about those versions
+  ("stay below v5", "setup-uv is pinned") is still asked about. The job needs `fetch-depth: 0`, as in the guide.
+- `rebind` leaves a plain word (`kind`, `check`) alone if it became the name of some code only after the note was written.
+  0.5.0 bound such words to unrelated code. `asbuilt coverage` lists them, with what to write if the note means that code,
+  and editing the note binds them, as before.
 
 **Reasons that are right**
 
 - A path that stops being checked because its file grew past 600 lines, or because the settings leave it out, is no longer
   called "gone".
+- `rebind` says what nothing checks any more, and why. Until now it dropped those without a word.
 - `verify` says why each note is `unknown`.
-- `compact` names the notes that are gone and whose stamps it drops.
+- `compact` names the notes that are gone and whose stamps it drops, and refuses a sparse checkout, where notes that are only
+  left out looked gone.
 - The instructions `init` writes to `AGENTS.md` said that a path to any module binds the whole file. A path to a Python file
-  binds nothing by itself. Run `asbuilt init` once to correct them.
+  binds nothing by itself. Run `asbuilt init` once to correct them; it works on files with Windows line endings too.
 
 **Moving from livedocs**
 
 - `init` leaves the next tool's section in `AGENTS.md` as it is. 0.5.0 put a blank line at the top of a block that begins
   with a marker, such as Baesian's.
 - `init` also names files that build the old path in parts (`ROOT / ".livedocs"`) and Python files that import `livedocs`.
-- After a pull or a merge that brings the move, the cache in the old folder follows by itself, and is never committed.
+- After a pull or a merge that brings the move, the cache in the old folder follows by itself. The cache is never committed,
+  also not on a branch from before the move.
+
+For scripts that read `--json`: findings have a new kind, `action-versions`, and `coverage` has a new key, `later`.
 
 ## 0.5.0
 

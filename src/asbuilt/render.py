@@ -32,6 +32,7 @@ def render(r: Report, max_chars: int = 1500, show_warnings: bool = True, max_war
         # Real changes first; benign "changed elsewhere" annotations only when they are all there is.
         findings = [f for f in findings if f.kind != astdiff.UNCHANGED]
     for f in findings:
+        at = f.path + (f"#{f.qualname}" if f.qualname else "")
         loc = f"Note lines mentioning it: {', '.join(map(str, f.note_lines)) or '?'}."
         if f.kind == "anchor-missing":
             body.append(f"{f.target}: no longer found ({f.detail}). {loc}")
@@ -39,22 +40,22 @@ def render(r: Report, max_chars: int = 1500, show_warnings: bool = True, max_war
             why = f" ({f.detail})" if f.detail and f.detail != "file changed" else ""
             body.append(f"{f.path}: file changed since {f.base_commit[:7] if f.base_commit else 'it was stamped'}{why}. {loc}")
         elif f.kind == astdiff.UNCHANGED:
-            body.append(f"{f.path}#{f.qualname}: {f.detail or 'unchanged'}. {loc}")
+            body.append(f"{at}: {f.detail or 'unchanged'}. {loc}")
         elif f.kind == "moved":
-            body.append(f"{f.path}#{f.qualname}: {f.detail} (unchanged there). {loc}")
+            body.append(f"{at}: {f.detail} (unchanged there). {loc}")
         elif f.kind == "moved-from-named-file":
-            body.append(f"{f.path}#{f.qualname}: {f.detail} (unchanged there), but the note names {f.path}. {loc}")
+            body.append(f"{at}: {f.detail} (unchanged there), but the note names {f.path}. {loc}")
         elif f.kind == astdiff.REMOVED:
-            body.append(f"{f.path}#{f.qualname}: no longer defined in the file. {loc}")
+            body.append(f"{at}: no longer defined in the file. {loc}")
         elif f.kind == astdiff.ADDED:
-            body.append(f"{f.path}#{f.qualname}: newly defined since last verified. {loc}")
+            body.append(f"{at}: newly defined since last verified. {loc}")
         elif f.kind == "arrived":
-            body.append(f"{f.path + (f'#{f.qualname}' if f.qualname else '')}: exists now, and the note says something isn't there until {f.detail} does. {loc}")
+            body.append(f"{at}: exists now, and the note says something isn't there until {f.detail} does. {loc}")
         elif f.kind == "unknown-base":
-            body.append(f"{f.path}#{f.qualname}: changed since its stamp (this clone's history doesn't have the code as it was then)\n  now: {astdiff.first_line(f.now)}\n{loc}")
+            body.append(f"{at}: changed since its stamp (this clone's history doesn't have the code as it was then)\n  now: {astdiff.first_line(f.now)}\n{loc}")
         else:
             was, now = astdiff.first_line(f.was), astdiff.first_line(f.now)
-            line = f"{f.path}#{f.qualname}: {f.detail or f'{f.kind} changed'}"
+            line = f"{at}: {f.detail or f'{f.kind} changed'}"
             if was != now or f.kind == astdiff.SIGNATURE and not f.detail:
                 line += f"\n  was: {was}\n  now: {now}"
             body.append(line + f"\n{loc}")

@@ -24,6 +24,7 @@ class NoteCoverage:
     bindings: int
     ambiguous: list[str] = field(default_factory=list)  # names in several files, so not anchored: what to write instead
     waiting: list[str] = field(default_factory=list)  # names that would bind now, but the note's stamp doesn't have
+    later: dict[str, str] = field(default_factory=dict)  # words that `rebind` leaves, since the code was written after the note → what to write for that code
     untracked: dict[str, list[str]] = field(default_factory=dict)  # mention → files git doesn't track yet that resolve it
 
     @property
@@ -61,10 +62,10 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
         stamped = latest is not None and latest.note_hash == st.note_hash(text)
         anchored = sum(1 for m in ms if m.raw in (before if stamped else would))
         unresolved = [r for r in res if r.status == sy.UNRESOLVED]
-        waiting = would - before.keys() if stamped else set()
+        waiting, left = would - before.keys() if stamped else set(), {}
         if waiting and (words := [r for r in res if r.mention.raw in waiting and not stp._names_code(r.mention)]):
             later = stp.came_later(Path(git_repo or repo), f"{vault_rel}/{note}")
-            waiting -= {r.mention.raw for r in words if later(r)}  # plain words, and `rebind` leaves them be
+            left = {r.mention.raw: f"{r.candidates[0].path}#{r.candidates[0].qualname}" for r in words if later(r)}
         dangling = sorted({r.mention.raw for r in unresolved if stp._code_like(r.mention)})
         pending: dict[str, list[str]] = {}
         if idx_u is not None and unresolved:
@@ -77,7 +78,7 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
                                                        ack=stamped).ambiguous, limit=100)[1:]
         out.append(NoteCoverage(note, len(ms), anchored, dangling, len(unresolved) - len(dangling),
                                 stamped, len(latest.bindings) if latest else 0, [l.strip() for l in ambiguous],
-                                sorted(waiting), pending))
+                                sorted(waiting - left.keys()), left, pending))
     return out
 
 
@@ -111,6 +112,13 @@ def report(rows: list[NoteCoverage], as_json: bool = False) -> str:
         lines += [f"  {n}: `{m}`" for n, m in waiting[:40]]
         if len(waiting) > 40:
             lines.append(f"  … {len(waiting) - 40} more")
+    later = [(r.note, m, w) for r in rows for m, w in sorted(r.later.items())]
+    if later:
+        lines.append(f"\n{len(later)} word(s) that are also the name of code written after the note, so nothing binds them. Where the note means "
+                     "that code, write:")
+        lines += [f"  {n}: `{m}` → `{w}`" for n, m, w in later[:40]]
+        if len(later) > 40:
+            lines.append(f"  … {len(later) - 40} more")
     pending = {(r.note, m): fs for r in rows for m, fs in r.untracked.items()}
     dang = [(r.note, d) for r in rows for d in r.dangling if (r.note, d) not in pending]
     if dang:

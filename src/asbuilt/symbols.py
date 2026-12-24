@@ -254,6 +254,22 @@ def is_excluded(path: str) -> bool:
     return name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py" or name == "setup.py"
 
 
+def left_out(repo: str | Path) -> Callable[[str], str | None]:
+    """Why the index doesn't read a file, or None if it does: a function of the file's path."""
+    cfg, roots = config.load(repo), code_roots(repo)
+
+    def why(path: str) -> str | None:
+        if config.ignored(repo, path, cfg):
+            return f"left out by `ignore_paths` in {names.FOLDER}/config.json"
+        if roots and is_code(path):
+            return None if any(path.startswith(r) for r in roots) else f"outside the `code_roots` in {names.FOLDER}/config.json"
+        if (is_code(path) or configkeys.is_config(path)) and is_excluded(path):
+            return "tests, `scripts/`, `docs/` and build output are not read as code"
+        return None
+
+    return why
+
+
 def code_roots(repo: str | Path) -> tuple[str, ...] | None:
     """Explicit code roots from .asbuilt/config.json (`code_roots`), else None = discover."""
     roots = config.load(repo).get("code_roots")

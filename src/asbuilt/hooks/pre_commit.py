@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import os
+import posixpath
 import sys
 from pathlib import Path
 
@@ -70,8 +71,7 @@ def _audit(repo: Path, vault_rel: str, staged: list[str], reports) -> None:
     import json
     import time
     try:
-        p = names.folder(repo / vault_rel) / "cache" / "precommit.jsonl"
-        p.parent.mkdir(parents=True, exist_ok=True)
+        p = names.cache(repo / vault_rel) / "precommit.jsonl"
         with p.open("a") as f:
             f.write(json.dumps({"ts": int(time.time()), "staged": staged,
                                 "notes": {r.note: r.state for r in reports}}) + "\n")
@@ -100,11 +100,15 @@ def _gate(repo: Path, vault_rel: str, held: contextlib.ExitStack) -> int:
     if why := af.two_folders(repo / vault_rel, vault_rel):
         print(f"asbuilt: commit blocked: {why}. Then `git add -A` and commit again.")
         return 1
-    left = [p for p in gitx.changed_files(repo, cached=True) if p.startswith(f"{vault_rel}/{names.OLD_FOLDER}/cache/")
-            and gitx.blob_at(repo, "HEAD", p) is None]
-    if left:  # `git add -A` after a merge that moved the folder: the ignore rule went with it
+    # `git add -A` on the other side of the move from livedocs, where the rule that ignored the cache isn't.
+    left = [p for p in gitx.changed_files(repo, cached=True) if gitx.blob_at(repo, "HEAD", p) is None
+            and p.startswith(tuple(f"{vault_rel}/{d}/cache/".removeprefix("./") for d in (names.FOLDER, names.OLD_FOLDER)))]
+    if left:
         gitx.run(repo, "rm", "-q", "--cached", "-f", "--", *left)
-        print(f"asbuilt: left the old folder's cache out of this commit ({vault_rel}/{names.OLD_FOLDER}/cache/), which nothing reads")
+        print(f"asbuilt: left asbuilt's cache out of this commit ({posixpath.commonpath(left) if len(left) > 1 else left[0]}): it is this machine's")
+        if not gitx.changed_files(repo, cached=True) and not gitx.merging(repo):
+            print("asbuilt: nothing else is staged, so there is nothing to commit")
+            return 1
     changed = sg.heal(repo, vault_rel, gitx.changed_files(repo, cached=True))
     # Fast path: no staged note, no staged file any note is bound to and no new name a note was waiting for
     # (site content, an asset) means nothing to stamp or check, so nothing to run, drift included.

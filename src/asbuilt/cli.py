@@ -130,8 +130,16 @@ def cmd_rebind(args: argparse.Namespace) -> int:
     if r.ambiguous:
         print(f"{sum(r.ambiguous.values())} names in {len(r.ambiguous)} notes are defined in several files, so nothing checks them; "
               "`asbuilt coverage` lists them, with what to write")
+    if r.left:
+        one, n = sum(r.left.values()) == 1, len(r.left)
+        print(f"{sum(r.left.values())} word{'' if one else 's'} in {n} note{'' if n == 1 else 's'} {'is' if one else 'are'} also the name of code written "
+              f"after the note, so nothing binds {'it' if one else 'them'}; `asbuilt coverage` says what to write if a note means that code")
     if r.turned:
         print("These names are bound to another file than before:\n  " + "\n  ".join(r.turned))
+    for why, those in r.lost.items():
+        print(f"Nothing checks these any more{why}:\n  " + "\n  ".join(those))
+    if r.failed:
+        print("drift could not bind these:\n  " + "\n  ".join(r.failed))
     if r.done:
         print(f"Then: git add drift.lock {st.stamps_rel(args.repo, args.vault)} && git commit")
     return 0
@@ -143,7 +151,11 @@ def cmd_compact(args: argparse.Namespace) -> int:
     p = st.stamps_path(vault)
     size = p.stat().st_size if p.exists() else 0
     gone = [n for n in st.load(vault).notes() if not (vault / n).exists()]
-    before, kept = stp.compact(args.repo, args.vault)
+    try:
+        before, kept = stp.compact(args.repo, args.vault)
+    except stp.StampError as e:
+        print(f"asbuilt compact: {e}", file=sys.stderr)
+        return 2
     install.install_attributes(names.folder(vault), install.Writer(Path(args.repo)))
     print(f"kept {kept} of {before} stamps ({size / 1e6:.1f} MB → {(p.stat().st_size if p.exists() else 0) / 1e6:.1f} MB); "
           "the dropped ones are superseded" + (", or their note is gone" if gone else "") + ", and stay in git history")
@@ -206,7 +218,8 @@ def _resolve(args: argparse.Namespace) -> None:
         if not args.vault:
             raise SystemExit("asbuilt: which folder holds the notes? Nothing here says yet: `asbuilt init --vault <path>` sets it")
     args.vault = config.vault_path(args.repo, args.vault)
-    names.take_cache(Path(args.repo) / args.vault)
+    if not getattr(args, "dry_run", False):
+        names.take_cache(Path(args.repo) / args.vault)
 
 
 def main_livedocs() -> int:
@@ -420,12 +433,13 @@ def cmd_verify(args: argparse.Namespace) -> int:
         if skipped := af.unparsed(reports):
             print("  " + skipped)
         texts = af.uncovered(args.repo, args.vault, reports)
-        for line in af.unknown([r for r in reports if r.note not in texts]):
+        late = af.unbound(Path(args.repo), args.vault, reports)
+        for line in af.unknown([r for r in reports if r.note not in texts and r.note not in late]):
             print("  " + line)
         if texts:
             print(f"  no stamp is about what {len(texts)} note{'s say' if len(texts) > 1 else ' says'} now, because a merge put the text together or it "
                   f"was committed past the gate. `asbuilt ack` stamps {'them' if len(texts) > 1 else 'it'}: {', '.join(texts)}")
-        if late := af.unbound(Path(args.repo), args.vault, reports):
+        if late:
             print(f"  not checked yet: code that {len(late)} note{'s' if len(late) > 1 else ''} already named is here now, as after a merge. "
                   "`asbuilt ack` binds it: " + arrivals.line(late))
         if never := stp.unchecked(args.repo, args.vault):

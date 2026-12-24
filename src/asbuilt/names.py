@@ -37,6 +37,16 @@ def leftover(root: str | Path) -> Path | None:
     return old if old.exists() and new.exists() else None
 
 
+def cache(root: str | Path) -> Path:
+    """A vault's cache folder: the gate's log and a lock, for this machine only. It ignores itself, because the rule in
+    `.asbuilt/.gitignore` isn't there on a branch from before the folder had this name."""
+    d = folder(root) / "cache"
+    d.mkdir(parents=True, exist_ok=True)
+    if not (d / ".gitignore").exists():
+        (d / ".gitignore").write_text("*\n")
+    return d
+
+
 def take_cache(root: str | Path) -> None:
     """Bring over the untracked cache when a pull or a merge moved the folder: git moves only what it tracks, and the
     `.gitignore` that covered the rest went with it, so `git add -A` would commit the gate's log. Not while the old
@@ -47,18 +57,19 @@ def take_cache(root: str | Path) -> None:
     try:
         for f in sorted(p for p in (old / "cache").rglob("*") if p.is_file()):
             to = new / f.relative_to(old)
+            if to.exists() and f.suffix != ".jsonl":  # a lock, or the ignore rule
+                f.unlink()
+                continue
+            n = 0
+            while to.exists():  # a log goes beside the one in use: another process may be writing to that
+                n += 1
+                to = (new / f.relative_to(old)).with_suffix(f".before-{n}.jsonl")
             to.parent.mkdir(parents=True, exist_ok=True)
-            if to.exists() and f.suffix == ".jsonl":  # the older lines first
-                to.write_bytes(f.read_bytes() + to.read_bytes())
-                f.unlink()
-            elif to.exists():
-                f.unlink()
-            else:
-                f.rename(to)
+            f.rename(to)
         for d in sorted((p for p in old.rglob("*") if p.is_dir()), reverse=True):
             d.rmdir()
         old.rmdir()
-    except OSError:  # another run is doing it, or something else is in there: it stays
+    except OSError:  # another process is doing it, or something else is in there: it stays
         pass
 
 
