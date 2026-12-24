@@ -229,7 +229,7 @@ class Plan:
     dangling: list[str]
     carried: dict[str, st.Binding]  # target → what it was: its file doesn't parse now
     moved_to: dict[str, set[str]]  # mention → the files that the code it is bound to moved to, unchanged
-    means: dict[str, dict[str, set[str]]]  # mention of a name → file → what it is there. `Stamp.meant()` has all that the note names there
+    turned: list[tuple[str, int, str, str]]  # as in `StampResult`, for names that mean other code in the same file
 
     @property
     def bound(self) -> set[str]:
@@ -344,7 +344,7 @@ def _why_lost(repo: Path, m: mn.Mention, files: dict[str, set[str]], idx: sy.Sym
         if means.rule.startswith("name:member:weak"):
             return ": such a short name says too little by itself. Write it with its class, as `Class.name`"
         # An edit or an ack may be about a name that is gone, unless it was the file that was bound.
-        if (rules or any("" in files[f] for f in here)) and means.candidates and all(c.kind == sy.FILE for c in means.candidates):
+        if (rules or any(files[f] == {""} for f in here)) and means.candidates and all(c.kind == sy.FILE for c in means.candidates):
             return f": by itself it is only the name of a file ({here[0]}), which binds nothing. {_BY_NAME}"
         return GONE  # its file is here, but the name in it isn't
     f = here[0]
@@ -381,7 +381,8 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     whole = {(raw, t) for t, b in bindings.items() if "#" not in t and "" in b.qualnames
              for raw, _ in previous.mentions.get(t, [])} if ack else set()
 
-    out = Plan(defaultdict(list), defaultdict(list), [], [], [], {}, [], {}, moved_to, {})
+    out = Plan(defaultdict(list), defaultdict(list), [], [], [], {}, [], {}, moved_to, [])
+    means: dict[tuple[str, str], set[str]] = defaultdict(set)  # (mention of a name, file) → what it is there
     unresolved: dict[str, mn.Mention] = {}
     was_text = None if ack or rules or previous is None else gitx.blob_at(git_repo, "HEAD", doc)
     could_bind = lambda r: bindable(r, file_anchors, mode=mode, idx=idx, vault_rel=vault_rel)  # noqa: E731
@@ -417,8 +418,8 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
                 if q not in out.quals[t]:
                     out.quals[t].append(q)
                 out.raws[t].append([raw, r.mention.line])
-                if r.mention.kind != mn.PATH:
-                    out.means.setdefault(raw, {}).setdefault(c.path, set()).add(q)
+                if r.mention.kind != mn.PATH:  # a path means the file, whatever that exports
+                    means[raw, c.path].add(q)
     for t, b in bindings.items():
         # A file that doesn't parse defines nothing: what was bound to it stays, as it was when it did.
         mine = [[m.raw, m.line] for m in ms if m.raw in unresolved and any(m.raw == r for r, _ in previous.mentions.get(t, []))]
@@ -433,6 +434,7 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     was, hints = previous.meant() if previous else {}, sy.module_hints(doc, text)  # not where its code moved to since
     out.lost = [(raw, first[raw].line, _why_lost(repo, first[raw], was.get(raw, before[raw]), idx, mode, hints, rules)) for raw in sorted(before)
                 if raw in first and raw not in bound | told]
+    out.turned = _turned_inside(was, means, first, idx)
     there = {*out.left} | {raw for raw, _, why in out.lost if why != GONE}
     out.dangling = _dangling(ms, set(out.unresolved) - there, previous)
     return out
@@ -546,15 +548,27 @@ def _turned(before: st.Stamp | None, now: st.Stamp, p: Plan) -> list[tuple[str, 
     """Mentions that mean other code than they did: in another file, other than by following it there, or in the same."""
     was, means = before.meant() if before else {}, now.meant()
     first = {raw: line for raws in now.mentions.values() for raw, line in reversed(raws)}
+    return p.turned + [(raw, first[raw], ", ".join(sorted(was[raw])), ", ".join(sorted(means[raw]))) for raw in sorted(was.keys() & means.keys())
+                       if not was[raw].keys() & means[raw].keys() and not means[raw].keys() & p.moved_to.get(raw, set())]
+
+
+def _turned_inside(was: dict[str, dict[str, set[str]]], means: dict[tuple[str, str], set[str]], first: dict[str, mn.Mention],
+                   idx: sy.SymbolIndex) -> list[tuple[str, int, str, str]]:
+    """Mentions that mean other code in the same file than they did. Members of a class that only has another name now
+    are not said: that is what the note was asked about."""
+    last = lambda name: name.rsplit(".", 1)[-1]  # noqa: E731
+    of_class = lambda f, q: "." in q and not idx.at(f, q.rsplit(".", 1)[0])  # noqa: E731
     said = lambda names: ", ".join(f"`{q}`" if q else "the whole file" for q in sorted(names))  # noqa: E731
+    spelled = {last(m.symbol or m.text) for m in first.values()}
     out = []
-    for raw in sorted(was.keys() & means.keys()):
-        if both := was[raw].keys() & means[raw].keys():
-            for f in sorted(both & p.means.get(raw, {}).keys()):
-                if (old := was[raw][f]) and not old & p.means[raw][f]:
-                    out.append((raw, first[raw], said(old - means[raw][f] or old), f"{said(p.means[raw][f])} in {f}"))
-        elif not means[raw].keys() & p.moved_to.get(raw, set()):
-            out.append((raw, first[raw], ", ".join(sorted(was[raw])), ", ".join(sorted(means[raw]))))
+    for (raw, f), now in sorted(means.items()):
+        old = was.get(raw, {}).get(f, set())
+        if not old or old & now:
+            continue
+        # What other mentions name in the file may be among them.
+        old = {q for q in old if last(q) == last(first[raw].text)} or {q for q in old if q and last(q) not in spelled} or old
+        if not (all(of_class(f, q) for q in old) and all("." in q for q in now)):
+            out.append((raw, first[raw].line, said(old), f"{said(now)} in {f}"))
     return out
 
 

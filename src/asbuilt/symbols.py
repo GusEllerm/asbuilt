@@ -728,8 +728,11 @@ def _kept(r: Resolution, idx: SymbolIndex, meant: dict[str, set[str]], hints: li
         own = within(dict.fromkeys(new), False)
         if not none(own) and len({c.path for c in own.candidates}) == 1:
             return Resolution(r.mention, own.status, own.candidates, own.rule + ":named" + KEPT)
+    # A stamp may hold all that the note names in a file together. So with `reset` itself gone, that `Props.reset` is among
+    # them doesn't say that this mention meant it.
+    known = all(any(idx.at(f, q) for f in here) for names in here.values() for q in names if q.rsplit(".", 1)[-1] == r.mention.text)
     for files in (here, dict.fromkeys(here)) if here else ():
-        own = within(files, files is here)  # that a short word means something in the file says nothing for its other names
+        own = within(files, known and files is here)
         if none(own) or len({c.path for c in own.candidates}) > keep:
             continue
         if files is not here and r.status != UNRESOLVED and not {c.path for c in r.candidates} & here.keys():

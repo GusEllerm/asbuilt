@@ -1515,6 +1515,72 @@ def test_a_tie_that_moves_within_its_file_is_announced(repo, path, how, capsys):
     assert "foo()` (line" not in out
 
 
+@pytest.mark.parametrize("path, code, text, gone", [
+    ("src/Panel.tsx", "export interface Props { reset: number }\nexport function reset() { return 1; }\nexport function Panel() { return 1; }\n",
+     "`<Panel />` calls `reset`, unless `Props.reset`.", "export function reset() { return 1; }\n"),
+    ("src/Sum.tsx", "export function reset() { return 1; }\nexport function report() { function reset() { return 2; } return reset(); }\n",
+     "`reset()` is not `report.reset`.", "export function reset() { return 1; }\n"),
+    ("src/cache.mjs", "export class Cache { reset() { return 1; } other() {} }\nexport const opts = { reset: 5 };\n",
+     "`reset()` follows `opts.reset`.", "reset() { return 1; } "),
+])
+@pytest.mark.parametrize("how", ["ack", "edit"])
+def test_nor_to_a_namesake_that_the_note_names_too(repo, path, code, text, gone, how, capsys):
+    """In these languages a stamp holds what the note names in a file together, not for each mention."""
+    (repo / path).write_text(code)
+    _note(repo, text)
+    _commit(repo)
+    (repo / path).write_text(code.replace(gone, ""))
+    (repo / "src/hooks.ts").write_text("export function reset() { return 2; }\n")
+    _git(repo, "add", "-A")
+    assert pre_commit.main() == 1
+    if how == "edit":
+        _note(repo, text + " Still.")
+        _commit(repo)
+    else:
+        assert cli.main(["ack", "N.md", "-m", "fine"]) == 0
+        _git(repo, "commit", "-qm", "x")
+    assert f"means the one in src/hooks.ts from here on; it was bound to {path}" in capsys.readouterr().out
+    _sub(repo, "src/hooks.ts", "return 2", "return 3")
+    _commit(repo, blocked=True)
+
+
+@pytest.mark.parametrize("path, code, new, text, says", [
+    # the class only has another name, and the note was asked about that
+    ("src/pkg/s.py", "class Session:\n    field_a: int = 1\n    field_b: int = 2\n", ("Session", "LoginSession"), "`field_a`, `field_b`", []),
+    ("src/s.tsx", "export class Session { fieldAaaa = 1; load() {} }\n", ("Session", "LoginSession"), "`fieldAaaa`, `load()`", []),
+    # a method is a function now: named with the one thing it was
+    ("src/pkg/s.py", "class C:\n    def load(self):\n        return 1\n\n    def loader_run(self):\n        return 2\n",
+     ("class C:\n    def load(self):\n        return 1\n", "def load():\n    return 1\n\n\nclass C:\n"), "`load()`, `loader_run()`",
+     ["`load()` (line 3) means `load` in src/pkg/s.py from here on; it was bound to `C.load`."]),
+    # a default export with another name, beside a key that is gone
+    ("src/Header.tsx", "export default function Inner() { return 1; }\nexport const settings = { status: 1, size: 2 };\n",
+     ("function Inner() { return 1; }\nexport const settings = { status: 1,", "function Header() { return 1; }\nexport const settings = {"),
+     "`Header`, `settings.status`",
+     ["`Header` (line 3) means `Header` in src/Header.tsx from here on; it was bound to `Inner`."]),
+], ids=["a class", "a class in tsx", "a method", "a default export"])
+def test_what_is_said_of_a_name_that_means_other_code_in_its_file(repo, path, code, new, text, says, capsys):
+    (repo / path).write_text(code)
+    _note(repo, text + ".")
+    _commit(repo)
+    before = _targets(repo)
+    _sub(repo, path, *new)
+    capsys.readouterr()
+    assert before and cli.main(["ack", "N.md", "-m", "fine"]) == 0
+    out = capsys.readouterr().out
+    assert [l.removeprefix("N.md: ").split(" If that")[0] for l in out.splitlines() if "from here on" in l] == says
+
+
+def test_a_default_export_that_is_gone_is_called_gone_also_beside_its_path(repo, capsys):
+    (repo / "src/Header.tsx").write_text("export default function Inner() { return 1; }\n")
+    _note(repo, "The `Header` is in `src/Header.tsx`.")
+    _commit(repo)
+    (repo / "src/Header.tsx").write_text("export const x = 1;\n")
+    _note(repo, "The `Header` is in `src/Header.tsx`. Still.")
+    capsys.readouterr()
+    _commit(repo)
+    assert "`Header` (line 3) any more, because the code it named is gone" in capsys.readouterr().out
+
+
 def test_a_path_is_not_said_to_mean_other_code_when_its_file_exports_something_else(repo, capsys):
     (repo / "src/Header.ts").write_text("export default function Header() { return 1; }\n")
     _note(repo, "See `src/Header.ts`.")
