@@ -52,6 +52,7 @@ For a decision that needs more than one row, write a note from the [[Decision]] 
 | D34 | 2026-12-24 | **0.5.1 is released:** merged into `main` through a pull request, tagged and published once CI is green. **Stage 3 gets the three fixes that the user's architect asked for before it is merged,** and stage 4 waits until they are checked. Stages 1 and 2 passed that review. | user | [[2026-12-24 Consolidation, Stages 1 to 3]] |
 | D35 | 2026-12-24 | **Stages 1 to 3 of 0.6.0 are merged into `main`,** in order and with merge commits, after the user's architect passed the fixes to stage 3. Stage 4 waits for the architect's brief. | user | [[2026-12-24 Consolidation, Stages 1 to 3]] |
 | D36 | 2026-12-24 | **Stage 4 of 0.6.0 is built by the architect's brief, which the user passed on:** one lock per checkout for whoever writes the records, atomic writes, `Workspace`, `RecordStore` and `SnapshotSession`. It ends with a pull request that waits for review. The version stays 0.5.1 until stage 8. The branches that were merged with stages 1 to 3 are deleted on GitHub. | user | [[2026-12-24 Consolidation, Stage 4]] |
+| D37 | 2026-12-24 | **The gate looks before it locks.** A look without the lock can only end in "nothing to do", and it writes nothing. For any other answer, or a `drift.lock` that can't be read, the gate takes the lock and looks again. The agent had asked, the architect answered, and the user passed it on. | user | [[2026-12-24 Consolidation, Stage 4]] |
 | D23 | 2026-10-24 | **Release 0.2.2:** `livedocs coverage` reports mentions that resolve only against files not yet `git add`ed apart from dangling ones, naming the files (from the personal-website session's adoption of 0.2.1). | user | [[2026-10-24 Doc Staleness Review]] |
 | D22 | 2026-10-24 | **The repository `GusEllerm/vault-drift` is public.** GitHub's event log shows it made public on 2026-09-23 at 00:10 UTC by the user, the minute its remote was recorded (`51ebc9b`), so D17's "stays private" (2026-09-24) rested on a mistaken premise; the vault had called it private since. Recorded on 2026-10-24 when the ellerm.com page, which links here, found the discrepancy. Supersedes D17's visibility half. | user | [[2026-10-24 Doc Staleness Review]] |
 | D21 | 2026-10-23 | **Release 0.2.1:** the Obsidian/GUI hook fixes and path rules (P33–P35) and `livedocs signatures` (P36), whose request the user confirmed in this session. | user | [[2026-10-23 TypeScript Support]] |
@@ -206,7 +207,6 @@ Made by agents under D25, within the roadmap. The user can overrule any of them.
 4. **Should this vault be gated by its own tool?** It isn't stamped today.
 5. **Accept, change or reject** P8–P28 and P30–P36 (built, never formally accepted), and P50–P52.
 6. The run-1 calibration pass, `results/1a-run1/user-calibration.md`.
-7. **Should the gate look before it locks?** With the lock first, as the brief has it, a commit that has nothing to do with the notes waits for whoever writes the records: [[2026-12-24 Consolidation, Stage 4#Open threads / next steps]].
 
 ## Contested: resolved
 
