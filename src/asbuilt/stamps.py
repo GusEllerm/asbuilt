@@ -63,9 +63,12 @@ class Stamp:
     v: int = field(default=VERSION, compare=False)
 
     def meant(self) -> dict[str, dict[str, set[str]]]:
-        """Mention → the files it was bound to → the names it can have meant there ("" is the whole file)."""
+        """Mention → the files it was bound to → the names it can have meant there ("" is the whole file). Not those it was
+        bound to by mistake (`strayed`): the note loses nothing with them."""
         out: dict[str, dict[str, set[str]]] = {}
         for target, raws in self.mentions.items():
+            if self.strayed(target):
+                continue
             names_there = self.bindings[target].qualnames if target in self.bindings else ()
             for raw, _line in raws:
                 out.setdefault(raw, {}).setdefault(target.split("#", 1)[0], set()).update(names_there)
@@ -216,22 +219,22 @@ class Stamps:
             self._latest[note] = self._parsed[note][-1] if note in self._parsed else Stamp.from_json(max(enumerate(lines), key=when)[1])
         return self._latest.get(note)
 
-    def standing(self, vault: Path, vault_rel: str, note: str, lock: Mapping[tuple[str, str], str]) -> Stamp | None:
+    def standing(self, vault: Path, vault_rel: str, note: str, lock: Mapping[tuple[str, str], str], code: Code | None = None) -> Stamp | None:
         """What the note, as its file is now, was checked as (`vouched`). After a merge the newest stamp may be
         the other branch's, of another text: going by that one, until 0.5 the names and the code that this text
-        has and the other hasn't were forgotten."""
+        has and the other hasn't were forgotten. `code`: for whoever goes by the hashes, and not only by the names."""
         lines = self._lines.get(note, ())
         if len(lines) < 2 or not (vault / note).is_file():
             return self.latest(note)
         text_hash = note_hash((vault / note).read_text(encoding="utf-8"))
         own = [] if _merged([_version(l) for l in lines]) else [l for l in lines if text_hash.encode() in l]  # the rest is history
         stamps = sorted(map(Stamp.from_json, own), key=lambda s: s.stamped) if own else self.for_note(note)
-        return vouched(stamps, text_hash, lock, f"{vault_rel}/{note}")[0]
+        return vouched(stamps, text_hash, lock, _in_vault(vault_rel, note), code)[0]
 
-    def all_standing(self, vault: Path, vault_rel: str, lock: Mapping[tuple[str, str], str]) -> Iterator[tuple[str, Stamp]]:
+    def all_standing(self, vault: Path, vault_rel: str, lock: Mapping[tuple[str, str], str], code: Code | None = None) -> Iterator[tuple[str, Stamp]]:
         """Every note that has a stamp, with what it was checked as."""
         for note in self.notes():
-            if s := self.standing(vault, vault_rel, note, lock):
+            if s := self.standing(vault, vault_rel, note, lock, code):
                 yield note, s
 
     def __iter__(self) -> Iterator[Stamp]:
@@ -242,9 +245,21 @@ def _version(line: bytes) -> int:
     return int(m[1]) if (m := _VERSION_FIELD.match(line)) else 1
 
 
+def changes(repo: str | Path, vault_rel: str, note: str, since: str, until: str = "HEAD") -> list[str]:
+    """The commits after `since` that changed the note's stamps, newest first. Merges too (`-m`): the gate stamps what is edited in one."""
+    written = re.sub(r"([][\\.^$*+?(){}|])", r"\\\1", f'"note":{json.dumps(note)}')  # as `to_json` has it, for git's kind of pattern
+    files = [_in_vault(vault_rel, f"{d}/stamps.jsonl") for d in (names.FOLDER, names.OLD_FOLDER)]
+    found = gitx.run(repo, "log", "-m", "--format=%H", "--text", f"-G{written}", f"{since}..{until}", "--", *files, check=False).split()
+    return list(dict.fromkeys(found))  # a merge comes up once for each of its parents
+
+
+def _in_vault(vault_rel: str, path: str) -> str:
+    return f"{vault_rel}/{path}" if vault_rel else path
+
+
 def committed(repo: str | Path, vault_rel: str) -> Stamps:
     """The stamps as the last commit has them."""
-    text = next((b for d in (names.FOLDER, names.OLD_FOLDER) if (b := gitx.blob_bytes(repo, "HEAD", f"{vault_rel}/{d}/stamps.jsonl"))), b"")
+    text = next((b for d in (names.FOLDER, names.OLD_FOLDER) if (b := gitx.blob_bytes(repo, "HEAD", _in_vault(vault_rel, f"{d}/stamps.jsonl")))), b"")
     return Stamps([l for l in text.split(b"\n") if l.strip()])
 
 
@@ -468,7 +483,7 @@ def compact(vault: str | Path, lock: Mapping[tuple[str, str], str], vault_rel: s
                 continue
             stamps = all_stamps.for_note(note)
             text_hash = note_hash(f.read_text(encoding="utf-8"))
-            now, _odd = vouched(stamps, text_hash, lock, f"{vault_rel}/{note}" if vault_rel else note, code)
+            now, _odd = vouched(stamps, text_hash, lock, _in_vault(vault_rel, note), code)
             out.append(replace(now, acks=acked(stamps, now.note_hash), v=VERSION).to_json().encode())
         if before:
             _write(stamps_path(vault), out)

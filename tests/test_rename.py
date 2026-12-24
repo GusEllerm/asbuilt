@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from asbuilt import affected as af, check as ck, cli, config, drift_io, githook, install, names, scaffold, stamp as stp, stamps as st
+from asbuilt import audit as au, checker as ck, cli, config, drift_io, githook, install, names, scaffold, stamp as stp, stamps as st
 from asbuilt.hooks import pre_commit
 from _helpers import BLOCK_0_2, needs_drift
 
@@ -70,7 +70,7 @@ def test_init_moves_an_old_project_and_every_note_keeps_its_state(old_repo, monk
     (old_repo / "vault/.livedocs/cache").mkdir(exist_ok=True)
     (old_repo / "vault/.livedocs/cache/precommit.jsonl").write_text("{}\n")
     _commit(old_repo, "stamps")
-    before = {r.note: r.state for r in af.verify(old_repo, "vault")}
+    before = {r.note: r.state for r in au.verify(old_repo, "vault")}
     stamps = st.stamps_path(old_repo / "vault").read_bytes()
 
     assert cli.main(["init", "--vault", "vault", "--repo", str(old_repo), "--dry-run"]) == 0
@@ -94,7 +94,7 @@ def test_init_moves_an_old_project_and_every_note_keeps_its_state(old_repo, monk
     _git(old_repo, "add", "-A")
     monkeypatch.chdir(old_repo)
     assert pre_commit.main() == 0
-    assert {r.note: r.state for r in af.verify(old_repo, "vault")} == before == {
+    assert {r.note: r.state for r in au.verify(old_repo, "vault")} == before == {
         NOTE: ck.FRESH, "Concepts/idea.md": ck.FRESH, "Sessions/log.md": ck.SNAPSHOT}
     _commit(old_repo, "asbuilt")
     capsys.readouterr()
@@ -113,7 +113,7 @@ def test_moving_asks_about_no_note_that_bound_the_settings_by_mistake(old_repo, 
     code = old_repo / "src/pkg/a.py"
     code.write_text(code.read_text().replace("return x", "return x + 1"))
     _commit(old_repo, "the note waits on this")
-    assert [r.state for r in af.verify(old_repo, "vault") if r.note == NOTE] == [ck.CHANGED]
+    assert [r.state for r in au.verify(old_repo, "vault") if r.note == NOTE] == [ck.CHANGED]
     assert cli.main(["init", "--vault", "vault", "--repo", str(old_repo)]) == 0
     _git(old_repo, "add", "-A")
     monkeypatch.chdir(old_repo)
@@ -270,7 +270,7 @@ def test_an_old_branch_merged_after_the_move_leaves_no_stamps_behind(old_repo, m
     assert not (old_repo / "vault/.livedocs").exists()
     _git(old_repo, "add", "-A")
     assert pre_commit.main() == 0
-    assert {r.note: r.state for r in af.verify(old_repo, "vault")} == {NOTE: ck.FRESH, "Concepts/idea.md": ck.FRESH}
+    assert {r.note: r.state for r in au.verify(old_repo, "vault")} == {NOTE: ck.FRESH, "Concepts/idea.md": ck.FRESH}
 
 
 @needs_drift
@@ -286,7 +286,7 @@ def test_init_finishes_a_move_that_stopped_halfway(old_repo, monkeypatch, capsys
     assert cli.main([*init, "--dry-run"]) == 0 and "would move vault/.livedocs/ to vault/.asbuilt/" in capsys.readouterr().out
     assert cli.main(init) == 0
     assert (old_repo / "vault/.asbuilt/stamps.jsonl").exists() and not (old_repo / "vault/.livedocs").exists()
-    assert {r.note: r.state for r in af.verify(old_repo, "vault")} == {NOTE: ck.FRESH}
+    assert {r.note: r.state for r in au.verify(old_repo, "vault")} == {NOTE: ck.FRESH}
     capsys.readouterr()
     assert cli.main(init) == 0 and "nothing to change" in capsys.readouterr().out
 

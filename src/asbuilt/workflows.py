@@ -16,7 +16,7 @@ _VERSION, _SHA = r"[vV]?\d+(?:\.\d+)*(?:[-+][\w.]+)?", r"[0-9a-f]{40}"
 _USES = re.compile(rf"""(\s*(?:-\s+)?uses:\s*["']?)([\w.-]+/[\w./-]+)@(?:({_SHA})|({_VERSION}))(["']?)(?:\s+#\s*({_VERSION}))?\s*""")
 
 
-def _changes(path: str, was: str, now: str) -> list[tuple[re.Match, re.Match]] | None:
+def _changes(path: str, was: str, now: str) -> list[tuple[re.Match[str], re.Match[str]]] | None:
     """The `uses:` lines that differ, before and after, if nothing else does and each uses the same action as it did. A
     commit stays a commit, and a version a version: `@main` is something else, and so is another repository's workflow
     (`uses: org/repo/.github/workflows/x.yml@v1`)."""
@@ -52,7 +52,9 @@ def writes_one(text: str, path: str, was: str, now: str) -> bool:
 
 def _in_block_text(lines: list[str], i: int) -> bool:
     """Whether line `i` is part of a `run: |` block: there it is a script's text, not a step."""
-    indent = lambda l: len(l) - len(l.lstrip())
+    def indent(l: str) -> int:
+        return len(l) - len(l.lstrip())
+
     at = indent(lines[i])
     for l in reversed(lines[:i]):
         if l.strip() and indent(l) < at:

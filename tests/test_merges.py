@@ -7,8 +7,10 @@ import tempfile
 
 import pytest
 
-from asbuilt import check as ck, cli, config, drift_io, gitx, stamp as stp, stamps as st
+from asbuilt import checker as ck, cli, config, drift_io, gitx, stamp as stp, stamps as st
 from asbuilt.hooks import pre_commit
+from asbuilt.moves import CodeView
+from asbuilt.workspace import RecordStore
 from _helpers import STAMPS, V, _ack, _commit, _git, _state, _sub, _verify
 
 
@@ -631,9 +633,35 @@ def test_each_branch_acks_something_else_in_one_file(repo, path, code, a, b, cha
     assert _verify() == 0
 
 
+def test_a_note_is_waiting_by_the_stamp_that_the_check_takes(repo, capsys):
+    """After a merge its two stamps have other hashes of the same code. One question was answered by the hashes that fit the code, and the
+    other by the newest stamp's."""
+    _note(repo, "N.md", "`foo()` and `bar()` are here.")
+    _commit(repo)
+    for branch, change in (("side", ("return x", "return x + 1")), ("main", ("return y", "return y + 1"))):
+        _git(repo, "checkout", "-q", *(["-b"] if branch == "side" else []), branch)
+        _sub(repo, "src/pkg/a.py", *change)
+        for note in ("A.md" if branch == "side" else "B.md", "N.md"):
+            _ack(repo, note)
+        _commit(repo)
+    _merge(repo)
+
+    def asked():
+        records = RecordStore.at(repo, V)
+        code = CodeView(records.ws)
+        r = ck.check(repo, V, "N.md", records=records, code=code)
+        assert len(records.stamps.for_note("N.md")) == 2 and records.standing("N.md") != records.standing("N.md", code) == r.stamp
+        assert records.previous("N.md", r.stamp.note_hash, code) == r.stamp
+        return r.state, ck.was_waiting(records, "N.md", code)
+    assert asked() == (ck.FRESH, False)
+    _sub(repo, "src/pkg/a.py", "return y + 1", "return y + 2")
+    _git(repo, "commit", "-qam", "past the gate", "--no-verify")
+    assert asked() == (ck.CHANGED, True)
+
+
 def af_verify(r):
-    from asbuilt import affected
-    return affected.verify(r, V)
+    from asbuilt import audit
+    return audit.verify(r, V)
 
 
 @pytest.mark.parametrize("style", ["merge", "diff3"])
@@ -888,3 +916,134 @@ def test_one_branch_renames_the_note_and_the_other_edits_it(repo, capsys):
     _commit(repo)
     assert st.load(repo / V, as_written=True).for_note("N.md") == [] and {d for d, _ in drift_io.lock(repo) if "N.md" in d} == set()
     assert "src/pkg/b.py#beam" in st.load(repo / V).latest("Renamed.md").bindings and _verify() == 0
+
+
+# --- where code is that a merge brought together with a note, and that is gone from its file
+
+BOX = "class Box:\n    size = 1\n\n    def area(self):\n        return 2\n"
+
+
+@pytest.fixture
+def box(repo):
+    (repo / "src/pkg/box.py").write_text(BOX)
+    _note(repo, "N.md", "`Box.area()` counts.")
+    _commit(repo)
+    _git(repo, "branch", "side")
+    return repo
+
+
+def test_code_that_one_branch_moved_and_an_edit_of_the_other(box):
+    """The note has a later stamp, from the branch that moved the code. That one is about the new place, and doesn't make a copy of it."""
+    _git(box, "mv", "src/pkg/box.py", "src/pkg/moved.py")
+    _commit(box)
+    assert st.load(box / V).latest("N.md").bindings.keys() == {"src/pkg/moved.py#Box"}
+    _git(box, "checkout", "-q", "side")
+    _sub(box, f"{V}/N.md", "counts", "still counts")
+    _commit(box)
+    _git(box, "checkout", "-q", "main")
+    _merge(box)
+    r = _state(box, "N.md")
+    assert [f.kind for f in r.findings] == ["moved"] and ck.mechanically_benign(r) and _verify() == 0
+
+
+def test_a_copy_that_was_there_when_a_merge_stamped_the_note(box):
+    """The note was edited in the merge itself, which `git log` passes over unless it is told not to."""
+    _git(box, "checkout", "-q", "side")
+    (box / "src/pkg/copy.py").write_text(BOX)
+    _commit(box)
+    _git(box, "checkout", "-q", "main")
+    _git(box, "commit", "-qm", "x", "--allow-empty")
+    _git(box, "merge", "-q", "--no-commit", "--no-ff", "side")
+    _sub(box, f"{V}/N.md", "counts", "still counts")
+    lock = (box / "drift.lock").read_text()
+    _commit(box)
+    assert (box / "drift.lock").read_text() == lock and gitx.run(box, "rev-parse", "HEAD^2")
+    (box / "src/pkg/box.py").unlink()
+    _git(box, "commit", "-qam", "past the gate", "--no-verify")
+    assert _state(box, "N.md").state == ck.BROKEN and _verify() == 1
+
+
+def test_code_that_the_other_branch_brought_and_moved(repo):
+    """Only its history says when the note was bound, and there was no copy then."""
+    _git(repo, "checkout", "-qb", "side")
+    (repo / "src/pkg/box.py").write_text(BOX)
+    _note(repo, "N.md", "`Box.area()` counts.")
+    _commit(repo)
+    _git(repo, "mv", "src/pkg/box.py", "src/pkg/moved.py")
+    _git(repo, "commit", "-qm", "past the gate", "--no-verify")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "commit", "-qm", "x", "--allow-empty")
+    _git(repo, "merge", "-q", "--no-commit", "--no-ff", "side")
+    _commit(repo)
+    assert st.load(repo / V).latest("N.md").bindings.keys() == {"src/pkg/moved.py#Box"} and _verify() == 0
+
+
+def test_a_removed_original_that_one_branch_answered(box):
+    """Both copies were there when it was asked, and somebody said that the note is about the other one now. An edit of the note on another
+    branch doesn't bring the question back."""
+    (box / V / "N.md").write_text((box / V / "N.md").read_text() + "\n".join(f"\nParagraph {i}.\n" for i in range(4)))
+    _commit(box)
+    _git(box, "branch", "-f", "side")
+    (box / "src/pkg/copy.py").write_text(BOX)
+    _commit(box)
+    (box / "src/pkg/box.py").unlink()
+    _commit(box, blocked=True)
+    _ack(box, "N.md")
+    _commit(box)
+    _git(box, "checkout", "-q", "side")
+    _sub(box, f"{V}/N.md", "Paragraph 3", "The last paragraph")
+    _commit(box)
+    _git(box, "checkout", "-q", "main")
+    _merge(box)
+    assert _verify() == 0 and cli.main(["ack"]) == 0
+    assert st.load(box / V).latest("N.md").bindings.keys() == {"src/pkg/copy.py#Box"}
+
+
+@pytest.mark.parametrize("later", ["main", "side"])
+def test_a_copy_that_one_branch_saw_and_an_edit_of_the_other(box, later, monkeypatch, capsys):
+    """Whichever edited the note last: the other's stamp is about both copies all the same."""
+    lines = (box / V / "N.md").read_text() + "\n".join(f"\nParagraph {i}.\n" for i in range(4))
+    (box / V / "N.md").write_text(lines)
+    _commit(box)
+    _git(box, "branch", "-f", "side")
+    when = iter(["2027-01-01T00:00:00Z", "2027-01-02T00:00:00Z"][::1 if later == "main" else -1])
+    _git(box, "checkout", "-q", "side")
+    (box / "src/pkg/copy.py").write_text(BOX)
+    _commit(box)
+    _sub(box, f"{V}/N.md", "counts", "still counts")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", next(when))
+    _commit(box)
+    (box / "src/pkg/box.py").unlink()
+    _git(box, "commit", "-qam", "past the gate", "--no-verify")
+    _git(box, "checkout", "-q", "main")
+    _sub(box, f"{V}/N.md", "Paragraph 3", "The last paragraph")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", next(when))
+    _commit(box)
+    _git(box, "checkout", "-q", "side")
+    _merge(box, "main")
+    assert gitx.run(box, "rev-parse", "HEAD^2") and _verify() == 1 and "BROKEN   N.md" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("how", ["clean", "stopped", "squashed"])
+def test_a_copy_that_only_the_other_branch_saw(box, how, capsys):
+    """There the note is broken. The last commit of the branch that gets it has the code in its place still, and no copy: the gate acked
+    a merge that waited to be committed, and said nothing."""
+    _git(box, "checkout", "-q", "side")
+    (box / "src/pkg/copy.py").write_text(BOX)
+    _commit(box)
+    _sub(box, f"{V}/N.md", "counts", "still counts")
+    _commit(box)
+    (box / "src/pkg/box.py").unlink()
+    _git(box, "commit", "-qam", "past the gate", "--no-verify")
+    assert _verify() == 1
+    _git(box, "checkout", "-q", "main")
+    _git(box, "commit", "-qm", "x", "--allow-empty")
+    _git(box, "merge", "-q", *{"clean": ("--no-ff", "-m", "m"), "stopped": ("--no-ff", "--no-commit"), "squashed": ("--squash",)}[how], "side")
+    if how != "clean":
+        capsys.readouterr()
+        _commit(box, blocked=True)
+        assert '"N" is BROKEN' in capsys.readouterr().out
+    assert _state(box, "N.md").state == ck.BROKEN and _verify() == 1
+    if how == "stopped":
+        _git(box, "commit", "-qm", "m", "--no-verify")
+        assert _verify() == 1

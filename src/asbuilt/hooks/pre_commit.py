@@ -13,7 +13,6 @@ wait instead of blocking (P46): the branch is asked once, by `asbuilt ack` or by
 
 from __future__ import annotations
 
-import functools
 import os
 import posixpath
 import sys
@@ -25,13 +24,16 @@ from .. import names
 from . import repo_root, vault_rel_for
 
 if TYPE_CHECKING:
+    from ..audit import Index
     from ..config import Config
+    from ..moves import CodeView
     from ..stamp import StampResult
     from ..symbols import SymbolIndex
     from ..workspace import RecordStore, SnapshotSession
 
 
-def _stamp_staged_notes(session: SnapshotSession, staged: list[str], index: Callable[[], SymbolIndex]) -> tuple[list[StampResult], bool, list[str]]:
+def _stamp_staged_notes(session: SnapshotSession, staged: list[str], index: Callable[[], SymbolIndex],
+                        code: CodeView) -> tuple[list[StampResult], bool, list[str]]:
     """Stamp every staged vault note whose staged text no stamp covers. Returns what was stamped, whether
     the records changed (dropping a deleted note's changes them too), and the staged notes that have a stamp
     already: an earlier text put back, or `stamp` run by hand, so the check has to compare them."""
@@ -63,7 +65,7 @@ def _stamp_staged_notes(session: SnapshotSession, staged: list[str], index: Call
             del gone[was]
             continue
         try:
-            done.append(stp.stamp(ws.files_root, ws.vault_rel, note, by="pre-commit", idx=index(), records=records))
+            done.append(stp.stamp(ws.files_root, ws.vault_rel, note, by="pre-commit", idx=index(), records=records, code=code))
         except stp.StampError:
             continue
     for note in gone:
@@ -96,10 +98,11 @@ def main() -> int:
 
 
 def _gate(repo: Path, vault_rel: str, cfg: Config) -> int:
-    from .. import affected as af, gitx
+    from .. import gitx
     from ..workspace import RecordStore, Workspace
-    if why := af.two_folders(repo / vault_rel, vault_rel):
-        print(f"asbuilt: commit blocked: {why}. Then `git add -A` and commit again.")
+    if names.leftover(repo / vault_rel) is not None:
+        from ..audit import two_folders
+        print(f"asbuilt: commit blocked: {two_folders(repo / vault_rel, vault_rel)}. Then `git add -A` and commit again.")
         return 1
     changed = gitx.changed_files(repo, cached=True)
     # `git add -A` on the other side of the move from livedocs, where the rule that ignored the cache isn't.
@@ -156,7 +159,7 @@ def _unrelated(records: RecordStore, changed: list[str]) -> bool:
 
 def _look(records: RecordStore) -> int:
     """The gate, for a commit that may have to do with the notes, with the lock held."""
-    from .. import affected as af, arrivals, drift_io, gitx, staged as sg
+    from .. import arrivals, audit as au, drift_io, gitx, staged as sg
     from ..workspace import SnapshotSession
     ws = records.ws
     repo, vault_rel = ws.git_root, ws.vault_rel
@@ -165,7 +168,7 @@ def _look(records: RecordStore) -> int:
     # (site content, an asset) means nothing to stamp or check, so nothing to run, drift included.
     relevant = [p for p in changed if not ws.ignored(p)]
     staged_lock = _staged_lock(repo)
-    if staged_lock is None and not (repo / "drift.lock").exists() and (why := af.records_missing(None, records.stamps, vault_rel)):
+    if staged_lock is None and not (repo / "drift.lock").exists() and (why := au.records_missing(None, records.stamps, vault_rel)):
         print(f"asbuilt: commit blocked: {why}: git checkout HEAD -- drift.lock")
         return 1
     lock = {**records.lock, **(staged_lock or {})}
@@ -204,35 +207,37 @@ def _asks_later(repo: Path, cfg: Config) -> bool:
     return bool(branch) and branch not in gitx.default_branches(repo)
 
 
-def _waited(session: SnapshotSession, changed: list[str]) -> list[tuple[str, list[str]]]:
+def _waited(session: SnapshotSession, changed: list[str], code: CodeView, index: Index) -> list[tuple[str, list[str]]]:
     """Edited notes that waited on changes made before this commit, with those changes: by earlier commits of a
     branch, on the branch being merged, or by a merge since, which no gate saw. The edit, or the merge of
     two, vouches for the whole note, so it must not settle them without a word."""
-    from .. import affected as af, check as ck, gitx
+    from .. import audit as au, checker as ck, gitx
     repo = session.ws.git_root
     merging = gitx.merging(repo)
     prefix = session.ws.doc("")
     edited = [p[len(prefix):] for p in changed if p.startswith(prefix) and p.endswith(".md") and (session.ws.files_root / p).exists()]
     if not merging:
-        edited = [n for n in edited if ck.was_waiting(session.records, n)]
-    out = [(r.note, ck.waited(repo, r, changed, ["HEAD", *merging])) for r in af.reports(session.records, edited, compare_edited=True)
-           if r.state in (ck.CHANGED, ck.BROKEN) and ck.EDITED in r.reasons and not ck.mechanically_benign(r)]  # a rename settles nothing
+        edited = [n for n in edited if ck.was_waiting(session.records, n, code)]
+    out = [(r.note, ck.waited(repo, r, changed, ["HEAD", *merging])) for r in au.reports(session.records, edited, compare_edited=True, code=code, index=index)
+           if ck.classify_report(r) is ck.ReportDisposition.ACTIONABLE and ck.EDITED in r.reasons]  # a rename settles nothing
     return [(note, targets) for note, targets in out if targets]
 
 
 def _check(session: SnapshotSession, changed: list[str], waiting: dict[str, list[str]], later: bool) -> int:
-    from .. import ack, affected as af, arrivals, brief, check as ck, render, stamp as stp, symbols as sy
+    from .. import ack, arrivals, audit as au, brief, checker as ck, render, stamp as stp
+    from ..checker import ReportDisposition as Is
+    from ..moves import CodeView
     repo, snap, vault_rel = session.ws.git_root, session.ws.files_root, session.ws.vault_rel
-    index = functools.cache(lambda: sy.index(snap, "WORKTREE"))  # of the staged tree, for every stamp here
-    settled = _waited(session, changed)
+    index, code = au.indexed(session.records), CodeView(session.ws)  # of the staged tree, for every report and stamp here
+    settled = _waited(session, changed, code, index)
     # Notes being committed are vouched for at this commit: stamp any staged note whose text differs from
     # its last stamp (new notes included), in the snapshot, so it binds exactly the staged content.
-    stamped, wrote, known = _stamp_staged_notes(session, changed, index)
+    stamped, wrote, known = _stamp_staged_notes(session, changed, index, code)
     mine = {r.stamp.note for r in stamped}
-    touched = {*af.affected_notes(session.records, changed), *known}
+    touched = {*au.affected_notes(session.records, changed), *known}
     late = {n: raws for n, raws in waiting.items() if n not in mine and (snap / vault_rel / n).exists()}
-    reports = af.reports(session.records, sorted({*touched, *late}), compare_edited=True)
-    if failed := af.check_failed(reports):
+    reports = au.reports(session.records, sorted({*touched, *late}), compare_edited=True, code=code, index=index)
+    if failed := au.check_failed(reports):
         print(f"asbuilt: commit blocked: the check could not run ({failed}). "
               "Commit with --no-verify to skip it; CI's asbuilt verify still checks.")
         return 1
@@ -242,21 +247,22 @@ def _check(session: SnapshotSession, changed: list[str], waiting: dict[str, list
     told: list[str] = [line for r in stamped for line in stp.said(r)]
 
     def ack_it(note: str, why: str, only_if_changed: bool = False) -> StampResult:
-        return stp.vouch(session.records, note, by="pre-commit", reason=why, idx=index(), only_if_changed=only_if_changed)
+        return stp.vouch(session.records, note, by="pre-commit", reason=why, idx=index(), only_if_changed=only_if_changed, code=code)
 
     for r in reports:
-        benign = ck.mechanically_benign(r)
-        if r.note in late and (af.needs_nobody(r) or r.reasons == [ck.EDITED] or benign):
-            s = ack_it(r.note, f"the code it names arrived: {', '.join(late[r.note])}", only_if_changed=not benign)
+        kind = ck.classify_report(r)
+        # An edit past the gate has nobody's word yet, and with a file that can't be read it can't have the gate's.
+        if r.note in late and (kind.holds and ck.EDITED not in r.reasons or kind in (Is.UNCOVERED, Is.BENIGN)):
+            s = ack_it(r.note, f"the code it names arrived: {', '.join(late[r.note])}", only_if_changed=kind is not Is.BENIGN)
             now = [raw for raw in late[r.note] if raw in s.stamp.meant()]
             if not s.unchanged:
                 wrote = True
                 told += stp.said(s)
                 if now:
                     arrived[r.note] = now
-        elif r.note not in touched and not any(f.kind == ck.ARRIVED for f in r.findings) or r.state in (ck.FRESH, ck.UNKNOWN, ck.SNAPSHOT):
+        elif r.note not in touched and not any(f.kind == ck.ARRIVED for f in r.findings) or kind not in (Is.ACTIONABLE, Is.BENIGN):
             continue
-        elif not benign:
+        elif kind is Is.ACTIONABLE:
             blocking.append(r)
         elif not later:  # a branch that is asked once acks once, too
             told += stp.said(ack_it(r.note, ck.mechanical_reason(r)))
@@ -287,7 +293,7 @@ def _check(session: SnapshotSession, changed: list[str], waiting: dict[str, list
         print(f"asbuilt: {line}" if not line.startswith(" ") else line)
     for note in brief.grown(repo, snap, vault_rel, [r.stamp.note for r in stamped]):
         print(f"asbuilt: {note}")
-    if skipped := af.unparsed(reports):
+    if skipped := au.unparsed(reports):
         print(f"asbuilt: {skipped}")
     if blocking:
         print(f"asbuilt: {len(blocking)} note{'s' if len(blocking) > 1 else ''} to reconcile before this branch merges "

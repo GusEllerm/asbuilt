@@ -59,6 +59,43 @@ What changed for people who use asbuilt. How to upgrade is in
 - `ack` without a `drift.lock` says to restore it, as the gate does. It made a new one with only its own bindings.
 - A stamp whose note is gone no longer makes a command read the whole vault again each time it looks at the stamps.
 
+**What counts as checked**
+
+- `verify` prints nothing but the error when drift is missing or fails, also with `--json`. It printed a summary of notes that were all
+  `unknown` first. It still ends with 2.
+- `ack` without a note names the files that it can't parse, with their notes, as `verify` does. It said that every note was reconciled
+  with the code. Both name all such files; they named one for each note.
+- A deleted file doesn't count as moved because one constant that the note names is in another file now. The gate acked that by itself.
+  A file that is all there under another name still counts as moved, also with other comments.
+- A note that was edited past the gate, and whose code has changed as well, is asked about by the commit that changes it, also if that
+  commit brings something else that the note was waiting for. The gate acked the note then, "because the code it names arrived".
+- Code that is gone from its file, and that another file had at the last commit already, counts as moved only if git's history says that
+  the other file didn't have it when the note was last stamped. Otherwise one of two copies may have been removed. `verify` went by when
+  the note was first bound to the code, or by when another note was, and passed if the copy had been made after that and the note was
+  then edited or acked. And it passed where the history doesn't say, as in a shallow clone. It asks now, so give the CI job
+  `fetch-depth: 0`, as in the guide. It also asks about code that moved past the gate after an ack that was only about its decorator.
+- The same rule holds in a merge that waits to be committed, for what the other branch did. A note that was broken there was acked by
+  the gate when the merge had stopped for a conflict. And a version of a file that can't be parsed counts as one that may have had the
+  code.
+- A note that was edited past the gate, or that a merge put together, is still compared with code whose name it now writes in another
+  way: `load(path)` for `load()`, or `src/store.py#Store.load` for `Store.load`. It counted as no longer named, so its code could change,
+  and `ack` stamped the note.
+- Code that is gone from a file that can't be parsed doesn't count as moved. drift may only not find it there. The gate asks, and an
+  `ack` with a reason settles it.
+- A file that can't be parsed is not vouched for along with something else. `ack` without a note, and the gate, acked a comment that
+  changed beside it, a note that was edited past the gate, or a name that had arrived, and that covered the file as it was then. If the
+  file could be parsed again, after an upgrade of Python for example, nothing asked about it. Now it stays bound as it was when somebody
+  last read the note, and `verify` names it. That holds as well if another file has something of the same name. The same goes for code
+  that drift says nothing about, also in `rebind`.
+- `check` shows the code that was stamped, or none. After an ack of a new decorator it could show the code from before that ack as what
+  the note was checked against.
+- A note that 0.4 or earlier bound to asbuilt's own settings, because it says `config.json`, is no longer told that nothing checks that
+  any more.
+- `"code_roots": [""]` stops every command with a message, and so do `"/"`, `"."` and paths that lead out of the repository. No file is
+  in such a folder, so every code file was left out, without a word. `"./src"` works like `"src"`.
+- `verify` searches git's history once for code that several notes are about, if 0.5 or later stamped them. It did so for each of them.
+  In `--json`, `base_commit` can therefore be another commit than before with the same code in it.
+
 **Gone**
 
 What was only there for the experiments behind the design:

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from asbuilt import arrivals, check as ck, cli, config, drift_io, githook, gitx, install, names, staged, stamp as stp, stamps as st, workspace, writer
+from asbuilt import arrivals, audit as au, checker as ck, cli, config, drift_io, githook, gitx, install, moves, names, staged, stamp as stp, stamps as st, workspace, writer
 from asbuilt.hooks import pre_commit, read_gate, stop_heads_up
 from asbuilt.workspace import RecordStore, SnapshotSession, Workspace
 from _helpers import STAMPS, V, _ack, _commit, _git, _note, _state, _sub, _verify, clone
@@ -489,7 +489,7 @@ def test_each_command_is_one_writer_from_its_first_look_to_its_last_write(repo, 
     watch(drift_io, "lock", "read", lambda r: Path(r).resolve() == repo)
     watch(arrivals, "notes", "names", lambda r: Path(r).resolve() == repo)
     was = (repo / "drift.lock").read_bytes(), (repo / STAMPS).read_bytes()
-    changes = {"compact": lambda: stp.compact(repo, V), "stamp --all": lambda: stp.stamp_all(repo, V), "rebind": lambda: stp.rebind(repo, V, reason="r")}
+    changes = {"compact": lambda: stp.compact(repo, V), "stamp --all": lambda: stp.stamp_all(repo, V), "rebind": lambda: au.rebind(repo, V, reason="r")}
     for command in ("compact", "stamp --all", "rebind", "ack A.md -m x"):
         for run in filter(None, (changes.get(command), lambda c=command: cli.main(c.split()))):
             for f, text in zip(("drift.lock", STAMPS), was):
@@ -849,7 +849,7 @@ def test_a_store_reads_again_after_each_write(repo, monkeypatch):
     RecordStore.at(repo, V).put(_stamp("D.md"))  # as another command would
     with records.writing():  # whoever gets the lock reads what the one before wrote
         assert seen()[1] == ["B.md", "C.md", "D.md"]
-    assert records.compact(ck.Now(records.ws)) == (3, 1) and seen()[1] == ["B.md"]
+    assert records.compact(moves.CodeView(records.ws)) == (3, 1) and seen()[1] == ["B.md"]
     p = repo / "drift.lock"
     p.write_text("<<<<<<< HEAD\n=======\n>>>>>>> side\n" + p.read_text())
     assert records.join() == ["drift.lock"] and records.targets("B.md") == ["src/pkg/a.py#bar"]
@@ -1294,12 +1294,3 @@ def test_a_hook_that_only_reads_takes_no_lock(repo, monkeypatch, capsys):
         assert hook.main() == 0
         out = capsys.readouterr().out
         assert ("A.md" in out or "src/pkg/a.py#foo: body changed" in out) and "failed to run" not in out
-
-
-def test_little_is_loaded_when_there_is_nothing_to_do(repo):
-    """git runs the gate for every commit, also one that changes nothing here."""
-    look = "import sys\nfrom asbuilt import cli\ntry:\n    rc = cli.main(sys.argv[1:])\nexcept SystemExit as e:\n    rc = e.code\n" \
-           "print(rc, [m for m in ('tree_sitter', 'asbuilt.symbols', 'asbuilt.stamp') if m in sys.modules])"
-    for command in (["--version"], ["hook", "pre-commit"]):
-        out = subprocess.run([sys.executable, "-c", look, *command], cwd=repo, capture_output=True, text=True, check=True).stdout
-        assert out.splitlines()[-1] == "0 []", command

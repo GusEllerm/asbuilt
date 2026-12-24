@@ -8,9 +8,10 @@ import time
 
 import pytest
 
-from asbuilt import arrivals, astdiff, check as ck, cli, coverage, drift_io, gitx, langs, stamp as stp, stamps as st, symbols as sy, workflows
+from asbuilt import arrivals, astdiff, checker as ck, cli, coverage, drift_io, gitx, langs, planner, stamp as stp, stamps as st, symbols as sy, workflows
 from asbuilt.langs import configkeys, python
 from asbuilt.hooks import pre_commit
+from asbuilt.workspace import Workspace
 from _helpers import V, _commit, _git, _note, _state, _sub, _targets, _verify
 
 
@@ -148,13 +149,17 @@ def test_code_that_arrives_is_bound_to_the_notes_that_named_it(repo, capsys):
     _commit(repo, blocked=True)
 
 
-def test_an_arrival_does_not_vouch_for_another_change(repo):
+@pytest.mark.parametrize("edited", [False, True])
+def test_an_arrival_does_not_vouch_for_another_change(repo, edited, capsys):
     _note(repo, "Will call `later()`, next to `foo()`.")
     _commit(repo)
+    if edited:  # past the gate, so nobody says that it was read against `foo()` as it is now
+        _sub(repo, f"{V}/N.md", "Will call", "Is going to call")
+        _git(repo, "commit", "-qam", "x", "--no-verify")
     (repo / "src/pkg/new.py").write_text("def later():\n    return 1\n")
     _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
     _commit(repo, blocked=True)
-    assert _targets(repo) == {"src/pkg/a.py#foo"}
+    assert '"N" is CHANGED' in capsys.readouterr().out and _targets(repo) == {"src/pkg/a.py#foo"}
     assert cli.main(["ack", "N.md", "A.md", "-m", "fine"]) == 0
     assert _targets(repo) == {"src/pkg/a.py#foo", "src/pkg/new.py#later"}
 
@@ -1754,3 +1759,25 @@ def test_a_renamed_default_export_does_not_pass_its_tie_to_a_field_that_the_note
     assert cli.main(["ack", "N.md", "-m", "fine"]) == 0
     out = capsys.readouterr().out
     assert "`reset` (line 3) means `clear` in src/reset.tsx from here on; it was bound to another name there." in out
+
+
+def test_a_binding_made_by_mistake_is_not_missed(repo, capsys):
+    """Until 0.5 a bare `config.json` could mean asbuilt's own settings. A note that is bound to those by mistake loses nothing with them."""
+    _note(repo, "Uses `foo()`. The server reads `config.json`.")
+    _commit(repo)
+    s = st.load(repo / V).latest("N.md")
+    key = astdiff.member_hash(json.dumps({"vault": V}), "vault", path="config.json")
+    for own in (".asbuilt/config.json", ".livedocs/config.json"):
+        s.bindings[own], s.mentions[own] = st.Binding("drift:1", "", ["vault"], {"vault": key}), [["config.json", 3]]
+    (repo / "app.config.json").write_text(json.dumps({"vault": V}))  # no place for the settings of `.livedocs/` to have moved to
+    _git(repo, "add", "-A")
+    assert s.meant() == {"foo()": {"src/pkg/a.py": {"foo"}}} and s.paths() == {"src/pkg/a.py"}
+    st.put(repo / V, s)
+    ws = Workspace.at(repo, V)
+    p = planner.plan(ws, "N.md", (repo / V / "N.md").read_text(), sy.index_worktree(repo), s, rules=True)
+    assert p.lost == [] and p.dangling == [] and set(p.quals) == {"src/pkg/a.py#foo"}
+    assert cli.main(["rebind"]) == 0
+    out = capsys.readouterr().out
+    assert "rebound 1 note;" in out and "Nothing checks" not in out and _targets(repo) == {"src/pkg/a.py#foo"}
+    s.mentions[".asbuilt/config.json"] = [[".asbuilt/config.json", 3]]  # a note that does write about them
+    assert ".asbuilt/config.json" in s.meant()

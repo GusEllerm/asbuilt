@@ -92,7 +92,7 @@ def read(raw: dict[str, Any]) -> Config:
         snapshot_globs=_strings(raw, "snapshot_globs"),
         gate=_one_of(raw, "gate", "commit", "branch"),
         action_versions=_one_of(raw, "action_versions", "ask", "pass"),
-        code_roots=_strings(raw, "code_roots"),
+        code_roots=_folders(raw, "code_roots"),
         ignore_paths=_strings(raw, "ignore_paths"),
         path_anchors=_get(raw, "path_anchors", PATH_ANCHOR_MAX_LINES, lambda v: v in ("file", "default-export") or _count(v),
                           '"file", "default-export" or a number of lines'),
@@ -120,6 +120,15 @@ def _strings(raw: dict[str, Any], key: str) -> tuple[str, ...]:
     return tuple(_get(raw, key, (), lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "a list of strings"))
 
 
+def _folders(raw: dict[str, Any], key: str) -> tuple[str, ...]:
+    """An entry that no file can be below is refused: `""` or `"."`, meant as the whole repository, left every file out."""
+    given = [r.strip() for r in _strings(raw, key)]
+    if wrong := [r for r in given if not _inside(r)]:
+        raise ConfigError(f'"{key}" in config.json is a list of folders in the repository, and {wrong[0]!r} is none. '
+                          "Without that setting, asbuilt finds the code itself")
+    return tuple(posixpath.normpath(r) for r in given)
+
+
 def _count(v: Any) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and v >= 0
 
@@ -128,8 +137,8 @@ _DRIVE = re.compile(r"[A-Za-z]:")
 
 
 def _inside(v: Any) -> bool:
-    """Whether it is a path to something in the vault, from the vault's own folder and written with `/`: one that means the
-    same on every system, and never the vault itself."""
+    """Whether it is a path to something in the vault (or the repository), from there and written with `/`: one that means the
+    same on every system, and never the whole of it."""
     return (isinstance(v, str) and not v.startswith(("/", "~")) and not _DRIVE.match(v) and "\\" not in v and "\0" not in v
             and ".." not in v.split("/") and posixpath.normpath(v).strip() not in ("", "."))
 

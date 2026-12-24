@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from asbuilt import check as ck, cli, stamp as stp, stamps as st
+from asbuilt import checker as ck, cli, stamp as stp, stamps as st
 from asbuilt.hooks import pre_commit
 
 V = "docs/vault"

@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from asbuilt import check as ck, drift_io, gitx, mentions as mn, names, stamp as stp, stamps as st, symbols as sy
+from asbuilt import checker as ck, drift_io, gitx, mentions as mn, names, stamp as stp, stamps as st, symbols as sy
 from asbuilt.workspace import RecordStore
 
 LOCK = "drift.lock"

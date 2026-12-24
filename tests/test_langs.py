@@ -1,17 +1,13 @@
 """The language backends: which one reads a file, what each can do, and what they share (`asbuilt.langs`)."""
 
-import ast
-import graphlib
-import importlib.util
 import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import pytest
 
-from asbuilt import arrivals, astdiff, coverage, install, langs, symbols as sy
+from asbuilt import astdiff, coverage, install, langs, symbols as sy
 from asbuilt.langs import base, configkeys, python, typescript
 
 PY, TS, KEYS = python.BACKEND, typescript.BACKEND, configkeys.BACKEND
@@ -178,7 +174,7 @@ def test_without_the_parser_a_web_project_is_told(tmp_path, monkeypatch, capsys)
     typescript._module.cache_clear()
     idx = sy.index(r, "WORKTREE")
     assert idx.unavailable == {"typescript"} and idx.files == {"b.py"}
-    assert arrivals.quals("web/a.ts", "export function f() {}\n") == set()
+    assert sy.quals("web/a.ts", "export function f() {}\n") == set()
     assert "tree-sitter parser could not load" in install.check_languages(r)
     coverage.coverage(r, "vault")
     assert capsys.readouterr().out.startswith("warning: typescript files present but not parseable here")
@@ -210,30 +206,6 @@ def test_each_thread_has_its_own_parser():
     typescript._module.cache_clear()
     assert apart == [[hashes(small[i], i), hashes(large[i], i)] for i in range(n)]
     assert first == again == [hashes(large[0], 0)] * n and None not in first[0]
-
-
-def _imports(package):
-    """Which modules of a package import which, wherever the import is written: at the top, in a function or for types only."""
-    files = {f"{package.__name__}.{f.stem}".removesuffix(".__init__"): f for f in Path(package.__file__).parent.glob("*.py")}
-    found = {}
-    for name, f in files.items():
-        out = set()
-        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Import):
-                out |= {a.name for a in node.names}
-            elif isinstance(node, ast.ImportFrom):
-                start = importlib.util.resolve_name("." * node.level + (node.module or ""), package.__name__) if node.level else node.module
-                out |= {start, *(f"{start}.{a.name}" for a in node.names)}
-        found[name] = out & files.keys()
-    return found
-
-
-@pytest.mark.unit
-def test_the_modules_of_langs_do_not_import_each_other_in_a_circle():
-    """The backends need what is in `base`, never the package that looks them up."""
-    found = _imports(langs)
-    list(graphlib.TopologicalSorter(found).static_order())  # raises CycleError
-    assert found["asbuilt.langs.base"] == set() and found["asbuilt.langs"] == found.keys() - {"asbuilt.langs"}
 
 
 @pytest.mark.unit

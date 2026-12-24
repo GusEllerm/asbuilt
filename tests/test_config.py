@@ -77,6 +77,24 @@ def test_a_value_that_a_setting_cannot_have_is_named(raw, message):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("root", ["", "/", "//", "   ", " / ", ".", "./", "/home/me/project/src", "../other/src", "src/..", "~/src", "C:/src", "src\\lib"])
+def test_a_code_root_that_no_file_can_be_in_is_refused(root):
+    """It left every code file out, and then no note was bound to anything, without a word."""
+    for roots in ([root], ["src", root]):
+        with pytest.raises(config.ConfigError) as e:
+            config.read({"code_roots": roots})
+        assert str(e.value) == f'"code_roots" in config.json is a list of folders in the repository, and {root.strip()!r} is none. ' \
+                               "Without that setting, asbuilt finds the code itself"
+
+
+@pytest.mark.unit
+def test_a_code_root_is_read_however_it_is_written():
+    assert config.read({"code_roots": ["src/", "./lib", " web//app ", "a b"]}).code_roots == ("src", "lib", "web/app", "a b")
+    assert config.read({"code_roots": []}).code_roots == config.read({"code_roots": None}).code_roots == ()
+
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("key", ["home", "decision_log", "sessions_dir", "templates_dir"])
 def test_a_path_in_the_vault_leads_to_something_in_it(key):
     read = lambda p: getattr(config.read({"memory": {key: p}}).memory, key)

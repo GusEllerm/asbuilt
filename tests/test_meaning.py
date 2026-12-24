@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from asbuilt import check as ck, cli, coverage, stamp as stp, stamps as st
+from asbuilt import audit as au, checker as ck, cli, coverage, stamps as st
 from asbuilt.langs import python
 from _helpers import V, _commit, _git, _note, _sub, _targets, _verify
 
@@ -56,7 +56,7 @@ def test_rebind_keeps_what_a_name_means_too(repo):
     _commit(repo)
     _write(repo, "src/pkg/d.py", "def load():\n    return 2\n")
     _commit(repo)
-    stp.rebind(repo, V, reason="rebind: test")
+    au.rebind(repo, V, reason="rebind: test")
     assert _targets(repo) == {"src/pkg/c.py#C"}
 
 

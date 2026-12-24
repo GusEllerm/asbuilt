@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 
@@ -104,6 +104,15 @@ def merging(repo: str | Path) -> list[str]:
     return _SQUASHED.findall(p.read_text(errors="replace"))[:1] if (p := there("SQUASH_MSG")).is_file() else []
 
 
+def parents(repo: str | Path, commit: str) -> list[str]:
+    return run(repo, "rev-parse", f"{commit}^@", check=False).split()
+
+
+def between(repo: str | Path, since: str, until: str) -> set[str]:
+    """`until` and what it was made from, but for what `since` was."""
+    return {*run(repo, "rev-list", f"{since}..{until}", check=False).split()}
+
+
 def sparse(repo: str | Path) -> bool:
     """Whether this checkout leaves out files that git tracks (`git sparse-checkout`)."""
     return run(repo, "config", "--bool", "core.sparseCheckout", check=False).strip() == "true"
@@ -169,11 +178,13 @@ def diff_base(repo: str | Path, doc: str, target: str, sig: str, lock_path: str 
     return next(diff_bases(repo, doc, target, sig, lock_path), None)
 
 
-def diff_bases(repo: str | Path, doc: str, target: str, sig: str, lock_path: str = "drift.lock") -> Iterator[str]:
+def diff_bases(repo: str | Path, doc: str, target: str, sig: str, lock_path: str = "drift.lock", *, own_only: bool = False,
+               tips: Sequence[str] = ("HEAD",)) -> Iterator[str]:
     """Commits that brought this exact binding into drift.lock, newest first: on the first-parent line, then
     on the branches merged into it, those too whose version a merge left out. A merge that brings a binding in
     may hold the other branch's code, so the caller has to check that a commit's code is what the binding was
-    made from. Last, any note's binding of that code: the note may have been renamed since.
+    made from. Last, any note's binding of that code: the note may have been renamed since. Not with `own_only`, for whoever asks
+    when this note was bound, and not only what the code said. `tips`: where to look from, if a merge isn't committed yet.
 
     A plain `-S'sig = "…"'` returns the wrong commit when a sig is shared by two
     docs or recurs after a revert (review issue 4), so pickaxe the whole block
@@ -181,8 +192,9 @@ def diff_bases(repo: str | Path, doc: str, target: str, sig: str, lock_path: str
     """
     block = lock_block(doc, target, sig)
     seen: set[str] = set()
-    for line, part in ((["--first-parent"], block), ([], block), (["--full-history"], block), ([], block.split("\n", 1)[1])):
-        for commit in run(repo, "log", *line, "--format=%H", f"-S{part}", "--", lock_path, check=False).split():
+    anybodys: list[tuple[list[str], str]] = [] if own_only else [([], block.split("\n", 1)[1])]
+    for line, part in ((["--first-parent"], block), ([], block), (["--full-history"], block), *anybodys):
+        for commit in run(repo, "log", *line, "--format=%H", f"-S{part}", *tips, "--", lock_path, check=False).split():
             if commit in seen:
                 continue
             seen.add(commit)
