@@ -88,12 +88,18 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = [
     "asbuilt",
+    "asbuilt.astdiff",
+    "asbuilt.config",
     "asbuilt.hooks.read_gate",
     "asbuilt.hooks.stop_heads_up",
+    "asbuilt.langs",
+    "asbuilt.langs.*",
     "asbuilt.mentions",
     "asbuilt.names",
     "asbuilt.render",
     "asbuilt.scaffold",
+    "asbuilt.signatures",
+    "asbuilt.symbols",
     "asbuilt.writer",
 ]
 check_untyped_defs = true

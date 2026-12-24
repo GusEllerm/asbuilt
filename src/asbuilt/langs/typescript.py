@@ -4,7 +4,7 @@ drift v0.10.1 fingerprints top-level symbols in `.ts` and `.js` files only: noth
 contains JSX, nothing in `.jsx`/`.mjs`/`.cjs`/`.mts`, `.astro` only as a whole file, never methods, keys
 or `default`. So for these languages asbuilt parses the code itself. Every mentioned member carries a
 comment- and formatting-insensitive hash; drift is the trigger where it can fingerprint the symbol and
-binds the whole file where it can't (the P24 constant pattern, `symbols.Symbol.drift_target`).
+binds the whole file where it can't (the P24 constant pattern, `drift_target`).
 
 What a member is (qualnames):
   top level    function, class, interface, type, enum, namespace, const/let/var (an arrow function or
@@ -25,8 +25,18 @@ import functools
 import hashlib
 import posixpath
 import re
-from collections.abc import Sequence
+import threading
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from .base import (ATTRIBUTE, BODY, CLASS, COMMENT_ONLY, COMPONENT, CONSTANT, DECORATOR, ENUM, FUNCTION, INTERFACE, KEY, LOCAL, METHOD,
+                   NAMESPACE, SIGNATURE, TYPE, Aliases, ApiSignature, ApiSurfaceBackend, Change, ExtractedFile, ModuleLinkingBackend, Symbol,
+                   Unavailable, WholeFileBackend, compare, excluded)
+from .configkeys import jsonc_loads
+
+if TYPE_CHECKING:
+    from tree_sitter import Language, Node, Parser
 
 TS_EXTS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 ASTRO_EXTS = (".astro",)
@@ -35,35 +45,43 @@ EXTS = TS_EXTS + ASTRO_EXTS
 # which a component file nearly always has, so it is never relied on.
 DRIFT_SYMBOL_EXTS = (".ts", ".js")
 
-FUNCTION, CLASS, METHOD, ATTRIBUTE, CONSTANT = "function", "class", "method", "attribute", "constant"
-INTERFACE, TYPE, ENUM, NAMESPACE, KEY, COMPONENT = "interface", "type", "enum", "namespace", "key", "component"
-LOCAL = "local"  # a function declared directly inside a top-level function: `boot.probeStep`
-
 MAX_KEY_DEPTH = 4  # SET_TOKENS.a.b.c.d
 MAX_KEYS = 300  # per top-level constant: a data table is not a config
 
 
-def is_ts(path: str) -> bool:
-    return path.endswith(EXTS)
-
-
-class Unavailable(RuntimeError):
-    pass
-
-
 @functools.cache
-def _parser(grammar: str):
+def _language(grammar: str) -> Language:
     try:
         import tree_sitter_typescript as tst
-        from tree_sitter import Language, Parser
+        from tree_sitter import Language
     except ImportError as e:  # pragma: no cover - the wheels are dependencies
         raise Unavailable("TypeScript support needs the tree-sitter and tree-sitter-typescript packages") from e
-    return Parser(Language(tst.language_typescript() if grammar == "ts" else tst.language_tsx()))
+    return Language(tst.language_typescript() if grammar == "ts" else tst.language_tsx())
+
+
+class _Parsers(threading.local):
+    """This thread's parsers. One parser holds the state of the parse it is in, so two threads can't use it at once: from
+    version 0.27 on, tree-sitter lets other threads run while it reads 16,384 bytes or more, and a parser that is in use then
+    raises an error. (0.26 lets none run.) A language never changes: threads share it."""
+
+    def __init__(self) -> None:
+        self.by_grammar: dict[str, Parser] = {}
+
+
+_PARSERS = _Parsers()
+
+
+def _parser(grammar: str) -> Parser:
+    if (found := _PARSERS.by_grammar.get(grammar)) is None:
+        language = _language(grammar)
+        from tree_sitter import Parser
+        found = _PARSERS.by_grammar[grammar] = Parser(language)
+    return found
 
 
 def available() -> bool:
     try:
-        _parser("ts")
+        _language("ts")
         return True
     except Unavailable:
         return False
@@ -81,13 +99,13 @@ def _grammar(path: str) -> str:
 class Decl:
     qualname: str
     kind: str
-    nodes: list  # whose canonical form is this member's substance (overloads and merged declarations add more)
+    nodes: list[Node]  # whose canonical form is this member's substance (overloads and merged declarations add more)
     span: tuple[int, int]  # byte range shown as was/now
     lineno: int
     end_lineno: int
     prefix: tuple[str, ...] = ()  # tokens outside the nodes that belong to it: export, default, const
-    decorators: list = field(default_factory=list)  # decorator nodes
-    sig_nodes: list = field(default_factory=list)  # signature-bearing nodes (function-likes, class heads)
+    decorators: list[Node] = field(default_factory=list)  # decorator nodes
+    sig_nodes: list[Node] = field(default_factory=list)  # signature-bearing nodes (function-likes, class heads)
     shell: bool = False  # class-like: the hash covers the shell, not member bodies
     extra: tuple[str, ...] = ()  # .astro component: the normalised template
 
@@ -175,11 +193,11 @@ def normalise_template(t: str) -> str:
     return " ".join(t.split())
 
 
-def _text(n) -> str:
-    return n.text.decode("utf-8", "replace") if n is not None else ""
+def _text(n: Node | None) -> str:
+    return (n.text or b"").decode("utf-8", "replace") if n is not None else ""
 
 
-def _string_value(n) -> str:
+def _string_value(n: Node) -> str:
     return "".join(_text(c) for c in n.children if c.type not in ('"', "'"))
 
 
@@ -193,7 +211,7 @@ _DECLS = frozenset({
 })
 
 
-def _unwrap(n):
+def _unwrap(n: Node | None) -> Node | None:
     while n is not None and n.type in _WRAPPERS:
         inner = [c for c in n.named_children if c.type != "comment"]
         if not inner:
@@ -202,7 +220,7 @@ def _unwrap(n):
     return n
 
 
-def _name(n) -> str | None:
+def _name(n: Node) -> str | None:
     nm = n.child_by_field_name("name")
     if nm is None:
         return None
@@ -217,7 +235,8 @@ class _Walker:
     def __init__(self, m: Module):
         self.m = m
 
-    def add(self, qualname: str, kind: str, node, *, show=None, prefix=(), decorators=(), sig=(), shell=False) -> Decl:
+    def add(self, qualname: str, kind: str, node: Node, *, show: Node | None = None, prefix: Sequence[str] = (),
+            decorators: Sequence[Node] = (), sig: Sequence[Node] = (), shell: bool = False) -> Decl:
         show = show if show is not None else node
         d = self.m.decls.get(qualname)
         if d is not None:  # overload signatures, declaration merging, get/set pairs
@@ -234,11 +253,11 @@ class _Walker:
 
     # statements ------------------------------------------------------------
 
-    def program(self, root) -> None:
+    def program(self, root: Node) -> None:
         for st in root.named_children:
             self.statement(st)
 
-    def statement(self, st) -> None:
+    def statement(self, st: Node) -> None:
         t = st.type
         if t == "export_statement":
             self.export(st)
@@ -247,7 +266,7 @@ class _Walker:
         elif t == "expression_statement":
             self.commonjs(st)
 
-    def export(self, st) -> None:
+    def export(self, st: Node) -> None:
         decos = [c for c in st.children if c.type == "decorator"]
         is_default = any(c.type == "default" for c in st.children)
         decl = st.child_by_field_name("declaration")
@@ -256,7 +275,7 @@ class _Walker:
             return
         val = st.child_by_field_name("value")
         if is_default and val is not None:
-            v = _unwrap(val)
+            v = _unwrap(val) or val
             if v.type == "identifier":  # export default Header
                 self.m.default = _text(v)
                 self.m.exported.add(_text(v))
@@ -288,7 +307,7 @@ class _Walker:
                     if a != n:
                         self.m.aliases[a] = n
 
-    def commonjs(self, st) -> None:
+    def commonjs(self, st: Node) -> None:
         # module.exports = { … } is a CommonJS config file's default export
         e = st.named_children[0] if st.named_children else None
         if e is None or e.type != "assignment_expression":
@@ -302,11 +321,11 @@ class _Walker:
                 self.keys(right, "default", 1, [0])
             self.m.default = "default"
 
-    def declaration(self, decl, *, wrapper, default: bool, decorators: list, scope: str = "") -> None:
+    def declaration(self, decl: Node, *, wrapper: Node | None, default: bool, decorators: list[Node], scope: str = "") -> None:
         t = decl.type
         prefix = (("export",) if wrapper is not None else ()) + (("default",) if default else ())
         show = wrapper if wrapper is not None else decl
-        q = lambda n: f"{scope}{n}"
+        q: Callable[[str], str] = lambda n: f"{scope}{n}"
         if t == "ambient_declaration":
             for inner in decl.named_children:
                 if inner.type in _DECLS and inner.type not in ("internal_module", "module"):
@@ -371,13 +390,13 @@ class _Walker:
                 self.add(name, NAMESPACE, decl, show=show, prefix=prefix)
                 body = decl.child_by_field_name("body")
                 for st in (body.named_children if body is not None else ()):
-                    inner = st.child_by_field_name("declaration") if st.type == "export_statement" else st
-                    if inner is not None and inner.type in _DECLS:
-                        self.declaration(inner, wrapper=None, default=False, decorators=[], scope=f"{name}.")
+                    member = st.child_by_field_name("declaration") if st.type == "export_statement" else st
+                    if member is not None and member.type in _DECLS:
+                        self.declaration(member, wrapper=None, default=False, decorators=[], scope=f"{name}.")
 
     # members ---------------------------------------------------------------
 
-    def locals(self, body, owner: str) -> None:
+    def locals(self, body: Node | None, owner: str) -> None:
         """Closures: functions declared directly in a top-level function's body (one level)."""
         if body is None or body.type != "statement_block":
             return
@@ -394,10 +413,10 @@ class _Walker:
                     if nm is not None and nm.type == "identifier" and v is not None and v.type in FUNC_VALUES:
                         self.add(f"{owner}.{_text(nm)}", LOCAL, d, prefix=(kt,), sig=[d, v])
 
-    def class_body(self, body, cls: str) -> None:
+    def class_body(self, body: Node | None, cls: str) -> None:
         if body is None:
             return
-        pending: list = []
+        pending: list[Node] = []
         for c in body.named_children:
             t = c.type
             if t == "decorator":
@@ -417,7 +436,7 @@ class _Walker:
                     self.add(f"{cls}.{n}", ATTRIBUTE, c, decorators=pending + [d for d in c.children if d.type == "decorator"])
             pending = []
 
-    def parameter_properties(self, ctor, cls: str) -> None:
+    def parameter_properties(self, ctor: Node, cls: str) -> None:
         params = ctor.child_by_field_name("parameters")
         for p in (params.named_children if params is not None else ()):
             if p.type not in ("required_parameter", "optional_parameter"):
@@ -428,7 +447,7 @@ class _Walker:
             if pat is not None and pat.type == "identifier":
                 self.add(f"{cls}.{_text(pat)}", ATTRIBUTE, p)
 
-    def type_members(self, body, owner: str) -> None:
+    def type_members(self, body: Node | None, owner: str) -> None:
         for c in (body.named_children if body is not None else ()):
             if c.type in ("property_signature", "method_signature"):
                 n = _name(c)
@@ -436,7 +455,7 @@ class _Walker:
                     self.add(f"{owner}.{n}", ATTRIBUTE if c.type == "property_signature" else METHOD, c,
                              sig=[c] if c.type == "method_signature" else [])
 
-    def keys(self, value, prefix: str, depth: int, budget: list[int]) -> None:
+    def keys(self, value: Node | None, prefix: str, depth: int, budget: list[int]) -> None:
         obj = _object_of(value)
         if obj is None:
             return
@@ -461,7 +480,7 @@ class _Walker:
                     self.add(f"{prefix}.{n}", KEY, c, sig=[c] if c.type == "method_definition" else [])
 
 
-def _object_of(n):
+def _object_of(n: Node | None) -> Node | None:
     """The object literal a value is, or configures: `{…}`, `{…} as const satisfies X`, `defineConfig({…})`,
     `z.object({…}).strict()` (the innermost call in a chain whose first argument is an object)."""
     n = _unwrap(n)
@@ -488,19 +507,19 @@ _QUOTES = frozenset({'"', "'"})
 _CLOSERS = frozenset({")", "]", "}", ">"})
 
 
-def _next_real(kids, i):
+def _next_real(kids: Sequence[Node], i: int) -> Node | None:
     for j in range(i + 1, len(kids)):
         if kids[j].type != "comment":
             return kids[j]
     return None
 
 
-def tokens(nodes) -> list[str]:
+def tokens(nodes: Iterable[Node]) -> list[str]:
     """The structure and tokens of `nodes`, insensitive to comments, whitespace, quote style, optional
     semicolons, trailing commas and redundant parentheses. Grouping survives: the inner expression is a
     subtree of its own, so `(a + b) * c` and `a + b * c` stay different."""
     out: list[str] = []
-    stack: list = list(reversed(list(nodes)))
+    stack: list[Node | str] = list(reversed(list(nodes)))
     while stack:
         n = stack.pop()
         if isinstance(n, str):
@@ -558,7 +577,8 @@ def _digest(parts: list[str]) -> str:
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
-def _fields_except(n, skip_fields=frozenset({"body"}), skip_types=frozenset({"decorator", "comment"})) -> list:
+def _fields_except(n: Node, skip_fields: frozenset[str] = frozenset({"body"}),
+                   skip_types: frozenset[str] = frozenset({"decorator", "comment"})) -> list[Node]:
     out = []
     for i, c in enumerate(n.children):
         if n.field_name_for_child(i) in skip_fields or c.type in skip_types:
@@ -614,14 +634,6 @@ def _payload(d: Decl, full: bool) -> list[str]:
     return list(d.prefix) + [p for dn in d.decorators for p in tokens([dn])] + tokens(d.nodes) + list(d.extra)
 
 
-# --- the astdiff interface ---------------------------------------------------
-
-
-def parses(path: str, source: str | None) -> bool:
-    m = module(path, source)
-    return m is not None and m.ok
-
-
 def find(path: str, source: str | None, qualname: str) -> Decl | None:
     m = module(path, source)
     if m is None or not m.ok:
@@ -632,92 +644,74 @@ def find(path: str, source: str | None, qualname: str) -> Decl | None:
     return d
 
 
-def symbol_source(path: str, source: str | None, qualname: str) -> str | None:
+def _member(path: str, source: str | None, qualname: str, *, full: bool = False) -> str | None:
+    """`full`: with what is inside a class's methods, which a mention of the class doesn't depend on."""
     d = find(path, source, qualname)
-    m = module(path, source)
-    if d is None or m is None:
-        return None
-    if d.kind == COMPONENT:  # the whole component: was/now and "unchanged" must see the template too
-        return m.full
-    return m.source[d.span[0]:d.span[1]].decode("utf-8", "replace")
+    return _digest(_payload(d, full)) if d is not None else None
 
 
-def member_hash(path: str, source: str | None, qualname: str) -> str | None:
-    d = find(path, source, qualname)
-    return _digest(_payload(d, full=False)) if d is not None else None
-
-
-def full_hash(path: str, source: str | None, qualname: str) -> str | None:
-    d = find(path, source, qualname)
-    return _digest(_payload(d, full=True)) if d is not None else None
-
-
-def signature_hash(path: str, source: str | None, qualname: str) -> str:
+def _signature_hash(path: str, source: str | None, qualname: str) -> str:
     d = find(path, source, qualname)
     return _digest(_signature(d)) if d is not None and d.sig_nodes else ""
 
 
-def file_hash(path: str, source: str | None) -> str | None:
-    """The whole module, comment- and formatting-insensitive (a whole-file anchor's benign test)."""
-    m = module(path, source)
-    if m is None or not m.ok:
-        return None
-    from_tree = tokens([_parser(_grammar(path)).parse(m.source).root_node])
-    extra = list(m.decls["default"].extra) if path.endswith(ASTRO_EXTS) and "default" in m.decls else []
-    return _digest(from_tree + extra)
+# --- the exported API --------------------------------------------------------
+
+_NO_BODY = (INTERFACE, TYPE, ENUM, NAMESPACE)
 
 
-def decorator_hash(path: str, source: str | None, top_level_name: str) -> str:
-    d = find(path, source, top_level_name)
-    if d is None or not d.decorators:
-        return ""
-    return _digest([p for dn in d.decorators for p in tokens([dn])])
+def _is_private(d: Decl) -> bool:
+    return any(c.type == "accessibility_modifier" and _text(c) == "private" for c in d.nodes[0].children)
 
 
-# --- index-level facts -------------------------------------------------------
+def _api_key(d: Decl) -> str:
+    if d.kind in _NO_BODY:
+        return "|".join(_payload(d, full=True))
+    if d.kind == COMPONENT:  # an Astro component's API is its Props
+        return "|".join(_signature(d))
+    if d.kind == ATTRIBUTE:  # a field: name, modifiers, type; not its initial value
+        return "|".join(tokens(_fields_except(d.nodes[0], frozenset({"value"}))))
+    if d.kind == CONSTANT:
+        ann = d.nodes[0].child_by_field_name("type") if d.nodes[0].type == "variable_declarator" else None
+        return "const:" + ("|".join(tokens([ann])) if ann is not None else "")
+    return "|".join(list(d.prefix) + _signature(d))
 
 
-@dataclass
-class FileSymbols:
-    symbols: list[tuple[str, str, int, int, tuple[str, ...]]]  # (qualname, kind, lineno, end_lineno, decorators)
-    default: str | None
-    aliases: dict[str, str]
-    reexports: list[tuple[str, str, str]]
+def _api_text(m: Module, d: Decl) -> str:
+    """The signature as written, whitespace collapsed: the declaration up to its body or initial value."""
+    if d.kind == COMPONENT:
+        props = m.decls.get("Props")
+        return "Props " + _collapse(_text(props.nodes[0])) if props else "(no Props)"
+    node = d.nodes[-1]
+    stop = None
+    if d.kind not in _NO_BODY:
+        target = node
+        if node.type == "variable_declarator":
+            v = _unwrap(node.child_by_field_name("value"))
+            if d.kind == FUNCTION and v is not None and v.type in FUNC_VALUES:
+                target = v
+            else:
+                stop = node.child_by_field_name("value")
+        body = target.child_by_field_name("body") if stop is None else None
+        stop = body if body is not None else stop
+        if stop is None and d.kind == ATTRIBUTE:
+            stop = node.child_by_field_name("value")
+    end = stop.start_byte if stop is not None else node.end_byte
+    text = m.source[node.start_byte:end].decode("utf-8", "replace").rstrip(" =\n\t")
+    if node.type == "variable_declarator":
+        text = " ".join(t for t in d.prefix if t in ("const", "let", "var")) + " " + text
+    return _collapse(text)
 
 
-def file_symbols(path: str, source: str) -> FileSymbols:
-    m = module(path, source)
-    if m is None:
-        return FileSymbols([], None, {}, [])
-    syms = [(d.qualname, d.kind, d.lineno, d.end_lineno, tuple(_text(x) for x in d.decorators)) for d in m.decls.values()]
-    return FileSymbols(syms, m.default, dict(m.aliases), list(m.reexports))
+def _collapse(s: str, limit: int = 300) -> str:
+    s = " ".join(s.split())
+    return s if len(s) <= limit else s[: limit - 1] + "…"
 
 
-def default_alias(path: str) -> str | None:
-    """The name a default export is imported under: its file's stem (`Header.tsx` → `Header`), or the
-    folder's for an index module (`components/index.ts` → `components`)."""
-    stem = posixpath.basename(path)
-    stem = stem[: -len(next(e for e in EXTS if stem.endswith(e)))] if stem.endswith(EXTS) else stem
-    if stem == "index" and not path.endswith(ASTRO_EXTS):
-        stem = posixpath.basename(posixpath.dirname(path))
-    return stem if _IDENT.match(stem) else None
+# --- how modules name each other ---------------------------------------------
 
 
-def resolve_specifier(from_path: str, spec: str, files: set[str], path_aliases: Sequence[tuple[str, list[str]]] = ()) -> str | None:
-    """A module specifier → a tracked file: relative paths, tsconfig `paths` aliases, extensionless and
-    `index` forms, and the ESM-in-TS convention of importing `./x.js` for `./x.ts`."""
-    if spec.startswith("."):
-        bases = [posixpath.normpath(posixpath.join(posixpath.dirname(from_path), spec))]
-    else:
-        bases = alias_targets(spec, path_aliases)
-    for base in bases:
-        hit = file_for(base, files)
-        if hit:
-            return hit
-    return None
-
-
-def file_for(base: str, files: set[str]) -> str | None:
+def file_for(base: str, files: Collection[str]) -> str | None:
     base = base.removeprefix("./")
     if base in files:
         return base
@@ -735,7 +729,7 @@ def file_for(base: str, files: set[str]) -> str | None:
     return None
 
 
-def alias_targets(spec: str, path_aliases) -> list[str]:
+def alias_targets(spec: str, path_aliases: Aliases) -> list[str]:
     out = []
     for pattern, targets in path_aliases:
         if pattern.endswith("*"):
@@ -750,44 +744,7 @@ def alias_targets(spec: str, path_aliases) -> list[str]:
 # --- tsconfig ----------------------------------------------------------------
 
 
-def jsonc_loads(text: str):
-    """JSON with comments and trailing commas (tsconfig.json, wrangler.jsonc)."""
-    import json
-    text = text.removeprefix("\ufeff")
-    out, i, n, in_str = [], 0, len(text), False
-    comma = None  # where `out` has a comma with nothing but space after it yet
-    while i < n:
-        ch = text[i]
-        if in_str:
-            out.append(ch)
-            if ch == "\\" and i + 1 < n:
-                out.append(text[i + 1])
-                i += 2
-                continue
-            if ch == '"':
-                in_str = False
-            i += 1
-            continue
-        if ch == '"':
-            in_str, comma = True, None
-            out.append(ch)
-            i += 1
-        elif text.startswith("//", i):
-            j = text.find("\n", i)
-            i = n if j < 0 else j
-        elif text.startswith("/*", i):
-            j = text.find("*/", i + 2)
-            i = n if j < 0 else j + 2
-        else:
-            if ch in "}]" and comma is not None:
-                out[comma] = ""
-            comma = len(out) if ch == "," else comma if ch.isspace() else None
-            out.append(ch)
-            i += 1
-    return json.loads("".join(out))
-
-
-def path_aliases(read) -> list[tuple[str, list[str]]]:
+def path_aliases(read: Callable[[str], str | None]) -> list[tuple[str, list[str]]]:
     """tsconfig/jsconfig `compilerOptions.paths`, made repo-relative through `baseUrl`, following
     `extends` within the repository. `read(path)` returns a file's text or None."""
     for root_cfg in ("tsconfig.json", "jsconfig.json"):
@@ -796,7 +753,7 @@ def path_aliases(read) -> list[tuple[str, list[str]]]:
             continue
         seen: set[str] = set()
         cfg_path: str | None = root_cfg
-        merged_paths: tuple[dict, str] | None = None
+        merged_paths: tuple[dict[str, object], str] | None = None
         base_url: str | None = None
         while cfg_path and cfg_path not in seen:
             seen.add(cfg_path)
@@ -831,3 +788,136 @@ def path_aliases(read) -> list[tuple[str, list[str]]]:
                                       for t in targets if isinstance(t, str)]))
         return out
     return []
+
+
+# --- the backend -------------------------------------------------------------
+
+
+class TypeScriptBackend(ModuleLinkingBackend, WholeFileBackend, ApiSurfaceBackend):
+    name = "typescript"
+    extensions: tuple[str, ...] = EXTS
+    is_code = True
+    unparseable_is_changed = False
+
+    def is_excluded(self, path: str) -> bool:
+        return excluded(path, web=True)
+
+    def should_index(self, path: str) -> bool:
+        return True
+
+    def drift_target(self, s: Symbol) -> str:
+        return f"{s.path}#{s.top_level_name}" if s.path.endswith(DRIFT_SYMBOL_EXTS) and s.top_level_name != "default" else s.path
+
+    def parses(self, path: str, source: str | None) -> bool:
+        m = module(path, source)
+        return m is not None and m.ok
+
+    def extract_file(self, path: str, source: str) -> ExtractedFile:
+        m = module(path, source)
+        if m is None:
+            return ExtractedFile()
+        symbols = (Symbol(path, d.qualname, d.kind, d.lineno, d.end_lineno, tuple(_text(x) for x in d.decorators)) for d in m.decls.values())
+        return ExtractedFile(tuple(symbols), m.default, dict(m.aliases), tuple(m.reexports))
+
+    def symbol_source(self, path: str, source: str | None, qualname: str) -> str | None:
+        d = find(path, source, qualname)
+        m = module(path, source)
+        if d is None or m is None:
+            return None
+        if d.kind == COMPONENT:  # the whole component: was/now and "unchanged" must see the template too
+            return m.full
+        return m.source[d.span[0]:d.span[1]].decode("utf-8", "replace")
+
+    def member_hash(self, path: str, source: str | None, qualname: str) -> str | None:
+        h = _member(path, source, qualname)
+        return "ts1:" + h if h else None
+
+    def decorator_hash(self, path: str, source: str | None, top_level_name: str) -> str:
+        d = find(path, source, top_level_name)
+        return _digest([p for dn in d.decorators for p in tokens([dn])]) if d is not None and d.decorators else ""
+
+    def classify(self, path: str, old: str | None, new: str | None, qualname: str) -> Change:
+        def kind() -> str:
+            if _signature_hash(path, old, qualname) != _signature_hash(path, new, qualname):
+                return SIGNATURE
+            if self.decorator_hash(path, old, qualname) != self.decorator_hash(path, new, qualname):
+                return DECORATOR
+            return COMMENT_ONLY if _member(path, old, qualname, full=True) == _member(path, new, qualname, full=True) else BODY
+
+        return compare(self, path, old, new, qualname, kind)
+
+    # modules that import each other
+
+    def default_alias(self, path: str) -> str | None:
+        """The name a default export is imported under: its file's stem (`Header.tsx` → `Header`), or the
+        folder's for an index module (`components/index.ts` → `components`)."""
+        stem = posixpath.basename(path)
+        stem = stem[: stem.rfind(".")] if stem.endswith(EXTS) else stem
+        if stem == "index" and not path.endswith(ASTRO_EXTS):
+            stem = posixpath.basename(posixpath.dirname(path))
+        return stem if _IDENT.match(stem) else None
+
+    def path_aliases(self, read: Callable[[str], str | None]) -> list[tuple[str, list[str]]]:
+        return path_aliases(read)
+
+    def path_forms(self, path: str, aliases: Aliases) -> list[str]:
+        """`@/components/Header`, `src/world/world`, `src/components`."""
+        out: list[str] = []
+        for base in (path, *alias_targets(path, aliases)):
+            if base != path:
+                out.append(base)
+            if not posixpath.splitext(base)[1]:
+                out += [base + e for e in EXTS] + [f"{base}/index{e}" for e in EXTS]
+        return out
+
+    def resolve_specifier(self, from_path: str, spec: str, files: Collection[str], aliases: Aliases) -> str | None:
+        """Relative paths, tsconfig `paths` aliases, extensionless and `index` forms, and the ESM-in-TS convention
+        of importing `./x.js` for `./x.ts`."""
+        bases = [posixpath.normpath(posixpath.join(posixpath.dirname(from_path), spec))] if spec.startswith(".") else alias_targets(spec, aliases)
+        return next((hit for base in bases if (hit := file_for(base, files))), None)
+
+    # whole files
+
+    def file_hash(self, path: str, source: str | None) -> str | None:
+        m = module(path, source)
+        if m is None or not m.ok:
+            return None
+        from_tree = tokens([_parser(_grammar(path)).parse(m.source).root_node])
+        extra = list(m.decls["default"].extra) if path.endswith(ASTRO_EXTS) and "default" in m.decls else []
+        return _digest(from_tree + extra)
+
+    # the exported API
+
+    def exported_api(self, path: str, source: str) -> dict[str, ApiSignature]:
+        m = module(path, source)
+        if m is None or not m.ok:
+            return {}
+        # local top-level name → the names it is exported under (`export { helper as util }` exports `util`)
+        public: dict[str, set[str]] = {}
+        for q, d in m.decls.items():
+            if "." not in q and "export" in d.prefix:
+                public.setdefault(q, set()).add(q)
+        renamed = set(m.aliases.values())
+        for local in m.exported:
+            if local not in renamed:
+                public.setdefault(local, set()).add(local)
+        for alias, local in m.aliases.items():
+            public.setdefault(local, set()).add(alias)
+        if m.default and m.default not in public:
+            public[m.default] = {m.default}
+        out: dict[str, ApiSignature] = {}
+        for q, d in m.decls.items():
+            top, _, rest = q.partition(".")
+            if top not in public or d.kind in (LOCAL, KEY):
+                continue
+            if rest and m.decls[top].kind in _NO_BODY:
+                continue  # an interface's or enum's members are part of the interface's own signature
+            if rest and (rest.startswith("#") or _is_private(d)):
+                continue
+            sig = ApiSignature(_api_key(d), _api_text(m, d))
+            for name in public[top]:
+                out[name + ("." + rest if rest else "")] = sig
+        return out
+
+
+BACKEND = TypeScriptBackend()

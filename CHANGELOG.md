@@ -6,7 +6,18 @@ What changed for people who use asbuilt. How to upgrade is in
 ## 0.6.0 (not released)
 
 - A `tsconfig.json` that holds a list, or that is nested too deeply to read, no longer stops every command with a traceback.
+- A setting in `.asbuilt/config.json` with a value it can't have stops every command, and the message names it. Until now some
+  were misread without a word: `"ignore_paths": "*.md"`, a string where a list belongs, was read letter by letter, and its
+  `*` left out every file, so nothing was checked. An empty name, `"vault": ""`, was taken for no vault at all, and commits passed
+  unchecked. If the message comes up after the upgrade, check what the setting was meant to do: it may have done something else. A key that is `null` counts as left out. `init` puts a wrong `vault` or `gate` right if
+  you give it `--vault` or `--gate`, and refuses to run while another setting is wrong. The key `memory` is taken, for a later
+  version: nothing uses it yet, but its values are checked like the others.
+- A `config.json` that isn't UTF-8, is nested too deeply, or holds a number of thousands of digits stops every command with a
+  message. `verify` ended in a traceback, and with 1, which says that a note needs somebody.
 - A config file with a line of many thousand opening brackets is read at once. It took seconds.
+- `signatures` reads Python files that begin with a byte-order mark. It saw no names in them, so their changes were not listed.
+- `coverage` also says of a mention that it waits for a `.toml` file which isn't `git add`ed yet, as it did for `.json` and code.
+- Names in a file with a line break in its path are found.
 
 **Gone**
 

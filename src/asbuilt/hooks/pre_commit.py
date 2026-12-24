@@ -19,9 +19,13 @@ import os
 import posixpath
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .. import names
 from . import repo_root, vault_rel_for
+
+if TYPE_CHECKING:
+    from ..config import Config
 
 
 def _stamp_staged_notes(repo: Path, snap: Path, vault_rel: str, staged: list[str], index) -> tuple[list, bool, list[str]]:
@@ -138,13 +142,11 @@ def _gate(repo: Path, vault_rel: str, held: contextlib.ExitStack) -> int:
         return _check(repo, snap, vault_rel, changed, waiting, _asks_later(repo, cfg))
 
 
-def _asks_later(repo: Path, cfg: dict) -> bool:
+def _asks_later(repo: Path, cfg: Config) -> bool:
     """Whether this commit only lists the notes that wait. A detached HEAD is on no branch, so it asks."""
     from .. import gitx
-    if cfg.get("gate", "commit") == "commit":
+    if cfg.gate == "commit":
         return False
-    if cfg["gate"] != "branch":
-        raise ValueError(f'"gate" in config.json is "commit" or "branch", not {cfg["gate"]!r}')
     branch = gitx.run(repo, "symbolic-ref", "--short", "-q", "HEAD", check=False).strip()
     return bool(branch) and branch not in gitx.default_branches(repo)
 

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple
 
-from . import astdiff, config, configkeys, drift_io, gitx, mentions as mn, names, stamps as st, symbols as sy, ts
+from . import astdiff, config, drift_io, gitx, langs, mentions as mn, names, stamps as st, symbols as sy
 
 
 class StampError(RuntimeError):
@@ -45,20 +45,12 @@ def _dangling(ms: list[mn.Mention], unresolved: set[str], previous: st.Stamp | N
     return sorted(out)
 
 
-PATH_ANCHOR_MAX_LINES = 600  # the user's choice (D18) from TS Run 1's threshold curve
+def path_anchor_mode(repo: str | Path, file_anchors: bool = False) -> str | int:
+    """`Config.whole_files`, or as if the setting were "file"."""
+    return "file" if file_anchors else config.load(repo).whole_files
 
 
-def path_anchor_mode(repo: str | Path, file_anchors: bool = False):
-    """`path_anchors` from config: "file" (every named file binds whole: 0.1's rule), "default-export"
-    (only a module's default export binds by path), or a line count (the default): a named TS/JS/Astro
-    module of at most that many lines binds whole, a larger one only its default export."""
-    mode = config.load(repo).get("path_anchors", PATH_ANCHOR_MAX_LINES)
-    if file_anchors or config.load(repo).get("file_anchors"):
-        return "file"
-    return mode
-
-
-def binds(r: sy.Resolution, c: sy.Symbol, file_anchors: bool = False, *, mode=PATH_ANCHOR_MAX_LINES,
+def binds(r: sy.Resolution, c: langs.Symbol, file_anchors: bool = False, *, mode: str | int = config.PATH_ANCHOR_MAX_LINES,
           idx: sy.SymbolIndex | None = None, vault_rel: str | None = None) -> bool:
     """Whether stamping binds candidate `c` of resolution `r` (coverage counts the same thing).
 
@@ -72,17 +64,17 @@ def binds(r: sy.Resolution, c: sy.Symbol, file_anchors: bool = False, *, mode=PA
     bind the file too (drift can't hash them) but carry their own member hash."""
     if r.status in (sy.UNRESOLVED, sy.AMBIGUOUS):
         return False
-    if c.kind != sy.FILE or r.mention.symbol == "*":  # a symbol, a key, or a file asked for whole
+    if c.kind != langs.FILE or r.mention.symbol == "*":  # a symbol, a key, or a file asked for whole
         return True
     if r.mention.kind != mn.PATH:
         return file_anchors or mode == "file"
-    if not sy.is_code(c.path):
+    if not langs.is_code(c.path):
         if vault_rel and c.path.startswith(vault_rel.rstrip("/") + "/"):
             return False  # another note: a link, not a claim about code
         return sy.binds_by_path(c.path)  # config, styles, scripts, docs: yes; media, lockfiles: never
     if file_anchors or mode == "file":
         return True
-    if isinstance(mode, int) and ts.is_ts(c.path) and idx is not None:
+    if isinstance(mode, int) and langs.whole_file(c.path) and idx is not None:
         return idx.lines.get(c.path, mode + 1) <= mode
     return False
 
@@ -90,10 +82,6 @@ def binds(r: sy.Resolution, c: sy.Symbol, file_anchors: bool = False, *, mode=PA
 def bindable(r: sy.Resolution, file_anchors: bool = False, **kw) -> bool:
     """Whether one of the candidates would bind if the mention meant it alone. `kw` as in `binds`."""
     return any(binds(sy.Resolution(r.mention, sy.RESOLVED, (c,), r.rule), c, file_anchors, **kw) for c in r.candidates)
-
-
-def _hashable(path: str) -> bool:
-    return sy.is_code(path) or configkeys.keyed(path)
 
 
 @dataclass
@@ -260,7 +248,7 @@ def when_written(git_repo: Path, doc: str, text: str, words: set[str]) -> dict[s
         if head is None or st.note_hash(head) != st.note_hash(text):
             return None
         written = gitx.last_written(git_repo, doc)
-        hits = [h for h in gitx.grep(git_repo, "-w", "-F", *(x for w in sorted(words) for x in ("-e", w)), written) if _hashable(h.split(":", 1)[1])]
+        hits = [h for h in gitx.grep(git_repo, "-w", "-F", *(x for w in sorted(words) for x in ("-e", w)), written) if langs.backend_for(h.split(":", 1)[1])]
         for h, src in gitx.blobs(git_repo, hits).items():
             path = h.split(":", 1)[1]
             for q in _quals(path, src):
@@ -292,7 +280,7 @@ class _AsWritten:
     def __init__(self, git_repo: Path, doc: str, text: str, idx: sy.SymbolIndex, rs: list[sy.Resolution]):
         self.repo, self.idx, self.hints = git_repo, idx, sy.module_hints(doc, text)
         # The bare name of a file is no word in the code.
-        self.words = {id(r.mention): r.mention.text for r in rs if all(c.kind != sy.FILE for c in r.candidates)}
+        self.words = {id(r.mention): r.mention.text for r in rs if all(c.kind != langs.FILE for c in r.candidates)}
         self.then = when_written(git_repo, doc, text, {*self.words.values()}) if self.words else None
         self.newer: dict[int, sy.Resolution] = {}  # mention (by id) → what it would mean with the code that was written later
         self._there = functools.cache(self._now)
@@ -329,9 +317,9 @@ def _why_lost(repo: Path, m: mn.Mention, files: dict[str, set[str]], idx: sy.Sym
     by_name = m.symbol != "*" and (m.symbol or m.kind != mn.PATH)
     here = [f for f in sorted(files) if (repo / f).is_file()]
     for f in here:
-        if m.symbol and f in idx.all_files and configkeys.keyed(f):
+        if m.symbol and f in idx.all_files and langs.keyed(f):
             continue  # a key that is written with its file is found in any that isn't ignored
-        why = left_out(f) or ("git doesn't track it" if f not in idx.all_files else "can't be parsed here" if sy.is_code(f) and f not in idx.files else "")
+        why = left_out(f) or ("git doesn't track it" if f not in idx.all_files else "can't be parsed here" if langs.is_code(f) and f not in idx.files else "")
         if why:
             return f": {why}" + (f" ({f})" if by_name else "")
     if not here:
@@ -343,13 +331,13 @@ def _why_lost(repo: Path, m: mn.Mention, files: dict[str, set[str]], idx: sy.Sym
         if means.rule.startswith("name:member:weak"):
             return ": such a short name says too little by itself. Write it with its class, as `Class.name`"
         # An edit or an ack may be about a name that is gone, unless it was the file that was bound.
-        if (rules or any(files[f] == {""} for f in here)) and means.candidates and all(c.kind == sy.FILE for c in means.candidates):
+        if (rules or any(files[f] == {""} for f in here)) and means.candidates and all(c.kind == langs.FILE for c in means.candidates):
             return f": by itself it is only the name of a file ({here[0]}), which binds nothing. {_BY_NAME}"
         return GONE  # its file is here, but the name in it isn't
     f = here[0]
     if f.endswith(".py"):
         return f": a path to a Python file binds nothing by itself. {_BY_NAME}"
-    if ts.is_ts(f):
+    if langs.linking(f):
         return f": a path to a module{f' of over {mode} lines' if isinstance(mode, int) else ''} binds only its default export. {_BY_NAME}"
     return ": a path to such a file binds nothing"
 
@@ -367,7 +355,7 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     awaited = mn.awaited(text)
     before = previous.meant() if previous else {}
     bindings, mentioned = (previous.bindings, previous.mentions) if previous else ({}, {})
-    broken = functools.cache(lambda path: _hashable(path) and (src := idx.read(path)) is not None and not astdiff.parses(src, path=path))
+    broken = functools.cache(lambda path: langs.backend_for(path) and (src := idx.read(path)) is not None and not astdiff.parses(src, path=path))
     moved_to: dict[str, set[str]] = defaultdict(set)
     for t, b in bindings.items():
         path = t.split("#", 1)[0]
@@ -413,7 +401,7 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
                     continue
                 t = c.drift_target
                 # "" marks a whole-file anchor, so a symbol mentioned in the same file can't narrow it
-                q = c.qualname if c.kind != sy.FILE else ""
+                q = c.qualname if c.kind != langs.FILE else ""
                 if q not in out.quals[t]:
                     out.quals[t].append(q)
                 out.raws[t].append([raw, r.mention.line])
@@ -483,7 +471,7 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
             if target in p.carried:
                 sigs[target] = p.carried[target].sig  # which drift.lock still has
                 continue
-            if "#" in target and not path.endswith(".py") and "cannot compute fingerprint" in str(e):
+            if "#" in target and langs.whole_file(path) and "cannot compute fingerprint" in str(e):
                 # drift can't fingerprint this symbol (JSX in a .js file, a declaration form it doesn't
                 # parse): bind the file and let the member hashes carry the substance (P24's pattern).
                 for q in quals.pop(target, []):
@@ -507,7 +495,7 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
         members: dict[str, str] = {}
         path = target.split("#", 1)[0]
         was = p.carried.get(target)
-        if _hashable(path) and (repo / path).exists():
+        if langs.backend_for(path) and (repo / path).exists():
             src = (repo / path).read_text(encoding="utf-8", errors="replace")
             if "#" in target:
                 deco = was.deco if was else astdiff.decorator_hash(src, target.split("#", 1)[1], path=path)

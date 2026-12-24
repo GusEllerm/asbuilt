@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import astdiff, config, configkeys, drift_io, gitx, mentions as mn, stamps as st, ts, workflows
+from . import astdiff, config, drift_io, gitx, langs, mentions as mn, stamps as st, workflows
 
 FRESH, CHANGED, BROKEN, UNKNOWN, SNAPSHOT = "fresh", "changed", "broken", "unknown", "snapshot"
 EDITED = "edited-since-stamp"  # UNKNOWN: the note's text is not what its stamp vouched for
@@ -135,7 +135,7 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
     for target, binding in stamp.bindings.items():
         a = by_target.get(target)
         path = target.split("#", 1)[0]
-        if cfg.get("ignore_paths") and config.ignored(git_repo, path, cfg):
+        if config.ignored(git_repo, path, cfg):
             continue  # declared out of scope after this stamp was made: takes effect without re-stamping
         raws = stamp.mentions.get(target, [])
         if stamp.strayed(target):
@@ -154,11 +154,11 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
         code = (a.get("reason") or {}).get("code")
         # Only code and config files are read as text: a note may bind an image, which has no text.
         current_text = (repo / path).read_text(encoding="utf-8", errors="replace") \
-            if _parsed(path) and (repo / path).is_file() else None
+            if (lang := langs.backend_for(path)) and (repo / path).is_file() else None
         # drift reports a TS symbol missing when it can no longer parse the file (JSX added to a .js
         # file); if asbuilt still finds it there, it is a change to compare, not a broken anchor. If asbuilt
         # can't parse it either, nothing says that the symbol is gone.
-        lost_by_drift = (code == "symbol_not_found" and "#" in target and ts.is_ts(path)
+        lost_by_drift = (code == "symbol_not_found" and "#" in target and langs.whole_file(path)
                          and (astdiff.symbol_source(current_text, target.split("#", 1)[1], path=path) is not None
                               or not astdiff.parses(current_text, path=path)))
         if a["result"] != "fresh" and code in drift_io.BROKEN_CODES and not lost_by_drift:
@@ -178,9 +178,9 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
         by_key = "#" not in target and _by_key(path, stamp.mentions.get(target, []), cfg)
         if by_key and not any(binding.qualnames):
             continue  # the bare path of a JSON or TOML file: it is there, and that is the claim
-        if current_text is not None and _parsed(path) and (any(binding.qualnames) or not configkeys.keyed(path)) \
-                and not astdiff.parses(current_text, path=path):
-            if configkeys.keyed(path):  # broken, or newer syntax than this Python reads: any change may be to the key
+        if current_text is not None and lang and (any(binding.qualnames) or not langs.keyed(path)) \
+                and not lang.parses(path, current_text):
+            if lang.unparseable_is_changed:
                 if a["result"] != "fresh":
                     state = _worse(state, CHANGED)
                     findings.append(Finding(target, path, "", "file", None, None, lines, None,
@@ -229,7 +229,7 @@ class Now:
 
     def _source(self, target: str) -> tuple[str, str, str | None]:
         path, _, top = target.partition("#")
-        content = self.content(path) if _parsed(path) else None
+        content = self.content(path) if langs.backend_for(path) else None
         return path, top, content.decode("utf-8", "replace") if content is not None else None
 
     def sig(self, target: str, sig: str) -> bool:
@@ -248,7 +248,7 @@ class Now:
 def _is_what_was_checked(content: bytes, target: str, b: st.Binding) -> bool:
     """Whether this version of a file has what the binding was made from, as far as the note names it."""
     path, _, top = target.partition("#")
-    if _parsed(path) and b.members:  # drift's fingerprint leaves out decorators, so it can't tell alone
+    if langs.backend_for(path) and b.members:  # drift's fingerprint leaves out decorators, so it can't tell alone
         src = content.decode("utf-8", "replace")
         return (not top or astdiff.decorator_hash(src, top, path=path) == b.deco) \
             and all(astdiff.member_matches(h, src, q, path=path, first=True) for q, h in b.members.items())
@@ -301,18 +301,14 @@ def _look(repo: Path, target: str, sig: str) -> dict:
     return {"result": "stale", "reason": {"code": "symbol_not_found" if gone else None}}
 
 
-def _parsed(path: str) -> bool:
-    return path.endswith(".py") or ts.is_ts(path) or configkeys.keyed(path)
-
-
 _ALL_OF = re.compile(r"#\*(:\d+)?\s*$")  # `package.json#*`: every change counts
 
 
-def _by_key(path: str, raws: list[list], cfg: dict) -> bool:
+def _by_key(path: str, raws: list[list], cfg: config.Config) -> bool:
     """Whether this whole-file binding stands for the keys the note names, plus the claim that the file is
     there (P42). Read from the note's own words, so it holds for stamps made before the rule."""
-    whole = cfg.get("path_anchors") == "file" or cfg.get("file_anchors") or any(_ALL_OF.search(raw) for raw, _ in raws)
-    return configkeys.keyed(path) and not whole
+    whole = cfg.whole_files == "file" or any(_ALL_OF.search(raw) for raw, _ in raws)
+    return langs.keyed(path) is not None and not whole
 
 
 def moves(git_repo: Path, doc: str, target: str, binding: st.Binding, idx) -> dict[str, str | None]:
@@ -388,8 +384,8 @@ def _file_finding(target, path, was_src, now_src, lines, base, text=None) -> Fin
     if was_src is not None and now_src is not None and (versions := workflows.only_versions(path, was_src, now_src)):
         passes = text is not None and not workflows.writes_one(text, path, was_src, now_src)
         return Finding(target, path, "", ACTION_VERSIONS if passes else "file", None, None, lines, base, f"only the versions of actions: {versions}")
-    if ts.is_ts(path) and was_src is not None and now_src is not None:
-        a, b = ts.file_hash(path, was_src), ts.file_hash(path, now_src)
+    if (whole := langs.whole_file(path)) and was_src is not None and now_src is not None:
+        a, b = whole.file_hash(path, was_src), whole.file_hash(path, now_src)
         if a is not None and a == b:
             return Finding(target, path, "", astdiff.COMMENT_ONLY, None, None, lines, base,
                            "the whole file: comments/formatting only")
@@ -399,15 +395,14 @@ MOVED_FROM_NAMED = "moved-from-named-file"  # not mechanical: the note names the
 
 def _names_path(text: str, path: str) -> bool:
     """Whether the note mentions `path` (or a suffix of it, `boot.ts`) as a path in backticks."""
-    from . import symbols as sy
-    stem = sy._strip_ext(path)
+    stem = langs.strip_ext(path)
     for m in mn.mentions(text):
         if m.kind != mn.PATH:
             continue
         t = m.text.removeprefix("./")
         if t.startswith("@"):  # a tsconfig alias (@/components/Card, @components/Card) names a path below a root
             t = t[1:].lstrip("/")
-        t_stem = sy._strip_ext(t)
+        t_stem = langs.strip_ext(t)
         if t and (path == t or path.endswith("/" + t) or stem == t_stem or stem.endswith("/" + t_stem)):
             return True
     return False
@@ -472,9 +467,10 @@ def _findings_for(repo: Path, doc: str, target: str, binding: st.Binding, text: 
         now_src = (repo / path).read_text(encoding="utf-8", errors="replace")
     lines = _note_lines(text, stamp.mentions.get(target, []))
     # `ci.yml#*` asks for every change: no version is a harmless one there.
-    says = text if config.passes_action_versions(config.load(repo)) and not any(raw.endswith("#*") for raw, _ in stamp.mentions.get(target, [])) else None
+    cfg = config.load(repo)
+    says = text if cfg.action_versions == "pass" and not any(raw.endswith("#*") for raw, _ in stamp.mentions.get(target, [])) else None
     quals = binding.qualnames or ([target.split("#", 1)[1]] if "#" in target else [])
-    if "#" not in target and _by_key(path, stamp.mentions.get(target, []), config.load(repo)):
+    if "#" not in target and _by_key(path, stamp.mentions.get(target, []), cfg):
         quals = [q for q in quals if q]
     sx = lambda src, q: astdiff.symbol_source(src or "", q, path=path)
     out: list[Finding] = []

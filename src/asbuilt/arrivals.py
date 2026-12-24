@@ -14,7 +14,7 @@ import posixpath
 import re
 from pathlib import Path
 
-from . import config, configkeys, drift_io, gitx, mentions as mn, stamp as stp, stamps as st, symbols as sy, ts
+from . import config, drift_io, gitx, langs, mentions as mn, stamp as stp, stamps as st, symbols as sy
 
 
 def _last(name: str) -> str:
@@ -28,26 +28,22 @@ def defined(path: str, source: str | None) -> set[str]:
 
 def quals(path: str, source: str | None) -> set[str]:
     """The same names in full: `Store.flush`."""
-    if source is None:
+    backend = langs.backend_for(path)
+    if source is None or backend is None:
         return set()
-    if path.endswith(".py"):
-        return {s.qualname for s in sy._symbols_in_source(path, source)}
-    if ts.is_ts(path):
-        try:
-            fs = ts.file_symbols(path, source)
-        except ts.Unavailable:
-            return set()
-        return ({q for q, *_ in fs.symbols} | set(fs.aliases) | {alias for alias, *_ in fs.reexports}
-                | ({ts.default_alias(path) or ""} if fs.default else set()))
-    if configkeys.keyed(path):
-        return {q for q, _ in configkeys.keys(path, source)}
-    return set()
+    try:
+        f = backend.extract_file(path, source)
+    except langs.Unavailable:
+        return set()
+    names = {s.qualname for s in f.symbols} | set(f.aliases) | {alias for alias, *_ in f.reexports}
+    linked = langs.linking(path)
+    return names | {linked.default_alias(path) or ""} if linked and f.default else names
 
 
 def _file_names(path: str) -> set[str]:
     """What a note may call a file by: `Header.tsx`, `Header`, and the folder of an `index.ts`."""
     base = posixpath.basename(path)
-    stem = sy._strip_ext(base)
+    stem = langs.strip_ext(base)
     return {base, stem} | ({posixpath.basename(posixpath.dirname(path))} if stem == "index" else set()) - {""}
 
 
@@ -68,7 +64,7 @@ class _Wanted:
                     continue
                 if m.symbol and m.symbol != "*":
                     self.names.setdefault(_last(m.symbol), set()).add((note, raw, several))
-                    if configkeys.keyed(m.text):
+                    if langs.keyed(m.text):
                         self.keys.setdefault(posixpath.basename(m.text), set()).add((note, raw, m.symbol))
                 else:
                     for name in _file_names(m.text) if m.kind == mn.PATH else {_last(m.text)}:
@@ -87,7 +83,7 @@ def notes(repo: Path, vault_rel: str, staged: list[str], all_stamps: st.Stamps, 
     status = gitx.staged_status(repo)
     roots = sy.code_roots(repo)
     is_code = lambda p: any(p.startswith(r) for r in roots) if roots else not sy.is_excluded(p)
-    files = [p for p in staged if (sy.is_code(p) and is_code(p)) or configkeys.keyed(p)]
+    files = [p for p in staged if (langs.is_code(p) and is_code(p)) or langs.keyed(p)]
     now = gitx.blobs(repo, [f":{p}" for p in files if status.get(p) != "D"])
     was = gitx.blobs(repo, [f"HEAD:{p}" for p in files if status.get(p) != "A"])
     hits: set[tuple[str, str]] = set()
@@ -97,10 +93,10 @@ def notes(repo: Path, vault_rel: str, staged: list[str], all_stamps: st.Stamps, 
     for p in files:
         a, b = was.get(f"HEAD:{p}"), now.get(f":{p}")
         for note, raw, key in wanted.keys.get(posixpath.basename(p), ()):
-            if configkeys.member_hash(b, key, p) and not configkeys.member_hash(a, key, p):
+            if (config_file := langs.keyed(p)) and config_file.has_key(p, b, key) and not config_file.has_key(p, a, key):
                 hits.add((note, raw))
         # Parsing is what costs here, so only a file with one of the words in it is parsed.
-        if not (sy.is_code(p) or not sy.is_excluded(p)) or not wanted.names.keys() & {*_WORD.findall(a or ""), *_WORD.findall(b or ""), *_file_names(p)}:
+        if not (langs.is_code(p) or not sy.is_excluded(p)) or not wanted.names.keys() & {*_WORD.findall(a or ""), *_WORD.findall(b or ""), *_file_names(p)}:
             continue
         before, after = defined(p, a), defined(p, b)
         for name in before ^ after:

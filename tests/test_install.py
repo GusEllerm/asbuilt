@@ -295,7 +295,7 @@ def test_init_wants_a_vault_that_is_there(project, capsys):
     for dry in ((), ("--dry-run",)):
         assert _cli(project, *dry, vault="valut") == 2
         assert "no folder valut" in (err := capsys.readouterr().err) and "asbuilt new-vault valut" in err
-    assert _tree(project) == before and config.load(project)["vault"] == "vault"
+    assert _tree(project) == before and config.load(project).vault == "vault"
 
 
 def test_init_says_that_it_changes_the_vault(project, capsys):

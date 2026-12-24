@@ -5,7 +5,8 @@ import time
 
 import pytest
 
-from asbuilt import astdiff, gitx, mentions as mn, symbols as sy, ts
+from asbuilt import astdiff, gitx, langs, mentions as mn, symbols as sy
+from asbuilt.langs import typescript as ts
 
 
 def _res(idx, text, note="vault/Modules/util.md", body="# src/lib/util.ts\n"):
@@ -19,7 +20,7 @@ def test_index_kinds_targets_and_exclusions(ts_repo):
     kinds = {s.qualname: s.kind for s in idx.symbols if s.path == "src/lib/util.ts"}
     assert kinds["add"] == sy.FUNCTION and kinds["mul"] == sy.FUNCTION  # an arrow const is a function
     assert kinds["Box"] == sy.CLASS and kinds["Box.area"] == sy.METHOD and kinds["Box.w"] == sy.ATTRIBUTE  # parameter property
-    assert kinds["Props"] == sy.INTERFACE and kinds["Props.title"] == sy.ATTRIBUTE and kinds["Id"] == sy.TYPE
+    assert kinds["Props"] == langs.INTERFACE and kinds["Props.title"] == sy.ATTRIBUTE and kinds["Id"] == langs.TYPE
     assert kinds["Color.Green"] == sy.ATTRIBUTE and kinds["config"] == sy.CONSTANT and kinds["config.theme.color"] == sy.KEY
     at = lambda p, q: idx.at(p, q).drift_target
     assert at("src/lib/util.ts", "Box.area") == "src/lib/util.ts#Box"  # drift fingerprints .ts top-level symbols
@@ -75,12 +76,10 @@ def test_resolution_forms(ts_repo):
 
 @pytest.mark.unit
 def test_closures_are_members_of_their_function(tmp_path):
-    from asbuilt import ts as t
     src = "export function boot() {\n  function probeStep() { return 1 }\n  const onTick = () => probeStep();\n  const n = 3;\n}\n"
-    m = t.module("src/boot.ts", src)
+    m = ts.module("src/boot.ts", src)
     assert {q: d.kind for q, d in m.decls.items()} == {"boot": sy.FUNCTION, "boot.probeStep": sy.LOCAL, "boot.onTick": sy.LOCAL}
-    assert t.member_hash("src/boot.ts", src, "boot.probeStep") == t.member_hash(
-        "src/boot.ts", src.replace("const n = 3", "const n = 4"), "boot.probeStep")  # a sibling statement
+    assert h(src, "boot.probeStep") == h(src.replace("const n = 3", "const n = 4"), "boot.probeStep")  # a sibling statement
 
 
 @pytest.mark.unit
@@ -90,7 +89,7 @@ def test_closures_are_members_of_their_function(tmp_path):
 ], ids=["unset", "a list", "a string", "null", "options are a list", "paths are a list", "nested too deep", "cut off"])
 def test_a_tsconfig_that_says_nothing_about_paths(text):
     started = time.perf_counter()
-    assert sy.ts.path_aliases({"tsconfig.json": text}.get) == []
+    assert ts.path_aliases({"tsconfig.json": text}.get) == []
     assert time.perf_counter() - started < 1
 
 
@@ -144,7 +143,7 @@ def mut(old, new):
 
 
 def h(src, q, path="src/w.tsx"):
-    return ts.member_hash(path, src, q)
+    return ts.BACKEND.member_hash(path, src, q)
 
 
 @pytest.mark.unit
@@ -239,6 +238,17 @@ def test_jsx_text_whitespace_follows_jsx():
     assert h(base, "C") == h(base.replace("</b> y", "</b>   y"), "C")
     assert h("export const C = () => <p>hello world</p>", "C") == \
         h("export const C = () => (\n  <p>\n    hello\n    world\n  </p>\n)", "C")  # reflow
+
+
+@pytest.mark.parametrize("path, text, mention", [
+    ("limits.json", '{"max": 3}', "limits.json#max"), ("ruff.toml", "line-length = 9\n", "ruff.toml#line-length"),
+])
+def test_coverage_says_so_of_settings_too(ts_repo, path, text, mention):
+    from asbuilt import coverage as cov
+    (ts_repo / path).write_text(text)
+    (ts_repo / "vault/Modules/limits.md").write_text(f"# Limits\n\nSee `{mention}`.\n")
+    row = next(r for r in cov.coverage(ts_repo, "vault") if r.note == "Modules/limits.md")
+    assert row.anchored == 0 and row.untracked == {mention: [path]}
 
 
 def test_coverage_says_when_mentions_wait_on_untracked_files(ts_repo):

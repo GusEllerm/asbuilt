@@ -48,7 +48,7 @@ def _commit(repo, msg):
 @needs_drift
 def test_an_old_project_works_without_moving(old_repo, monkeypatch):
     monkeypatch.chdir(old_repo)
-    assert config.load(old_repo)["vault"] == "vault" and config.is_snapshot(old_repo, "Sessions/log.md", (old_repo / "vault/Sessions/log.md").read_text())
+    assert config.load(old_repo).vault == "vault" and config.is_snapshot(old_repo, "Sessions/log.md", (old_repo / "vault/Sessions/log.md").read_text())
     stp.stamp(old_repo, "vault", NOTE, by="test")
     _commit(old_repo, "stamps")
     code = old_repo / "src/pkg/a.py"
