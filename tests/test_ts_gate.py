@@ -1,14 +1,13 @@
 """End-to-end on the TS fixture: stamp → check → the pre-commit gate. Needs drift; skipped otherwise."""
 
-import shutil
 import subprocess
 
-import pytest
 
 from asbuilt import check as ck, stamp as stp, stamps as st
 from asbuilt.hooks import pre_commit
+from _helpers import needs_drift
 
-pytestmark = pytest.mark.skipif(shutil.which("drift") is None, reason="drift not installed")
+pytestmark = needs_drift
 V = "vault"
 
 
@@ -61,7 +60,7 @@ def test_module_paths_bind_small_files_whole(ts_repo):
     # a 5-line limit: util.ts (30 lines) binds nothing by path, the one-line Footer.tsx still binds whole;
     # "default-export": only the default export binds by path
     for mode, footer in (('5', {"default", ""}), ('"default-export"', {"default"})):
-        (ts_repo / ".asbuilt/config.json").write_text('{"vault": "vault", "path_anchors": %s}\n' % mode)
+        (ts_repo / ".asbuilt/config.json").write_text(f'{{"vault": "vault", "path_anchors": {mode}}}\n')
         b = stp.stamp(ts_repo, V, "Concepts/paths.md", by="test", verdict=st.ACK, reason="mode", rules=True).stamp.bindings
         assert "src/lib/util.ts" not in b and set(b["src/components/Footer.tsx"].qualnames) == footer, mode
 

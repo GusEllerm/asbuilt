@@ -1,6 +1,9 @@
 """TypeScript / JavaScript / Astro / JSON config: index, resolution, member hashes, classification."""
 
 import subprocess
+import time
+
+import pytest
 
 from asbuilt import astdiff, gitx, mentions as mn, symbols as sy, ts
 
@@ -70,6 +73,7 @@ def test_resolution_forms(ts_repo):
     assert r.candidates[0].path == "src/components/Header.tsx"
 
 
+@pytest.mark.unit
 def test_closures_are_members_of_their_function(tmp_path):
     from asbuilt import ts as t
     src = "export function boot() {\n  function probeStep() { return 1 }\n  const onTick = () => probeStep();\n  const n = 3;\n}\n"
@@ -79,6 +83,18 @@ def test_closures_are_members_of_their_function(tmp_path):
         "src/boot.ts", src.replace("const n = 3", "const n = 4"), "boot.probeStep")  # a sibling statement
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("text", [
+    '{"compilerOptions": {"paths": null, "baseUrl": null}}', "[]", '"x"', "null", '{"compilerOptions": []}',
+    '{"compilerOptions": {"paths": ["src"], "baseUrl": 1}}', "[" * 100_000, "{",
+], ids=["unset", "a list", "a string", "null", "options are a list", "paths are a list", "nested too deep", "cut off"])
+def test_a_tsconfig_that_says_nothing_about_paths(text):
+    started = time.perf_counter()
+    assert sy.ts.path_aliases({"tsconfig.json": text}.get) == []
+    assert time.perf_counter() - started < 1
+
+
+@pytest.mark.unit
 def test_module_hints_for_ts_paths():
     assert sy.module_hints("vault/Modules/x.md", "# src/components/Header.tsx\n")[0] == "src/components/Header.tsx"
     assert sy._hint_matches("src/world/stars.ts", "world.py")  # `# Modules/world` covers the folder
@@ -87,6 +103,7 @@ def test_module_hints_for_ts_paths():
     assert not sy._hint_matches("src/world/world.py", "world")  # Python keeps its own rule
 
 
+@pytest.mark.unit
 def test_mentions_ts_forms():
     got = lambda t: [(m.text, m.kind, m.call, m.jsx) for m in mn.mentions(f"`{t}`")]
     assert got("<ProjectCard title={t} />") == [("ProjectCard", mn.NAME, False, True)]
@@ -130,6 +147,7 @@ def h(src, q, path="src/w.tsx"):
     return ts.member_hash(path, src, q)
 
 
+@pytest.mark.unit
 def test_member_hash_ignores_comments_and_formatting_only():
     assert h(SRC, "total") == h(mut("return items", "// sum\n  return  items"), "total")
     assert h(SRC, "total") == h(mut("(1 + rate);", "(1 + rate)"), "total")  # optional semicolon
@@ -140,6 +158,7 @@ def test_member_hash_ignores_comments_and_formatting_only():
     assert h(SRC, "Card") == h(mut("(\n  <div", "<div").replace("</div>\n);", "</div>;"), "Card")  # redundant parens
 
 
+@pytest.mark.unit
 def test_class_shell_and_members():
     assert h(SRC, "Widget") == h(mut('return "a"', 'return "b"'), "Widget")  # a method body is not the class's
     assert h(SRC, "Widget.render") != h(mut('return "a"', 'return "b"'), "Widget.render")
@@ -149,6 +168,7 @@ def test_class_shell_and_members():
     assert h(SRC, "Widget") != h(mut("extends Base", "extends Other"), "Widget")
 
 
+@pytest.mark.unit
 def test_classify_kinds():
     c = lambda new, q: astdiff.classify(SRC, new, q, path="src/w.tsx").kind
     assert c(mut("rate = 0.15", "rate = 0.2"), "total") == astdiff.SIGNATURE
@@ -189,6 +209,7 @@ def test_changed_files_before_the_first_commit(tmp_path):
     assert gitx.changed_files(tmp_path, cached=True) == ["a.md"]
 
 
+@pytest.mark.unit
 def test_class_shell_for_every_class_form():
     forms = {"default": "export default class extends Base { run() { return 1 } other() { return 2 } }",
              "N": "export class N extends Base { run() { return 1 } other() { return 2 } }",
@@ -211,6 +232,7 @@ def test_new_vault_scaffolds_ts_modules(ts_repo):
     assert (ts_repo / "docs/vault/Modules/lib-util.md").read_text().startswith("# src/lib/util.ts")
 
 
+@pytest.mark.unit
 def test_jsx_text_whitespace_follows_jsx():
     base = "export const C = () => <p><b>x</b> y</p>"
     assert h(base, "C") != h(base.replace("</b> y", "</b>y"), "C")  # renders differently

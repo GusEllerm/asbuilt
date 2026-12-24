@@ -6,6 +6,8 @@ import pytest
 
 from asbuilt import astdiff
 
+pytestmark = pytest.mark.unit
+
 SOURCE = '''
 import os
 from a.b import c as d

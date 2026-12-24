@@ -3,6 +3,11 @@
 What changed for people who use asbuilt. How to upgrade is in
 [the guide](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#upgrading).
 
+## 0.6.0 (not released)
+
+- A `tsconfig.json` that holds a list, or that is nested too deeply to read, no longer stops every command with a traceback.
+- A config file with a line of many thousand opening brackets is read at once. It took seconds.
+
 ## 0.5.1
 
 Fixes from moving eleven projects off livedocs.

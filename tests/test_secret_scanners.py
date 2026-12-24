@@ -7,6 +7,8 @@ import pytest
 
 from asbuilt import install, stamps as st
 
+pytestmark = pytest.mark.unit
+
 # The exact line GitGuardian flagged (stamp format v1), trimmed to the relevant binding.
 V1_LINE = json.dumps({
     "note": "Modules/ALCF Gateway.md", "note_hash": "sha256:" + "41a9" * 16,

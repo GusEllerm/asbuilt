@@ -3,14 +3,11 @@ the ones committed earlier: following the quick start on such a vault gave a gat
 `verify` said "0 stamped notes" and passed. Five of an adopter's notes had been like that all along."""
 
 import json
-import shutil
 
 import pytest
 
 from asbuilt import cli, gitx, stamp as stp, stamps as st
-from test_records import V, _commit, _git, _sub, repo  # noqa: F401  (a fixture)
-
-pytestmark = pytest.mark.skipif(shutil.which("drift") is None, reason="drift is not installed")
+from _helpers import V, _commit, _git, _sub
 
 
 @pytest.fixture

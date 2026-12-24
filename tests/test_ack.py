@@ -1,16 +1,13 @@
 """`asbuilt ack` (P45) and the gate that asks once per branch (P46)."""
 
 import json
-import shutil
 import subprocess
 
 import pytest
 
 from asbuilt import ack, check as ck, cli, gitx, stamps as st
 from asbuilt.hooks import pre_commit
-from test_records import V, _commit, _git, _state, _sub, _verify, repo  # noqa: F401  (a fixture)
-
-pytestmark = pytest.mark.skipif(shutil.which("drift") is None, reason="drift is not installed")
+from _helpers import V, _commit, _git, _state, _sub, _verify
 
 
 def _staged(r):
@@ -21,6 +18,7 @@ def _last(r, note):
     return st.load(r / V).latest(note)
 
 
+@pytest.mark.unit
 def test_each_reason_covers_the_notes_before_it():
     args = ack.argv(["A.md", "Design/B c.md", "-m", "one", "--by", "me", "C.md", "--reason", "two", "--", "-odd.md"])
     assert args == ["--note=A.md", "--note=Design/B c.md", "-m", "one", "--by", "me", "--note=C.md", "--reason", "two", "--note=-odd.md"]

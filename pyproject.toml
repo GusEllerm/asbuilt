@@ -54,6 +54,11 @@ only-include = ["src", "tests", "README.md", "LICENSE", "pyproject.toml", ".pre-
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "--strict-markers"
+markers = [
+    "unit: starts no program, so `pytest -m unit` takes under a second",
+    "integration: runs git, drift or a shell; every test that isn't marked `unit`",
+]
 
 [tool.ruff]
 target-version = "py312"
@@ -81,7 +86,16 @@ ignore_missing_imports = true
 
 # What `strict` turns on, for the modules that pass it. A module joins when it is next rewritten; in the end, all of them.
 [[tool.mypy.overrides]]
-module = ["asbuilt"]
+module = [
+    "asbuilt",
+    "asbuilt.hooks.read_gate",
+    "asbuilt.hooks.stop_heads_up",
+    "asbuilt.mentions",
+    "asbuilt.names",
+    "asbuilt.render",
+    "asbuilt.scaffold",
+    "asbuilt.writer",
+]
 check_untyped_defs = true
 disallow_any_generics = true
 disallow_incomplete_defs = true

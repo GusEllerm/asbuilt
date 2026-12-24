@@ -2,7 +2,6 @@
 moves it without losing anything."""
 
 import json
-import shutil
 import subprocess
 import sys
 
@@ -10,9 +9,8 @@ import pytest
 
 from asbuilt import affected as af, check as ck, cli, config, drift_io, githook, install, names, scaffold, stamp as stp, stamps as st
 from asbuilt.hooks import pre_commit
-from test_brief import BLOCK_0_2
+from _helpers import BLOCK_0_2, needs_drift
 
-needs_drift = pytest.mark.skipif(shutil.which("drift") is None, reason="drift not installed")
 NOTE = "Modules/a.md"
 
 
@@ -135,6 +133,7 @@ def test_the_gate_wants_the_whole_move_staged(old_repo, monkeypatch, capsys):
     assert pre_commit.main() == 1 and "not staged" in capsys.readouterr().out
 
 
+@pytest.mark.unit
 def test_a_leftover_cache_does_not_decide_which_folder_is_in_use(tmp_path):
     assert names.folder(tmp_path).name == ".asbuilt"  # a new project
     (tmp_path / ".livedocs").mkdir()
@@ -322,6 +321,7 @@ def test_init_keeps_the_claude_hooks_a_project_chose(tmp_path):
     assert _claude(tmp_path, "settings.json") == ["bypass-log", "read-gate", "stop"] and _claude(tmp_path, "settings.local.json") == []
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize("hook, runs", [
     ('livedocs hook pre-commit\n', True),
     ('uv run asbuilt hook pre-commit || exit $?\n', True),
@@ -446,6 +446,7 @@ def test_a_dry_run_leaves_the_cache_where_it_is(old_repo, monkeypatch):
     assert cli.main(["init"]) == 0 and not old.exists()
 
 
+@pytest.mark.unit
 def test_the_cache_stays_with_a_checkout_from_before_the_move(tmp_path):
     from asbuilt import names
     for f in (".livedocs/stamps.jsonl", ".livedocs/cache/precommit.jsonl", ".asbuilt/cache/precommit.jsonl"):

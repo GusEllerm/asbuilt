@@ -1,4 +1,8 @@
+import pytest
+
 from asbuilt import mentions as mn
+
+pytestmark = pytest.mark.unit
 
 
 def spans(text):
