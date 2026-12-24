@@ -1,4 +1,4 @@
-"""`asbuilt init` / `install-hooks`: the git gate (D14), the Claude Code adapter, and the vault config.
+"""`asbuilt init`: the git gate (D14), the Claude Code adapter, and the vault config.
 
 The guarantee is a mechanism of the development framework, not a capability of the agent:
   - Tier 0 (always): a versioned pre-commit hook in .githooks/ activated with `core.hooksPath`, plus the
@@ -6,7 +6,6 @@ The guarantee is a mechanism of the development framework, not a capability of t
   - Tier 1 (recommended): the Claude Code Stop heads-up, in the user's settings.local.json by default
     (--shared writes the project settings.json). Non-blocking; injects note names and states only.
   - Tier 2 (opt-in, --read-gate): the read-time gate.
-  - Tier 3 (measurement, --bypass-log): telemetry for experiments, never a default.
 Hook commands resolve `asbuilt` on PATH first, never via an interpreter path. Sessions that are resumed
 or launched from a GUI often lack ~/.local/bin on PATH, so the command then tries the launcher found at
 init time (local settings only) and $HOME/.local/bin. The Stop fallback is a systemMessage (shown to the
@@ -52,17 +51,16 @@ def _launcher() -> str | None:
     return str(argv0.absolute()) if argv0.name == "asbuilt" and argv0.exists() else None
 
 
-def _cmd(name: str, event: str | None = None, *, pinned: str | None = None) -> str:
+def _cmd(name: str, event: str, *, pinned: str | None = None) -> str:
     """Fail closed: if asbuilt is missing or crashes, the agent (or on Stop, the user) gets an explicit line."""
     cands = ["asbuilt"] + ([shlex.quote(pinned)] if pinned else []) + ['"$HOME/.local/bin/asbuilt"']
     find = "L=$(" + " || ".join(f"command -v {c}" for c in cands) + ")"
-    if event is None:
-        return f'{find}; [ -z "$L" ] || "$L" hook {name} || true'
     return (f'{find}; if [ -z "$L" ]; then printf \'%s\' \'{_fallback(event, NOT_FOUND)}\'; '
             f'else "$L" hook {name} || printf \'%s\' \'{_fallback(event, CRASHED)}\'; fi')
 
 
-HOOKS = {"stop": ("Stop", None, 30), "read-gate": ("PostToolUse", "Read", 30), "bypass-log": ("PostToolUse", "Grep|Bash", 10)}
+HOOKS = {"stop": ("Stop", None, 30), "read-gate": ("PostToolUse", "Read", 30)}
+RETIRED = {"bypass-log"}  # one that `init` wrote until 0.6: it takes it out
 
 
 def claude_hooks(which: set[str], *, pinned: str | None = None) -> dict:
@@ -70,7 +68,7 @@ def claude_hooks(which: set[str], *, pinned: str | None = None) -> dict:
     hooks: dict = {}
     for name, (event, matcher, timeout) in HOOKS.items():
         if name in which:
-            command = _cmd(name, None if name == "bypass-log" else event, pinned=pinned)
+            command = _cmd(name, event, pinned=pinned)
             hooks.setdefault(event, []).append({**({"matcher": matcher} if matcher else {}),
                                                 "hooks": [{"type": "command", "command": command, "timeout": timeout}]})
     return hooks
@@ -84,9 +82,9 @@ def _wrote(command: str) -> bool:
 
 
 def _ours(cfg: dict) -> set[str]:
-    """Which of the hooks `init` writes these settings have."""
+    """Which of the hooks that `init` writes, or once wrote, these settings have."""
     commands = [h.get("command", "") for groups in (cfg.get("hooks") or {}).values() for g in groups for h in g.get("hooks", ())]
-    return {n for c in commands if _wrote(c) for n in HOOKS if re.search(rf" hook {n}\b", c)}
+    return {n for c in commands if _wrote(c) for n in (*HOOKS, *RETIRED) if re.search(rf" hook {n}\b", c)}
 
 
 def _settings(text: str | None, path: str) -> tuple[dict, set[str]]:
@@ -107,8 +105,7 @@ def _dump(cfg: dict, like: str | None) -> str:
     return json.dumps(cfg, indent=m[0] if m else 2, ensure_ascii=False) + "\n"
 
 
-def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False, bypass_log: bool = False,
-                   w: Writer | None = None) -> Path:
+def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False, w: Writer | None = None) -> Path:
     """The Stop heads-up, and the hooks asked for, here or in an earlier `init`. Each one stays in the
     settings file it is in, the project's or this machine's; `shared` puts them in the project's."""
     w = w or Writer(repo)
@@ -119,7 +116,7 @@ def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False,
         w.say(f"CHECK {e}. The Claude Code hooks were left as they are: correct the file and run this again")
         return files[shared]
     had = {k: ours for k, (_, ours) in read.items()}
-    want = {"stop", *(["read-gate"] if read_gate else []), *(["bypass-log"] if bypass_log else []), *had[True], *had[False]}
+    want = {"stop", *(["read-gate"] if read_gate else []), *had[True], *had[False]} - RETIRED
     project = {n for n in want if shared or n in had[True]}
     for is_shared, (cfg, _) in read.items():
         mine = project if is_shared else want - project
@@ -290,7 +287,7 @@ def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] =
     globs = cfg.get("snapshot_globs", [])
     cfg["snapshot_globs"] = sorted({*globs, *snapshot_globs}) if snapshot_globs else globs
     w.write(p, _dump(cfg, text))
-    # The vault's cache (audit and bypass logs, symbol caches) is per-machine noise; keep it out of git
+    # The vault's cache (a lock) is per-machine noise; keep it out of git
     # so agents never see it as an unexplained modified file (a 1b finding).
     gi = repo / vault_rel / names.FOLDER / ".gitignore"
     text = w.read(gi) or ""

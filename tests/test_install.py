@@ -67,9 +67,27 @@ def test_read_gate_fallback_stays_context(tmp_path):
     assert "not found" in ctx and "UNVERIFIED" in ctx
 
 
-def test_bypass_log_silent_when_missing(tmp_path):
-    cmd = install.claude_hooks({"bypass-log"})["PostToolUse"][0]["hooks"][0]["command"]
-    assert _run(cmd, tmp_path / "home") == ""
+@pytest.mark.parametrize("command", [
+    'L=$(command -v asbuilt || command -v "$HOME/.local/bin/asbuilt"); [ -z "$L" ] || "$L" hook bypass-log || true',  # 0.3 to 0.5
+    'livedocs hook bypass-log || true',
+])
+@pytest.mark.parametrize("name", ["settings.json", "settings.local.json"])
+def test_init_takes_out_the_hook_that_0_6_dropped(tmp_path, command, name):
+    """It logged when a vault was searched past the tool, for an experiment that is over."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    settings = tmp_path / ".claude" / name
+    settings.parent.mkdir()
+    theirs = {"type": "command", "command": "./lint.sh"}
+    settings.write_text(json.dumps({"model": "opus", "hooks": {"PostToolUse": [
+        {"matcher": "Grep|Bash", "hooks": [{"type": "command", "command": command, "timeout": 10}]},
+        {"matcher": "Edit", "hooks": [theirs]}]}}))
+    install.install_claude(tmp_path)
+    cfg = json.loads(settings.read_text())
+    assert cfg["model"] == "opus" and cfg["hooks"]["PostToolUse"] == [{"matcher": "Edit", "hooks": [theirs]}]
+    assert install._ours(json.loads((tmp_path / ".claude/settings.local.json").read_text())) == {"stop"}
+    before = {p: p.read_text() for p in settings.parent.iterdir()}
+    install.install_claude(tmp_path)
+    assert {p: p.read_text() for p in settings.parent.iterdir()} == before
 
 
 def test_shared_settings_carry_no_machine_path(tmp_path):

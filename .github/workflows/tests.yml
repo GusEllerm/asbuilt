@@ -10,7 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv sync
-      - run: uv run ruff check src tests
+      - run: uv run ruff check src tests eval
       - run: uv run mypy src
   pytest:
     runs-on: ubuntu-latest

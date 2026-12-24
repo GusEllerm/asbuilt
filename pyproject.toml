@@ -49,7 +49,7 @@ build-backend = "hatchling.build"
 packages = ["src/asbuilt"]
 
 [tool.hatch.build.targets.sdist]
-# The package is the tool; the vault, results and testbench stay in the repository.
+# The package is the tool; eval/, the vault, results and testbench stay in the repository.
 only-include = ["src", "tests", "README.md", "LICENSE", "pyproject.toml", ".pre-commit-hooks.yaml"]
 
 [tool.pytest.ini_options]

@@ -22,8 +22,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from livedocs import grade, mentions as mn  # noqa: E402
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / d) for d in ("src", "eval")]
+import grade  # noqa: E402
+from asbuilt import mentions as mn  # noqa: E402
 
 
 def git(repo, *a):

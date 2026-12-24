@@ -8,6 +8,18 @@ What changed for people who use asbuilt. How to upgrade is in
 - A `tsconfig.json` that holds a list, or that is nested too deeply to read, no longer stops every command with a traceback.
 - A config file with a line of many thousand opening brackets is read at once. It took seconds.
 
+**Gone**
+
+What was only there for the experiments behind the design:
+
+- `asbuilt survey`, `asbuilt replay` and `asbuilt grade`. The last two are in the repository as `eval/replay.py` and `eval/grade.py`.
+- `init --bypass-log` and its hook. After the upgrade, `asbuilt init` takes the hook out of `.claude/settings*.json`; until then
+  it does nothing.
+- The log that the gate kept in `<vault>/.asbuilt/cache/precommit.jsonl`. You can delete that file, and `bypass.jsonl` beside it.
+- `asbuilt install-hooks`, an old name for `asbuilt init`.
+
+For scripts that read `check --json`: the key `refined` is gone. It was always empty.
+
 ## 0.5.1
 
 Fixes from moving eleven projects off livedocs.

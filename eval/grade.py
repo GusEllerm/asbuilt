@@ -9,16 +9,19 @@ Item kinds
 Verdicts (verdicts.jsonl): {"id": …, "verdict": "wrong" | "still-right", "cause": <tag>, "by": …}
 Causes: real, class-granularity, formatter, comment-only, decorator, prose-only-claim, moved, ambiguous-superset,
         attribute-guess, file-anchor, other
+
+    uv run python eval/grade.py export|pregrade|reuse|split|summarize --out results/<run> [--repo … --vault …]
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
 from collections import Counter
 from pathlib import Path
 
-from . import astdiff, gitx, stamps as st
+from asbuilt import astdiff, gitx, names, stamps as st
 
 MAX_DIFF_LINES = 160
 MAX_NOTE_LINES = 120
@@ -63,7 +66,6 @@ def _mention_lines(repo: Path, rc: str, vault_rel: str, stamp_id: str | None, pa
     """Note lines whose mentions are bound to `paths`, from the stamp the row was checked against."""
     if not stamp_id:
         return []
-    from . import names
     blob = next((b for d in (names.FOLDER, names.OLD_FOLDER)
                  if (b := gitx.blob_at(repo, rc, f"{vault_rel}/{d}/stamps.jsonl"))), "")
     stamped, _, h12 = stamp_id.partition("|")
@@ -299,3 +301,33 @@ def summarize(out_dir: str | Path, exclude_prose_only: bool = True) -> dict:
            "causes": {f"{k[0]}/{k[1]}/{k[2]}": n for k, n in causes.most_common()}}
     print(json.dumps(res, indent=1))
     return res
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Export grading items from a replay run, or summarise the verdicts.")
+    ap.add_argument("action", choices=["export", "pregrade", "reuse", "split", "summarize"])
+    ap.add_argument("--repo")
+    ap.add_argument("--vault")
+    ap.add_argument("--out", required=True, help="the replay's output directory")
+    ap.add_argument("--batch-size", type=int, default=80)
+    ap.add_argument("--from-run", help="reuse: the earlier run's directory, to carry verdicts from")
+    args = ap.parse_args()
+    if args.action == "export":
+        if not (args.repo and args.vault):
+            ap.error("export needs --repo and --vault")
+        export(Path(args.repo), args.vault, args.out)
+    elif args.action == "pregrade":
+        pregrade(args.out)
+    elif args.action == "reuse":
+        if not args.from_run:
+            ap.error("reuse needs --from-run")
+        reuse(args.from_run, args.out)
+    elif args.action == "split":
+        split(args.out, args.batch_size)
+    else:
+        summarize(args.out)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
