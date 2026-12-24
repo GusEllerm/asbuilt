@@ -542,6 +542,17 @@ def test_code_left_out_of_a_sparse_checkout_is_not_gone(repo, capsys):
     assert cli.main(["rebind"]) == 2 and "this checkout is sparse" in capsys.readouterr().err
 
 
+def test_compact_keeps_the_stamps_of_notes_that_a_sparse_checkout_leaves_out(repo, capsys):
+    (repo / V / "Modules").mkdir()
+    _note(repo, "Modules/M.md", "Uses `foo()`.")
+    _commit(repo)
+    _git(repo, "sparse-checkout", "set", "--no-cone", "/*", f"!/{V}/Modules/")
+    before = [(repo / f).read_bytes() for f in ("drift.lock", f"{V}/.asbuilt/stamps.jsonl")]
+    assert not (repo / V / "Modules").exists()
+    assert cli.main(["compact"]) == 2 and "this checkout is sparse" in capsys.readouterr().err
+    assert [(repo / f).read_bytes() for f in ("drift.lock", f"{V}/.asbuilt/stamps.jsonl")] == before
+
+
 def test_a_sparse_checkout_reads_the_same_everywhere(repo, capsys):
     (repo / "lib").mkdir()
     (repo / "lib/b.py").write_text("def far():\n    return 1\n")

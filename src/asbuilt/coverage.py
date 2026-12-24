@@ -24,6 +24,7 @@ class NoteCoverage:
     bindings: int
     ambiguous: list[str] = field(default_factory=list)  # names in several files, so not anchored: what to write instead
     waiting: list[str] = field(default_factory=list)  # names that would bind now, but the note's stamp doesn't have
+    later: dict[str, list[str]] = field(default_factory=dict)  # words that `rebind` leaves, since the code came after the note → what to write for that code
     untracked: dict[str, list[str]] = field(default_factory=dict)  # mention → files git doesn't track yet that resolve it
 
     @property
@@ -31,7 +32,8 @@ class NoteCoverage:
         return self.anchored / self.mentions if self.mentions else 0.0
 
 
-def coverage(repo: str | Path, vault_rel: str) -> list[NoteCoverage]:
+def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = None) -> list[NoteCoverage]:
+    """`git_repo`: the repository, when `repo` is a copy of its files."""
     repo = Path(repo)
     vault = repo / vault_rel
     idx = sy.index(repo, "WORKTREE")
@@ -59,7 +61,13 @@ def coverage(repo: str | Path, vault_rel: str) -> list[NoteCoverage]:
         would = {r.mention.raw for r in res if any(stp.binds(r, c, mode=mode, idx=idx, vault_rel=vault_rel) for c in r.candidates)}
         stamped = latest is not None and latest.note_hash == st.note_hash(text)
         anchored = sum(1 for m in ms if m.raw in (before if stamped else would))
-        unresolved = [r for r in res if r.status == sy.UNRESOLVED]
+        # What `rebind` would do about it, so that it is asked; or what the stamp of an edit would.
+        plan = stp.plan(repo, f"{vault_rel}/{note}", text, idx, latest, vault_rel=vault_rel, rules=True,
+                        git_repo=Path(git_repo or repo)) if stamped else None
+        several = plan or stp.plan(repo, f"{vault_rel}/{note}", text, idx, latest, vault_rel=vault_rel)
+        unresolved = [r for r in res if r.status == sy.UNRESOLVED and r.mention.raw not in several.bound]
+        waiting = plan.bound - before.keys() if plan else set()
+        left = {raw: where for raw, where in plan.left.items() if raw not in before} if plan else {}
         dangling = sorted({r.mention.raw for r in unresolved if stp._code_like(r.mention)})
         pending: dict[str, list[str]] = {}
         if idx_u is not None and unresolved:
@@ -68,11 +76,10 @@ def coverage(repo: str | Path, vault_rel: str) -> list[NoteCoverage]:
                     files = sorted({c.path for c in r2.candidates if c.path not in idx.files and c.path not in idx.all_files})
                     if files:
                         pending[r.mention.raw] = files
-        ambiguous = stp.ambiguous_lines(note, stp.plan(repo, f"{vault_rel}/{note}", text, idx, latest, vault_rel=vault_rel,
-                                                       ack=stamped).ambiguous, limit=100)[1:]
+        ambiguous = stp.ambiguous_lines(note, [r for r in several.ambiguous if not (plan and r.mention.raw in before)], limit=100)[1:]
         out.append(NoteCoverage(note, len(ms), anchored, dangling, len(unresolved) - len(dangling),
                                 stamped, len(latest.bindings) if latest else 0, [l.strip() for l in ambiguous],
-                                sorted(would - before.keys()) if stamped else [], pending))
+                                sorted(waiting), left, pending))
     return out
 
 
@@ -106,6 +113,13 @@ def report(rows: list[NoteCoverage], as_json: bool = False) -> str:
         lines += [f"  {n}: `{m}`" for n, m in waiting[:40]]
         if len(waiting) > 40:
             lines.append(f"  … {len(waiting) - 40} more")
+    later = [(r.note, m, w) for r in rows for m, w in sorted(r.later.items())]
+    if later:
+        lines.append(f"\n{len(later)} word(s) that are also the name of code written after the note, so nothing binds them. Where the note means "
+                     "that code, write:")
+        lines += [f"  {n}: `{m}` → " + " or ".join(f"`{x}`" for x in w[:3]) + (f" or {len(w) - 3} more" if len(w) > 3 else "") for n, m, w in later[:40]]
+        if len(later) > 40:
+            lines.append(f"  … {len(later) - 40} more")
     pending = {(r.note, m): fs for r in rows for m, fs in r.untracked.items()}
     dang = [(r.note, d) for r in rows for d in r.dangling if (r.note, d) not in pending]
     if dang:

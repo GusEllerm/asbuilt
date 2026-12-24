@@ -101,11 +101,6 @@ def _stamp_all(args: argparse.Namespace) -> int:
     return 0
 
 
-def _never_stamped(notes: list[str]) -> str:
-    return (f"{len(notes)} note{'s were' if len(notes) > 1 else ' was'} committed without the gate, so nothing checks "
-            f"{'them' if len(notes) > 1 else 'it'} yet: `asbuilt stamp --all` binds {'them' if len(notes) > 1 else 'it'}")
-
-
 def cmd_ack(args: argparse.Namespace) -> int:
     from . import ack, affected as af, drift_io, stamp as stp, stamps as st
     try:
@@ -118,7 +113,7 @@ def cmd_ack(args: argparse.Namespace) -> int:
 def cmd_rebind(args: argparse.Namespace) -> int:
     from . import affected as af, stamp as stp, stamps as st, __version__
     try:
-        r = stp.rebind(Path(args.repo), args.vault, reason=args.reason or f"rebind: asbuilt {__version__} binding rules")
+        r = stp.rebind(Path(args.repo), args.vault, reason=args.reason or f"rebind: asbuilt {__version__} binding rules", by=args.by)
     except (stp.StampError, af.CannotVerify, st.Busy) as e:
         print(f"asbuilt rebind: {e}", file=sys.stderr)
         return 2
@@ -130,8 +125,16 @@ def cmd_rebind(args: argparse.Namespace) -> int:
     if r.ambiguous:
         print(f"{sum(r.ambiguous.values())} names in {len(r.ambiguous)} notes are defined in several files, so nothing checks them; "
               "`asbuilt coverage` lists them, with what to write")
+    if r.left:
+        one, n = sum(r.left.values()) == 1, len(r.left)
+        print(f"{sum(r.left.values())} word{'' if one else 's'} in {n} note{'' if n == 1 else 's'} {'is' if one else 'are'} also the name of code written "
+              f"after the note, so nothing binds {'it' if one else 'them'}; `asbuilt coverage` says what to write if a note means that code")
     if r.turned:
-        print("These names are bound to another file than before:\n  " + "\n  ".join(r.turned))
+        print("These names are bound to other code than before:\n  " + "\n  ".join(r.turned))
+    for why, those in r.lost.items():
+        print(f"Nothing checks these any more{why}:\n  " + "\n  ".join(those))
+    if r.failed:
+        print("drift could not bind these:\n  " + "\n  ".join(r.failed))
     if r.done:
         print(f"Then: git add drift.lock {st.stamps_rel(args.repo, args.vault)} && git commit")
     return 0
@@ -142,10 +145,17 @@ def cmd_compact(args: argparse.Namespace) -> int:
     vault = Path(args.repo) / args.vault
     p = st.stamps_path(vault)
     size = p.stat().st_size if p.exists() else 0
-    before, kept = stp.compact(args.repo, args.vault)
+    gone = [n for n in st.load(vault).notes() if not (vault / n).exists()]
+    try:
+        before, kept = stp.compact(args.repo, args.vault)
+    except stp.StampError as e:
+        print(f"asbuilt compact: {e}", file=sys.stderr)
+        return 2
     install.install_attributes(names.folder(vault), install.Writer(Path(args.repo)))
     print(f"kept {kept} of {before} stamps ({size / 1e6:.1f} MB → {(p.stat().st_size if p.exists() else 0) / 1e6:.1f} MB); "
-          "the dropped ones are superseded, and stay in git history")
+          "the dropped ones are superseded" + (", or their note is gone" if gone else "") + ", and stay in git history")
+    if gone:
+        print(f"no stamp is left for {len(gone)} note{'s that are' if len(gone) > 1 else ' that is'} gone: {', '.join(gone)}")
     print(f"Then: git add drift.lock {Path(st.stamps_rel(args.repo, args.vault)).parent} && git commit")
     return 0
 
@@ -167,14 +177,16 @@ def cmd_signatures(args: argparse.Namespace) -> int:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    from . import check as ck, render, staged, stamp as stp
+    from . import check as ck, gitx, render, staged, stamp as stp
     try:
         args.note = stp.find_note(args.repo, args.vault, args.note)
     except stp.StampError as e:
         print(f"asbuilt check: {e}", file=sys.stderr)
         return 2
     with staged.complete(Path(args.repo), args.vault) as root:
-        rep = ck.check(root, args.vault, args.note, git_repo=args.repo)
+        # As `verify` does: an edit that is committed gets no other stamp, so what changed since the last one counts.
+        editing = not gitx.has_head(args.repo) or f"{args.vault}/{args.note}" in gitx.changed_files(args.repo)
+        rep = ck.check(root, args.vault, args.note, git_repo=args.repo, compare_edited=not editing)
     if args.json:
         print(json.dumps(rep.to_dict(), indent=1))
     else:
@@ -203,6 +215,8 @@ def _resolve(args: argparse.Namespace) -> None:
         if not args.vault:
             raise SystemExit("asbuilt: which folder holds the notes? Nothing here says yet: `asbuilt init --vault <path>` sets it")
     args.vault = config.vault_path(args.repo, args.vault)
+    if not getattr(args, "dry_run", False):
+        names.take_cache(Path(args.repo) / args.vault)
 
 
 def main_livedocs() -> int:
@@ -410,19 +424,25 @@ def cmd_verify(args: argparse.Namespace) -> int:
         counts = Counter(r.state for r in reports)
         print(f"asbuilt verify: {len(reports)} stamped note{'s' if len(reports) != 1 else ''}" + (" — " if counts else "") +
               ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) +
-              (f" ({len(benign)} of the changed only in ways that can't make the note wrong)" if benign else ""))
+              (f" ({len(benign)} of the changed need nobody)" if benign else ""))
         for line in af.summary_lines(bad):
             print("  " + line)
+        for line in ck.let_through(benign):
+            print("  no need to look, because " + line)
         if skipped := af.unparsed(reports):
             print("  " + skipped)
-        if texts := af.uncovered(args.repo, args.vault, reports):
+        texts = af.uncovered(args.repo, args.vault, reports)
+        late = af.unbound(Path(args.repo), args.vault, reports)
+        for line in af.unknown([r for r in reports if r.note not in texts and r.note not in late]):
+            print("  " + line)
+        if texts:
             print(f"  no stamp is about what {len(texts)} note{'s say' if len(texts) > 1 else ' says'} now, because a merge put the text together or it "
                   f"was committed past the gate. `asbuilt ack` stamps {'them' if len(texts) > 1 else 'it'}: {', '.join(texts)}")
-        if late := af.unbound(Path(args.repo), args.vault, reports):
+        if late:
             print(f"  not checked yet: code that {len(late)} note{'s' if len(late) > 1 else ''} already named is here now, as after a merge. "
                   "`asbuilt ack` binds it: " + arrivals.line(late))
         if never := stp.unchecked(args.repo, args.vault):
-            print(f"  {_never_stamped(never)}: {', '.join(never[:12])}" + (f" and {len(never) - 12} more" if len(never) > 12 else ""))
+            print(f"  {stp.never_stamped(never)}: {', '.join(never[:12])}" + (f" and {len(never) - 12} more" if len(never) > 12 else ""))
         if bad:
             print("Code that these notes name changed, and nobody has said whether they are still right. Read each one next to its code, "
                   "then edit it, or run `asbuilt ack`.")
@@ -447,7 +467,7 @@ def cmd_brief(args: argparse.Namespace) -> int:
 def cmd_coverage(args: argparse.Namespace) -> int:
     from . import coverage as cov, staged
     with staged.complete(Path(args.repo), args.vault) as root:
-        print(cov.report(cov.coverage(root, args.vault), as_json=args.json))
+        print(cov.report(cov.coverage(root, args.vault, args.repo), as_json=args.json))
     return 0
 
 
@@ -488,7 +508,7 @@ def cmd_install(args: argparse.Namespace) -> int:
         if p.stat().st_size > 1_000_000:
             print(f"{p.relative_to(repo)} is {p.stat().st_size / 1e6:.0f} MB, mostly superseded stamps: `asbuilt compact` drops them.")
     if never := stp.unchecked(repo, args.vault):
-        print(_never_stamped(never) + ". Then commit.")
+        print(stp.never_stamped(never) + ". Then commit.")
     from . import config
     if config.load(repo).get("gate") == "branch":
         print("\"gate\": \"branch\" lets commits on a branch through with notes left to reconcile, so CI has to stop the merge: "

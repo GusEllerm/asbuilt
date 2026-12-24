@@ -21,21 +21,26 @@ def _last(name: str) -> str:
     return name.rsplit(".", 1)[-1]
 
 
-def _defined(path: str, source: str | None) -> set[str]:
+def defined(path: str, source: str | None) -> set[str]:
     """The names `source` defines, each by its last part, as far as a mention could mean them."""
+    return {_last(q) for q in quals(path, source)}
+
+
+def quals(path: str, source: str | None) -> set[str]:
+    """The same names in full: `Store.flush`."""
     if source is None:
         return set()
     if path.endswith(".py"):
-        return {s.name for s in sy._symbols_in_source(path, source)}
+        return {s.qualname for s in sy._symbols_in_source(path, source)}
     if ts.is_ts(path):
         try:
             fs = ts.file_symbols(path, source)
         except ts.Unavailable:
             return set()
-        return ({_last(q) for q, *_ in fs.symbols} | set(fs.aliases) | {alias for alias, *_ in fs.reexports}
+        return ({q for q, *_ in fs.symbols} | set(fs.aliases) | {alias for alias, *_ in fs.reexports}
                 | ({ts.default_alias(path) or ""} if fs.default else set()))
     if configkeys.keyed(path):
-        return {_last(q) for q, _ in configkeys.keys(path, source)}
+        return {q for q, _ in configkeys.keys(path, source)}
     return set()
 
 
@@ -98,7 +103,7 @@ def notes(repo: Path, vault_rel: str, staged: list[str], all_stamps: st.Stamps, 
         # Parsing is what costs here, so only a file with one of the words in it is parsed.
         if not (sy.is_code(p) or not sy.is_excluded(p)) or not wanted.names.keys() & {*_WORD.findall(a or ""), *_WORD.findall(b or ""), *_file_names(p)}:
             continue
-        before, after = _defined(p, a), _defined(p, b)
+        before, after = defined(p, a), defined(p, b)
         for name in before ^ after:
             hits |= {(n, raw) for n, raw, several in wanted.names.get(name, ()) if several or name in after}
     out: dict[str, list[str]] = {}

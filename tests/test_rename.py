@@ -334,3 +334,124 @@ def test_init_keeps_the_claude_hooks_a_project_chose(tmp_path):
 def test_a_hook_that_only_mentions_asbuilt_does_not_run_it(hook, runs):
     text, why = githook.hook_text("#!/bin/sh\n" + hook)
     assert text is None and ("already runs asbuilt" in why) == runs and ("NOT ACTIVE" in why) != runs
+
+
+def test_another_tools_block_below_ours_stays_as_it_is_to_the_letter(tmp_path):
+    """Found moving three adopters: a blank line after Baesian's marker, and its own test compares the block."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    theirs = "<!-- baesian:begin -->\n## Decisions (Baesian)\n\nText.\n<!-- baesian:end -->\n"
+    p = tmp_path / "AGENTS.md"
+    for block in (BLOCK_0_2, install.AGENTS_BLOCK.format(vault="docs/vault").lstrip("\n")):
+        p.write_text("# Rules\n\n" + block + "\n" + theirs)
+        install.install_agents_block(tmp_path, "docs/vault")
+        assert p.read_text() == "# Rules\n" + ("" if block == BLOCK_0_2 else "\n") + install.AGENTS_BLOCK.format(vault="docs/vault")[
+            0 if block == BLOCK_0_2 else 1:] + "\n" + theirs
+
+
+def _block_0_5_0():
+    now = install.AGENTS_BLOCK.format(vault="docs/vault")
+    a, b = now.index("A path to a\nPython"), now.index("When you write that")
+    was = now[:a] + ("A path to a\nmodule of up to 600 lines binds the whole file, so every change to it asks; a path to a larger one binds only\n"
+                     "its default export, and a path to a JSON or TOML file only says that the file exists. ") + now[b:]
+    return was, now
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+@pytest.mark.parametrize("below", ["", "\n    indented code\n\nMore.\n", "\n## Next\n"])
+def test_the_block_of_0_5_0_is_brought_up_to_date(tmp_path, end, below):
+    """It said that a path to any module binds the whole file, which a path to a Python file doesn't."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    was, now = _block_0_5_0()
+    (tmp_path / "AGENTS.md").write_bytes(("# Rules\n" + was + below).replace("\n", end).encode())
+    install.install_agents_block(tmp_path, "docs/vault")
+    assert (tmp_path / "AGENTS.md").read_bytes().decode() == ("# Rules\n" + now + below).replace("\n", end)
+
+
+def test_init_says_that_an_edited_block_is_wrong_about_python(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    text = "# Rules\n" + _block_0_5_0()[0].replace("nothing else to run", "that is all")
+    (tmp_path / "AGENTS.md").write_text(text)
+    w = install.Writer(tmp_path)
+    install.install_agents_block(tmp_path, "docs/vault", w=w)
+    assert (tmp_path / "AGENTS.md").read_text() == text
+    assert any(l.startswith("CHECK AGENTS.md") and "A path to a Python file binds nothing by itself" in l for l in w.log)
+
+
+def test_init_names_the_code_that_builds_the_old_paths_or_imports_the_old_package(old_repo, capsys):
+    (old_repo / "check.py").write_text('import json\nfrom livedocs import drift_io\nCFG = ROOT / ".livedocs" / "config.json"\n')
+    (old_repo / "dist.py").write_text('v = importlib.metadata.version("livedocs")\n')
+    (old_repo / "other.py").write_text("import livedocsish\n# we import livedocs elsewhere\nfrom x import livedocs\nimport a  # livedocs, b\n")
+    (old_repo / "naïve.py").write_text("import json, livedocs\n")
+    _commit(old_repo, "scripts")
+    assert cli.main(["init", "--vault", "vault", "--repo", str(old_repo), "--dry-run"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert next(l for l in out if "they mention .livedocs" in l).endswith(": .gitattributes, check.py")
+    assert next(l for l in out if "they import livedocs" in l).endswith(": check.py, dist.py, naïve.py")
+
+
+@needs_drift
+def test_the_cache_follows_a_move_that_arrived_by_a_merge(old_repo, monkeypatch, capsys):
+    """Git moves what it tracks. The gate's log stayed in the old folder, whose ignore rule had moved, so the next
+    `git add -A` staged it."""
+    monkeypatch.chdir(old_repo)
+    _commit(old_repo, "old")
+    log = lambda folder: old_repo / "vault" / folder / "cache" / "precommit.jsonl"  # noqa: E731
+    log(".livedocs").parent.mkdir()
+    log(".livedocs").write_text("1\n")
+    _git(old_repo, "checkout", "-qb", "move")
+    assert cli.main(["init", "--vault", "vault"]) == 0
+    _commit(old_repo, "move")
+    log(".livedocs").parent.mkdir(parents=True, exist_ok=True)  # as in a clone that pulls the move
+    log(".livedocs").write_text("2\n")
+    log(".asbuilt").write_text("3\n")
+    _git(old_repo, "add", "-A")
+    assert "vault/.livedocs/cache/precommit.jsonl" in _git(old_repo, "diff", "--cached", "--name-only")
+    capsys.readouterr()
+    assert pre_commit.main() == 1  # a commit of nothing else would be an empty one
+    out = capsys.readouterr().out
+    assert "left asbuilt's cache out of this commit (vault/.livedocs/cache/precommit.jsonl)" in out and "nothing else is staged" in out
+    assert _git(old_repo, "status", "--porcelain") == ""
+    assert log(".asbuilt").read_text().startswith("3\n") and not (old_repo / "vault/.livedocs").exists()
+    assert (old_repo / "vault/.asbuilt/cache/.gitignore").read_text() == "*\n"  # also for a branch that has no rule for it
+    assert (old_repo / "vault/.asbuilt/cache/precommit.before-1.jsonl").read_text() == "2\n"  # another process may write to the live one
+
+
+@needs_drift
+def test_the_cache_is_not_committed_on_a_branch_from_before_the_move(old_repo, monkeypatch, capsys):
+    """There the rule that ignores it is for the old folder's name."""
+    monkeypatch.chdir(old_repo)
+    _commit(old_repo, "old")
+    _git(old_repo, "checkout", "-qb", "move")
+    assert cli.main(["init", "--vault", "vault"]) == 0
+    _commit(old_repo, "move")
+    names.cache(old_repo / "vault")
+    _git(old_repo, "checkout", "-q", "-")
+    assert (old_repo / "vault/.asbuilt/cache").is_dir() and _git(old_repo, "status", "--porcelain") == ""
+    (old_repo / "vault/.asbuilt/cache/.gitignore").unlink()  # as 0.5.0 left it
+    (old_repo / "vault/.asbuilt/cache/precommit.jsonl").write_text("1\n")
+    (old_repo / "other.txt").write_text("x")
+    _git(old_repo, "add", "-A")
+    assert pre_commit.main() == 0 and "left asbuilt's cache out" in capsys.readouterr().out
+    assert _git(old_repo, "diff", "--cached", "--name-only").split() == ["other.txt"]
+
+
+@needs_drift
+def test_a_dry_run_leaves_the_cache_where_it_is(old_repo, monkeypatch):
+    monkeypatch.chdir(old_repo)
+    assert cli.main(["init", "--vault", "vault"]) == 0
+    old = old_repo / "vault/.livedocs/cache/precommit.jsonl"
+    old.parent.mkdir(parents=True)
+    old.write_text("1\n")
+    assert cli.main(["init", "--dry-run"]) == 0 and old.exists()
+    assert cli.main(["init"]) == 0 and not old.exists()
+
+
+def test_the_cache_stays_with_a_checkout_from_before_the_move(tmp_path):
+    from asbuilt import names
+    for f in (".livedocs/stamps.jsonl", ".livedocs/cache/precommit.jsonl", ".asbuilt/cache/precommit.jsonl"):
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text(f)
+    names.take_cache(tmp_path)
+    (tmp_path / ".asbuilt/.gitignore").write_text("cache/\n")
+    names.take_cache(tmp_path)
+    assert (tmp_path / ".livedocs/cache/precommit.jsonl").read_text() == ".livedocs/cache/precommit.jsonl"

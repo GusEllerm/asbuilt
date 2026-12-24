@@ -116,8 +116,8 @@ def _benign(root: Path, repo: Path, vault_rel: str, idx) -> int:
     benign = [r for r in reports if ck.mechanically_benign(r)]
     for r in benign:
         stp.stamp(root, vault_rel, r.note, by="ack", verdict=st.ACK, reason=ck.mechanical_reason(r), idx=idx, git_repo=repo)
-    if benign:
-        print("acked and staged, because nothing they say changed: " + ", ".join(r.note for r in benign))
+    for line in ck.let_through(benign):
+        print("acked and staged, because " + line)
     left = [r for r in reports if r.state in (ck.CHANGED, ck.BROKEN) and r not in benign]
     unstamped = af.uncovered(repo, vault_rel, reports)
     for note, why in unstamped.items():
@@ -135,9 +135,15 @@ def _benign(root: Path, repo: Path, vault_rel: str, idx) -> int:
     if late:
         print("bound and staged, because the code these notes already named is here now. Read whether they describe it as it was built: "
               + arrivals.line(late))
+    if never := stp.unchecked(repo, vault_rel):
+        print(stp.never_stamped(never))
+    if unmerged := gitx.paths(repo, "diff", "--name-only", "--diff-filter=U", "--", vault_rel):
+        print(f"not looked at, because {'its' if len(unmerged) == 1 else 'their'} merge conflict isn't settled: {', '.join(unmerged)}. "
+              "Settle it, `git add`, and run this again")
     if not left:
-        print("every note is reconciled with the code")
-        return 0
+        if not never and not unmerged:
+            print("every note is reconciled with the code")
+        return 1 if unmerged else 0
     print(f"{len(left)} note{'s need' if len(left) > 1 else ' needs'} you (`asbuilt check <note>` shows what changed):")
     for line in af.summary_lines(left):
         print("  " + line)

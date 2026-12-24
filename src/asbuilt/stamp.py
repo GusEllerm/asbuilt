@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import functools
+import hashlib
 import os
 import sys
 from collections import defaultdict
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple
@@ -86,6 +88,11 @@ def binds(r: sy.Resolution, c: sy.Symbol, file_anchors: bool = False, *, mode=PA
     return False
 
 
+def bindable(r: sy.Resolution, file_anchors: bool = False, **kw) -> bool:
+    """Whether one of the candidates would bind if the mention meant it alone. `kw` as in `binds`."""
+    return any(binds(sy.Resolution(r.mention, sy.RESOLVED, (c,), r.rule), c, file_anchors, **kw) for c in r.candidates)
+
+
 def _hashable(path: str) -> bool:
     return sy.is_code(path) or configkeys.keyed(path)
 
@@ -98,8 +105,9 @@ class StampResult:
     unchanged: bool = False  # only_if_changed: the note's latest stamp already says this, so nothing was written
     ambiguous: list[sy.Resolution] = field(default_factory=list)  # names in several files: not bound (P43)
     news: list[sy.Resolution] = field(default_factory=list)  # those of them the note's last stamp didn't have
-    lost: list[tuple[str, int]] = field(default_factory=list)  # (mention, line) bound until now, and still in the note
-    turned: list[tuple[str, int, str, str]] = field(default_factory=list)  # (mention, line, the files it meant, the ones it means now)
+    lost: list[tuple[str, int, str]] = field(default_factory=list)  # (mention, line, why) bound until now, and still in the note
+    turned: list[tuple[str, int, str, str]] = field(default_factory=list)  # (mention, line, what it meant, what it means now): files, or names in one
+    left: dict[str, list[str]] = field(default_factory=dict)  # words that are names of code written after the note: not bound by `rebind`
 
 
 def find_note(repo: str | Path, vault_rel: str, arg: str) -> str:
@@ -145,6 +153,7 @@ def renamed(repo: str | Path, vault_rel: str, old: str, new: str) -> None:
 def compact(repo: str | Path, vault_rel: str) -> tuple[int, int]:
     """Drop superseded stamps, and the stamps and bindings of notes that are gone."""
     repo = Path(repo)
+    whole(repo)
     vault, prefix = repo / vault_rel, f"{vault_rel}/"
     for note in sorted({d[len(prefix):] for d, _ in drift_io.lock(repo) if d.startswith(prefix)}):
         if not (vault / note).exists():
@@ -164,8 +173,9 @@ def compact(repo: str | Path, vault_rel: str) -> tuple[int, int]:
 def _says_the_same(a: st.Stamp, b: st.Stamp, *, to_the_letter: bool = False) -> bool:
     """`to_the_letter`: a hash of an older scheme doesn't say the same, though the code is what it was."""
     tag = (lambda h: h) if to_the_letter else astdiff.current_tag
-    hashes = lambda b: replace(b, members={q: tag(h) for q, h in b.members.items()})  # noqa: E731
-    says = lambda s: (s.note_hash, {t: hashes(b) for t, b in s.bindings.items()}, s.mentions, s.unresolved, s.ambiguous, s.dangling)  # noqa: E731
+    hashes = lambda b: replace(b, members={q: tag(h) for q, h in b.members.items()}, qualnames=sorted(b.qualnames))  # noqa: E731
+    said_in = lambda s: {t: {tuple(x) for x in raws} for t, raws in s.mentions.items()}  # noqa: E731
+    says = lambda s: (s.note_hash, {t: hashes(b) for t, b in s.bindings.items()}, said_in(s), s.unresolved, s.ambiguous, s.dangling)  # noqa: E731
     return says(a) == says(b)
 
 
@@ -214,10 +224,12 @@ class Plan:
     raws: dict[str, list[list]]  # drift target → [[mention, line], …]
     unresolved: list[str]
     ambiguous: list[sy.Resolution]  # names in several files that would bind if one of them were meant
-    lost: list[tuple[str, int]]  # mentions that were bound, are still in the note, and bind nothing now
+    lost: list[tuple[str, int, str]]  # mentions that were bound, are still in the note, and bind nothing now; and why
+    left: dict[str, list[str]]  # words that would bind, but only to code that was written after the note → what to write for that code
     dangling: list[str]
     carried: dict[str, st.Binding]  # target → what it was: its file doesn't parse now
-    moved_to: set[str]  # files that code the note is bound to moved to, unchanged
+    moved_to: dict[str, set[str]]  # mention → the files that the code it is bound to moved to, unchanged
+    turned: list[tuple[str, int, str, str]]  # as in `StampResult`, for names that mean other code in the same file
 
     @property
     def bound(self) -> set[str]:
@@ -239,6 +251,110 @@ def _names_code(m: mn.Mention) -> bool:
     return m.kind in (mn.PATH, mn.CAPS) or m.call or m.jsx or any(ch.isupper() or ch in "._" for ch in m.text)
 
 
+def when_written(git_repo: Path, doc: str, text: str, words: set[str]) -> dict[str, dict[str, set[str]]] | None:
+    """Word → the files that had it as a name when the note was last written → its names there in full (`Store.flush`).
+    None if nothing says so: without the history to look in, or while an edit of the note isn't committed. That is
+    written now."""
+    out: dict[str, dict[str, set[str]]] = {w: defaultdict(set) for w in words}
+    try:
+        head = gitx.blob_at(git_repo, "HEAD", doc)
+        if head is None or st.note_hash(head) != st.note_hash(text):
+            return None
+        written = gitx.last_written(git_repo, doc)
+        hits = [h for h in gitx.grep(git_repo, "-w", "-F", *(x for w in sorted(words) for x in ("-e", w)), written) if _hashable(h.split(":", 1)[1])]
+        for h, src in gitx.blobs(git_repo, hits).items():
+            path = h.split(":", 1)[1]
+            for q in _quals(path, src):
+                if (w := q.rsplit(".", 1)[-1]) in words:
+                    out[w][path].add(q)
+    except gitx.GitError:
+        return None
+    return out
+
+
+_QUALS: dict[tuple[str, str], set[str]] = {}
+
+
+def _quals(path: str, src: str | None) -> set[str]:
+    """`arrivals.quals`, once for each version of a file: the notes of a vault share most of their history."""
+    from . import arrivals
+    key = path, hashlib.sha256((src or "").encode("utf-8", "replace")).hexdigest()
+    if key not in _QUALS:
+        _QUALS[key] = arrivals.quals(path, src)
+    return _QUALS[key]
+
+
+class _AsWritten:
+    """For `rebind`: whether a plain word (`check`, `flush`) that is bound to nothing, in an unedited note, can mean the code
+    that has that name now. Not where that was written after the note. (Until 0.5.1 `rebind` bound field names of a data format
+    to variables in unrelated scripts, written later.) Where some code that had the name then has gone, it may be what is
+    elsewhere now, so nothing counts as written later."""
+
+    def __init__(self, git_repo: Path, doc: str, text: str, idx: sy.SymbolIndex, rs: list[sy.Resolution]):
+        self.repo, self.idx, self.hints = git_repo, idx, sy.module_hints(doc, text)
+        # The bare name of a file is no word in the code.
+        self.words = {id(r.mention): r.mention.text for r in rs if all(c.kind != sy.FILE for c in r.candidates)}
+        self.then = when_written(git_repo, doc, text, {*self.words.values()}) if self.words else None
+        self.newer: dict[int, sy.Resolution] = {}  # mention (by id) → what it would mean with the code that was written later
+        self._there = functools.cache(self._now)
+
+    def _now(self, path: str) -> set[str]:
+        p = self.repo / path
+        return _quals(path, p.read_text(encoding="utf-8", errors="replace")) if p.is_file() else set()
+
+    def __call__(self, r: sy.Resolution) -> sy.Resolution:
+        if self.then is None or id(r.mention) not in self.words:
+            return r
+        word, then = r.mention.text, self.then[r.mention.text]
+        still = {f: here for f, qs in then.items() if (here := qs & self._there(f))}
+        # Code that has the word as an alias goes by another name itself.
+        if still != then or all((c.qualname if c.name == word else word) in still.get(c.path, ()) for c in r.candidates):
+            return r
+        files = lambda x: {c.path for c in x.candidates}  # noqa: E731
+        old = sy.among(r.mention, self.idx, {f: qs if any(self.idx.at(f, q) for q in qs) else None for f, qs in still.items()}, self.hints)
+        if old.candidates and len(files(r)) > 1:
+            return r  # as ambiguous as it was
+        self.newer[id(r.mention)] = r
+        # Nobody said that the word is about the older code, and that newer code has the name too is no reason to think so.
+        return replace(old, status=sy.UNRESOLVED, candidates=()) if len(files(old)) == 1 else old
+
+
+GONE = ", because the code it named is gone. Correct the note if it still says so"
+_BY_NAME = "Name the code the sentence is about, as `path/to/file#name`"
+
+
+def _why_lost(repo: Path, m: mn.Mention, files: dict[str, set[str]], idx: sy.SymbolIndex, mode, hints: list[str], rules: bool) -> str:
+    """The end of "nothing checks `m` any more": why a mention that was bound to these names in these files binds nothing
+    now, and what to do about it."""
+    left_out = sy.left_out(repo)
+    by_name = m.symbol != "*" and (m.symbol or m.kind != mn.PATH)
+    here = [f for f in sorted(files) if (repo / f).is_file()]
+    for f in here:
+        if m.symbol and f in idx.all_files and configkeys.keyed(f):
+            continue  # a key that is written with its file is found in any that isn't ignored
+        why = left_out(f) or ("git doesn't track it" if f not in idx.all_files else "can't be parsed here" if sy.is_code(f) and f not in idx.files else "")
+        if why:
+            return f": {why}" + (f" ({f})" if by_name else "")
+    if not here:
+        return GONE
+    if m.kind == mn.PATH and not (here := [f for f in here if f in idx.files_matching(m.text, whole=not by_name)]):
+        return ": the path doesn't lead there any more. Write it from the root of the repository"
+    if by_name:
+        means = sy.among(m, idx, {f: files[f] for f in here}, hints)
+        if means.rule.startswith("name:member:weak"):
+            return ": such a short name says too little by itself. Write it with its class, as `Class.name`"
+        # An edit or an ack may be about a name that is gone, unless it was the file that was bound.
+        if (rules or any(files[f] == {""} for f in here)) and means.candidates and all(c.kind == sy.FILE for c in means.candidates):
+            return f": by itself it is only the name of a file ({here[0]}), which binds nothing. {_BY_NAME}"
+        return GONE  # its file is here, but the name in it isn't
+    f = here[0]
+    if f.endswith(".py"):
+        return f": a path to a Python file binds nothing by itself. {_BY_NAME}"
+    if ts.is_ts(f):
+        return f": a path to a module{f' of over {mode} lines' if isinstance(mode, int) else ''} binds only its default export. {_BY_NAME}"
+    return ": a path to such a file binds nothing"
+
+
 def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stamp | None, *, vault_rel: str | None = None,
          file_anchors: bool = False, ack: bool = False, rules: bool = False, git_repo: Path | None = None) -> Plan:
     """What `text` binds, given what the note bound before. A mention that meant code in one file still means
@@ -253,24 +369,35 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     before = previous.meant() if previous else {}
     bindings = previous.bindings if previous else {}
     broken = functools.cache(lambda path: _hashable(path) and (src := idx.read(path)) is not None and not astdiff.parses(src, path=path))
-    moved_to: set[str] = set()
+    moved_to: dict[str, set[str]] = defaultdict(set)
     for t, b in bindings.items():
         path = t.split("#", 1)[0]
         gone = {q for q in b.members if not broken(path) and not idx.at(path, q) and not astdiff.member_hash(idx.read(path), q, path=path)}
         dests = {dest for top, dest in (ck.moves(git_repo, doc, t, b, lambda: idx).items() if gone else ())
                  if dest and any(q == top or q.startswith(top + ".") for q in gone)}
-        moved_to |= dests
         for raw, _line in previous.mentions.get(t, []) if dests else ():
+            moved_to[raw] |= dests
             before[raw].update({dest: set(b.qualnames) for dest in dests})
     whole = {(raw, t) for t, b in bindings.items() if "#" not in t and "" in b.qualnames
              for raw, _ in previous.mentions.get(t, [])} if ack else set()
 
-    out = Plan(defaultdict(list), defaultdict(list), [], [], [], [], {}, moved_to)
+    out = Plan(defaultdict(list), defaultdict(list), [], [], [], {}, [], {}, moved_to, [])
+    means: dict[tuple[str, str], set[str]] = defaultdict(set)  # (mention of a name, file) → what it is there
     unresolved: dict[str, mn.Mention] = {}
     was_text = None if ack or rules or previous is None else gitx.blob_at(git_repo, "HEAD", doc)
-    for r in sy.resolve_note(doc, text, idx, ms, before, keep=sys.maxsize if ack else 0 if rules else 1, was_text=was_text):
+    could_bind = lambda r: bindable(r, file_anchors, mode=mode, idx=idx, vault_rel=vault_rel)  # noqa: E731
+    files = file_anchors or mode == "file"
+    rs = sy.resolve_note(doc, text, idx, ms, before, keep=sys.maxsize if ack else 1, files=files, was_text=was_text)
+    as_written = _AsWritten(git_repo, doc, text, idx, [r for r in rs if not _names_code(r.mention) and could_bind(r)
+                                                       and r.mention.raw not in {*before, *awaited}]) if rules and previous is not None else None
+    if as_written:
+        rs = sy.resolve_note(doc, text, idx, ms, before, keep=1, files=files, weigh=as_written)
+    for r in rs:
         raw = r.mention.raw
-        if r.status == sy.UNRESOLVED:
+        if as_written and (later := as_written.newer.get(id(r.mention))) and not could_bind(r):
+            unresolved[raw] = r.mention
+            out.left[raw] = sorted({f"{c.path}#{c.qualname}" for c in later.candidates})
+        elif r.status == sy.UNRESOLVED:
             unresolved[raw] = r.mention
         elif ack and raw not in before and not _names_code(r.mention) and not (raw in awaited and ck.expired(r)):
             # A word, and code that came later has it: it waits as before, if it did.
@@ -279,8 +406,7 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
             elif raw in previous.ambiguous and r.status == sy.AMBIGUOUS:
                 out.ambiguous.append(r)
         elif r.status == sy.AMBIGUOUS:
-            if any(binds(sy.Resolution(r.mention, sy.RESOLVED, (c,), r.rule), c, file_anchors, mode=mode, idx=idx, vault_rel=vault_rel)
-                   for c in r.candidates):
+            if could_bind(r):
                 out.ambiguous.append(r)
         else:
             for c in r.candidates:
@@ -292,6 +418,8 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
                 if q not in out.quals[t]:
                     out.quals[t].append(q)
                 out.raws[t].append([raw, r.mention.line])
+                if r.mention.kind != mn.PATH:  # a path means the file, whatever that exports
+                    means[raw, c.path].add(q)
     for t, b in bindings.items():
         # A file that doesn't parse defines nothing: what was bound to it stays, as it was when it did.
         mine = [[m.raw, m.line] for m in ms if m.raw in unresolved and any(m.raw == r for r, _ in previous.mentions.get(t, []))]
@@ -301,10 +429,14 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
             out.carried[t] = b
     bound = out.bound
     out.unresolved = sorted(unresolved.keys() - bound)
-    out.dangling = _dangling(ms, set(out.unresolved), previous)
     told = {r.mention.raw for r in out.ambiguous}
-    first = {m.raw: m.line for m in reversed(ms)}
-    out.lost = [(raw, first[raw]) for raw in sorted(before) if raw in first and raw not in bound | told]
+    first = {m.raw: m for m in reversed(ms)}
+    was, hints = previous.meant() if previous else {}, sy.module_hints(doc, text)  # not where its code moved to since
+    out.lost = [(raw, first[raw].line, _why_lost(repo, first[raw], was.get(raw, before[raw]), idx, mode, hints, rules)) for raw in sorted(before)
+                if raw in first and raw not in bound | told]
+    out.turned = _turned_inside(was, means, first, idx)
+    there = {*out.left} | {raw for raw, _, why in out.lost if why != GONE}
+    out.dangling = _dangling(ms, set(out.unresolved) - there, previous)
     return out
 
 
@@ -403,33 +535,60 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
                  dangling=p.dangling, ambiguous=sorted({r.mention.raw for r in p.ambiguous}))
     first_look = previous is not None and previous.reason == st.FOUND != reason
     if only_if_changed and previous is not None and _says_the_same(previous, s, to_the_letter=rules) and not first_look:
-        return StampResult(previous, len(bindings), failed, True, p.ambiguous)
+        return StampResult(previous, len(bindings), failed, True, p.ambiguous, left=p.left)
     for old in st.former_names(vault, note):
         forget(repo, vault_rel, old)
     st.put(vault, s)
     told = set(previous.ambiguous) if previous else set()  # said once, when it was written; coverage keeps listing it
     return StampResult(s, len(bindings), failed, False, p.ambiguous, [r for r in p.ambiguous if r.mention.raw not in told], p.lost,
-                       _turned(previous, s, p.moved_to))
+                       _turned(previous, s, p), p.left)
 
 
-def _turned(before: st.Stamp | None, now: st.Stamp, moved_to: set[str]) -> list[tuple[str, int, str, str]]:
-    """Mentions that mean code in another file than they did, other than by following it there."""
+def _turned(before: st.Stamp | None, now: st.Stamp, p: Plan) -> list[tuple[str, int, str, str]]:
+    """Mentions that mean other code than they did: in another file, other than by following it there, or in the same."""
     was, means = before.meant() if before else {}, now.meant()
     first = {raw: line for raws in now.mentions.values() for raw, line in reversed(raws)}
-    return [(raw, first[raw], *(", ".join(sorted(files)) for files in (was[raw], means[raw]))) for raw in sorted(was.keys() & means.keys())
-            if not was[raw].keys() & means[raw].keys() and not means[raw].keys() & moved_to]
+    return p.turned + [(raw, first[raw], ", ".join(sorted(was[raw])), ", ".join(sorted(means[raw]))) for raw in sorted(was.keys() & means.keys())
+                       if not was[raw].keys() & means[raw].keys() and not means[raw].keys() & p.moved_to.get(raw, set())]
+
+
+def _turned_inside(was: dict[str, dict[str, set[str]]], means: dict[tuple[str, str], set[str]], first: dict[str, mn.Mention],
+                   idx: sy.SymbolIndex) -> list[tuple[str, int, str, str]]:
+    """Mentions that mean other code in the same file than they did. Members of a class that only has another name now
+    are not said: that is what the note was asked about."""
+    last = lambda name: name.rsplit(".", 1)[-1]  # noqa: E731
+    of_class = lambda f, q: "." in q and not idx.at(f, q.rsplit(".", 1)[0])  # noqa: E731
+    said = lambda names: ", ".join(f"`{q}`" if q else "the whole file" for q in sorted(names))  # noqa: E731
+    out = []
+    for (raw, f), now in sorted(means.items()):
+        old = was.get(raw, {}).get(f, set())
+        if not old or old & now:
+            continue
+        named = {q for q in old if last(q) == last(first[raw].text)} or old
+        if first[raw].text == f.rsplit("/", 1)[-1].split(".", 1)[0]:  # the file's own name can have meant its default export
+            named |= {q for q in old if "." not in q}
+        if all(of_class(f, q) for q in named) and all("." in q for q in now):
+            continue
+        # A stamp may hold all that the note names in a file together. Which of several things this name meant, nothing says.
+        several = "another name there" + (", or to the whole file" if "" in old else "")
+        out.append((raw, first[raw].line, said(old) if len(old) == 1 else several,
+                    f"{said(now)} in {f}" if now != {""} else f"`{f}` as a whole"))
+    return out
 
 
 def said(r: StampResult) -> list[str]:
     """What whoever makes or causes a stamp has to be told about it, as whole lines."""
     out = ambiguous_lines(r.stamp.note, r.news)
-    out += [f"{r.stamp.note}: `{raw}` (line {line}) means the one in {now} from here on; it was bound to {was}. If that is wrong, write the "
+    out += [f"{r.stamp.note}: `{raw}` (line {line}) means {'' if '`' in now else 'the one in '}{now} from here on; it was bound to {was}. If that is wrong, write the "
             "path with it" for raw, line, was, now in r.turned]
-    if r.lost:
-        out.append(f"{r.stamp.note}: nothing checks {', '.join(f'`{raw}` (line {line})' for raw, line in r.lost)} any more, because the code "
-                   "it named is gone. Correct the note if it still says so")
+    out += [f"{r.stamp.note}: nothing checks {those} any more{why}" for why, those in _dropped(r).items()]
     out += [f"{r.stamp.note}: drift could not bind {f}" for f in r.failed]
     return out
+
+
+def _dropped(r: StampResult) -> dict[str, str]:
+    """What nothing checks any more since this stamp: why → the mentions."""
+    return {why: ", ".join(f"`{raw}` (line {line})" for raw, line, w in r.lost if w == why) for why in dict.fromkeys(w for *_, w in r.lost)}
 
 
 def ambiguous_lines(note: str, ambiguous: list[sy.Resolution], limit: int = 8) -> list[str]:
@@ -452,11 +611,17 @@ def ambiguous_lines(note: str, ambiguous: list[sy.Resolution], limit: int = 8) -
 
 
 def whole(repo: str | Path) -> None:
-    """Refuse a sparse checkout: a stamp made from these files would say that the code left out is gone. The gate,
-    `ack` and `verify` read git's index instead, which has it all."""
+    """Refuse a sparse checkout: a stamp made from these files would say that the code left out is gone, and `compact`
+    would drop the stamps of the notes left out. The gate, `ack` and `verify` read git's index instead, which has it all."""
     if gitx.sparse(repo):
-        raise StampError("this checkout is sparse, so code that isn't here would be recorded as gone. Commits and `asbuilt ack` "
-                         "work here; for this, run `git sparse-checkout disable` first")
+        raise StampError("this checkout is sparse, so notes and code that aren't here would be recorded as gone. Commits and "
+                         "`asbuilt ack` work here; for this, run `git sparse-checkout disable` first")
+
+
+def never_stamped(notes: list[str]) -> str:
+    many = len(notes) > 1
+    return (f"{len(notes)} note{'s were' if many else ' was'} committed without the gate, so nothing checks {'them' if many else 'it'} yet: "
+            f"`asbuilt stamp --all` binds {'them' if many else 'it'}")
 
 
 def unstamped(repo: str | Path, vault_rel: str) -> list[str]:
@@ -500,7 +665,10 @@ class Rebound(NamedTuple):
     changed: list[str]  # code they name changed and nobody has looked: left for a person
     unchanged: int  # already bind what they would bind
     ambiguous: dict[str, int]  # note → names that several files define, so that nothing checks
-    turned: list[str]  # what a mention means now, where that is another file than before
+    turned: list[str]  # what a mention means now, where that is other code than before
+    left: dict[str, int]  # note → words that are names of code written after it, so they stay unbound
+    lost: dict[str, list[str]]  # what nothing checks any more: why → the mentions, note by note
+    failed: list[str]  # what drift could not bind
 
 
 def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") -> Rebound:
@@ -519,7 +687,8 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
     if any(x.startswith(ck.CHECKER_ERROR) for r in reports.values() for x in r.reasons):
         raise StampError("drift could not check the notes, so nothing says which of them are up to date")
     idx = sy.index(repo, "WORKTREE")
-    out = Rebound([], [], [], 0, {}, [])
+    out = Rebound([], [], [], 0, {}, [], {}, {}, [])
+    committed = st.committed(repo, vault_rel)
     for note in st.load(vault).notes():
         p = vault / note
         if not p.exists():
@@ -537,12 +706,20 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
         if reports[note].state in (ck.CHANGED, ck.BROKEN) and not ck.mechanically_benign(reports[note]):
             out.changed.append(note)
             continue
-        r = stamp(repo, vault_rel, note, by=by, verdict=st.ACK, reason=reason, idx=idx, only_if_changed=True, rules=True)
+        # An ack that isn't committed yet has its reason only in the stamp that this one takes the place of.
+        mine = latest.reason and all((s.stamped, s.by, s.reason) != (latest.stamped, latest.by, latest.reason) for s in committed.for_note(note))
+        r = stamp(repo, vault_rel, note, by=latest.by if mine else by, verdict=st.ACK, reason=latest.reason if mine else reason, idx=idx,
+                  only_if_changed=True, rules=True)
         if r.ambiguous:
             out.ambiguous[note] = len({x.mention.raw for x in r.ambiguous})
+        if r.left:
+            out.left[note] = len(r.left)
         if r.unchanged:
             out = out._replace(unchanged=out.unchanged + 1)
         else:
             out.done.append(note)
             out.turned.extend(f"{note}: `{raw}` (line {line}): {now}, was {was}" for raw, line, was, now in r.turned)
+            out.failed.extend(f"{note}: {f}" for f in r.failed)
+            for why, those in _dropped(r).items():
+                out.lost.setdefault(why, []).append(f"{note}: {those}")
     return out

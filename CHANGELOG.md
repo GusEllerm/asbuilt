@@ -1,0 +1,81 @@
+# Changelog
+
+What changed for people who use asbuilt. How to upgrade is in
+[the guide](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#upgrading).
+
+## 0.5.1
+
+Fixes from moving eleven projects off livedocs.
+
+**Fewer needless questions**
+
+- A new setting for repositories where a bot updates actions. With `"action_versions": "pass"`, a workflow that only uses other
+  versions of the same actions doesn't ask about the notes that name it, unless a note writes one of those versions out
+  (`v5`) or names the whole file as `ci.yml#*`. `verify` says what it let through. The job needs `fetch-depth: 0`, as in the
+  guide. Without the setting it asks, as before, and `asbuilt check` says that only the versions changed.
+- `rebind` leaves a name that is bound to one file where it is, as long as that code is there, as a commit does. And it binds
+  no unbound plain word (`kind`, `flush`) to code that was written after the note. 0.5.0 bound such words to unrelated code,
+  and moved some names away from the code they were about. **What 0.5.0's `rebind` got wrong stays as it is.** Where a note is
+  asked about code it doesn't mean, write the name in full, as `Store.flush`. `asbuilt coverage` lists the words that only
+  newer code has, with what to write if the note means that code. Editing the note binds them, as before. (Where something of
+  that name has gone since, or in a shallow clone, nothing says which code is newer, and the word is bound as before.)
+
+**Reasons that are right**
+
+- A path that stops being checked because its file grew past 600 lines, because the settings leave it out, or because its
+  `tsconfig` alias was renamed, is no longer called "gone".
+- A name that meant a file's default export (`Header`, for `Header.tsx`) goes to the function that has the name now, when the
+  export is renamed or another takes over its name. Until now `ack` and `rebind` dropped it as "gone". A short field name
+  (`kind`) stays bound when its file, or the note about it, is renamed. (A note that is renamed and edited in one commit is
+  bound anew.)
+- When a name comes to mean other code in the same file, the commit, `ack` and `rebind` say so, as they do for another file.
+- `coverage` no longer lists a name as dangling that is bound.
+- `rebind` says what nothing checks any more, and why. Until now it dropped those without a word. `check` no longer says of a
+  file that is there that it doesn't exist.
+- `ack` without a note no longer says that every note is reconciled when some were never stamped, or have a merge conflict that
+  isn't settled.
+- `check` names what changed also for a note whose last edit was committed past the gate, as `verify` does.
+- `verify` says why each note is `unknown`, and names the changed notes that nobody has to look at.
+- `compact` names the notes that are gone and whose stamps it drops, and refuses a sparse checkout, where notes that are only
+  left out looked gone.
+- The instructions `init` writes to `AGENTS.md` said that a path to any module binds the whole file. A path to a Python file
+  binds nothing by itself. Run `asbuilt init` once to correct them; it works on files with Windows line endings too.
+- `rebind --by` is recorded, and `rebind` keeps the reason of an ack that isn't committed yet. Both were lost.
+
+**Moving from livedocs**
+
+- `init` leaves the next tool's section in `AGENTS.md` as it is. 0.5.0 put a blank line at the top of a block that begins
+  with a marker, such as Baesian's.
+- `init` also names files that build the old path in parts (`ROOT / ".livedocs"`) and Python files that import `livedocs`.
+- `init` no longer calls the gate inactive when a clone's own hook hands over to the one in `.githooks/`, as Baesian's does.
+- The guide says how to merge a move into a branch from before it.
+- After a pull or a merge that brings the move, the cache in the old folder follows by itself. The cache is never committed,
+  also not on a branch from before the move.
+
+For scripts that read `--json`: with that setting, findings can have a new kind, `action-versions`, and `coverage` has a new
+key, `later`.
+
+## 0.5.0
+
+The first release as asbuilt; until then the tool was called livedocs. 0.3 and 0.4 were not released on their own.
+
+- `asbuilt brief`: where a project stands, what changed since, and which notes to trust, for whoever starts work on it.
+- `asbuilt ack`: say that several notes are still right, with one reason, and stage the records.
+- Config files are bound by key, a name that several files define binds none of them until the note says which, and code that
+  arrives later is bound to the notes that already name it.
+- Settings can ask once per branch instead of at every commit.
+- `init` moves a livedocs project.
+- **Notes that 0.2.2 passed can now fail.** 0.2.2 called some notes `unknown`, and passed, although their code had changed,
+  mostly after merges. `verify` reports them as changed. Read each against its code, then edit or ack it.
+- **Don't use livedocs 0.2.2 beside it.** 0.2.2 crashes on records that asbuilt has written, and in a project that has moved
+  its hook lets every commit through without checking anything or saying so. Update every machine, CI job and virtual
+  environment that still has it.
+
+## livedocs 0.2.3
+
+The last version under the old name.
+
+- The stamps file keeps one line per note instead of every line ever written. `compact` shrinks an existing file.
+- Notes that had stopped being checked without a word, mostly after merges, are named again.
+- Hashes made on Python 3.12 to 3.15 agree.
+- It reads records that asbuilt has written.

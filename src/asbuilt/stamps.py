@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
-from . import names
+from . import gitx, names
 from .mentions import frontmatter_end
 
 try:
@@ -233,6 +233,12 @@ def _version(line: bytes) -> int:
     return int(m[1]) if (m := _VERSION_FIELD.match(line)) else 1
 
 
+def committed(repo: str | Path, vault_rel: str) -> Stamps:
+    """The stamps as the last commit has them."""
+    text = next((b for d in (names.FOLDER, names.OLD_FOLDER) if (b := gitx.blob_bytes(repo, "HEAD", f"{vault_rel}/{d}/stamps.jsonl"))), b"")
+    return Stamps([l for l in text.split(b"\n") if l.strip()])
+
+
 def load(vault: str | Path, *, as_written: bool = False) -> Stamps:
     """`as_written`: without the stamps that a note finds under its former name (`_former`)."""
     lines = _lines(stamps_path(vault))
@@ -279,11 +285,11 @@ class Busy(RuntimeError):
 def writing(vault: str | Path):
     """One writer at a time. An agent acks several notes with parallel commands; each rewrites the stamps
     file and drift.lock, and without this the last one wins (24 parallel `drift link`s left 8 bindings)."""
-    p = stamps_path(vault).parent / "cache" / "write.lock"
+    p = stamps_path(vault).parent / "cache" / "write.lock"  # as `names.cache` has it, which makes the folder
     if fcntl is None or str(p) in _held:
         yield
         return
-    p.parent.mkdir(parents=True, exist_ok=True)
+    names.cache(vault)
     with p.open("w") as f:
         deadline = time.monotonic() + LOCK_WAIT_S
         while True:

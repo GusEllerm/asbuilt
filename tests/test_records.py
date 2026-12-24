@@ -81,6 +81,23 @@ def test_a_commit_that_touches_nothing_bound_ignores_unstaged_records(repo):
     _commit(repo, "other.txt")
 
 
+def test_the_gate_starts_no_process_for_each_file(repo, monkeypatch):
+    """Found in review: a commit of 3,000 files took half a minute."""
+    from asbuilt import gitx
+    for i in range(60):
+        (repo / f"img{i}.txt").write_text("x")
+    _git(repo, "add", "-A")
+    runs, real = [], subprocess.run
+    monkeypatch.setattr(gitx.subprocess, "run", lambda *a, **kw: runs.append(a) or real(*a, **kw))
+    assert pre_commit.main() == 0 and len(runs) < 20
+
+
+def test_a_file_that_is_missing_reads_as_missing_whatever_its_name(repo):
+    from asbuilt import gitx
+    assert gitx.blob_at(repo, "HEAD", "docs/[v]ault/none.md") is None and gitx.blob_bytes(repo, "HEAD", "docs/[v]ault/none.md") is None
+    assert gitx.blob_at(repo, "HEAD", "docs") is None and gitx.blob_at(repo, "", "docs/vault/A.md").startswith("# A")
+
+
 def test_parallel_acks_all_count(repo):
     notes = [f"N{i}.md" for i in range(6)]
     for n in notes:
@@ -288,6 +305,24 @@ def test_compact_drops_the_bindings_of_deleted_notes(repo):
 def test_a_later_versions_stamp_field_is_ignored():
     line = st.Stamp("a.md", "h", {}, {}, [], "t", "me", st.INITIAL).to_json()
     assert st.Stamp.from_json(line.replace('"by":', '"new_field":1,"by":')).by == "me"
+
+
+def test_rebind_keeps_who_said_what_about_a_note(repo):
+    """An ack that wasn't committed yet had its reason in one place, and `rebind` wrote its own over it. Its `--by` was lost."""
+    config = lambda how: (repo / ".asbuilt/config.json").write_text(f'{{"vault": "docs/vault", "path_anchors": {how}}}')  # noqa: E731
+    says = lambda: (s := st.load(repo / V).latest("A.md")).by + ": " + s.reason  # noqa: E731
+    (repo / "src/pkg/big.ts").write_text("export const a = 1;\n")
+    (repo / V / "A.md").write_text("# A\n\nUses `foo()`, see `src/pkg/big.ts`.\n")
+    _commit(repo)
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    assert cli.main(["ack", "A.md", "--by", "me", "-m", "one more is fine"]) == 0
+    config('"default-export"')
+    assert cli.main(["rebind", "--by", "robot"]) == 0
+    assert says() == "me: one more is fine" and len(st.load(repo / V).latest("A.md").bindings) == 1
+    _commit(repo)
+    config("600")
+    assert cli.main(["rebind", "--by", "robot"]) == 0
+    assert says().startswith("robot: rebind: asbuilt ") and len(st.load(repo / V).latest("A.md").bindings) == 2
 
 
 def test_rebind_does_not_vouch_for_a_change_nobody_looked_at(repo, capsys):

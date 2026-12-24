@@ -30,6 +30,7 @@ def parse(text: str, path: str | Path) -> dict:
         raise ConfigError(f"{path} is not valid JSON ({e})") from e
     if not isinstance(cfg, dict):
         raise ConfigError(f"{path} has to be a JSON object, {{…}}")
+    passes_action_versions(cfg)  # a value it can't have is said at once, not when some workflow changes
     return cfg
 
 
@@ -70,6 +71,14 @@ def ignored(repo: str | Path, path: str, cfg: dict | None = None) -> bool:
     cfg = load(repo) if cfg is None else cfg
     return any(fnmatch.fnmatch(path, g) or path.startswith(g.rstrip("*").rstrip("/") + "/")
                for g in cfg.get("ignore_paths", ()) if g)
+
+
+def passes_action_versions(cfg: dict) -> bool:
+    """`"action_versions": "pass"`: a GitHub workflow may use other versions of the same actions without a question."""
+    v = cfg.get("action_versions", "ask")
+    if v not in ("ask", "pass"):
+        raise ConfigError(f'"action_versions" in config.json is "ask" or "pass", not {v!r}')
+    return v == "pass"
 
 
 _FLAG = re.compile(r"^(?:asbuilt|livedocs):\s*snapshot\s*$", re.M)

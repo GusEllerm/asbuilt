@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import os
+import posixpath
 import sys
 from pathlib import Path
 
@@ -70,8 +71,7 @@ def _audit(repo: Path, vault_rel: str, staged: list[str], reports) -> None:
     import json
     import time
     try:
-        p = names.folder(repo / vault_rel) / "cache" / "precommit.jsonl"
-        p.parent.mkdir(parents=True, exist_ok=True)
+        p = names.cache(repo / vault_rel) / "precommit.jsonl"
         with p.open("a") as f:
             f.write(json.dumps({"ts": int(time.time()), "staged": staged,
                                 "notes": {r.note: r.state for r in reports}}) + "\n")
@@ -100,6 +100,15 @@ def _gate(repo: Path, vault_rel: str, held: contextlib.ExitStack) -> int:
     if why := af.two_folders(repo / vault_rel, vault_rel):
         print(f"asbuilt: commit blocked: {why}. Then `git add -A` and commit again.")
         return 1
+    # `git add -A` on the other side of the move from livedocs, where the rule that ignored the cache isn't.
+    caches = tuple(f"{vault_rel}/{d}/cache/" for d in (names.FOLDER, names.OLD_FOLDER))
+    left = [p for p in gitx.changed_files(repo, cached=True) if p.startswith(caches) and gitx.blob_at(repo, "HEAD", p) is None]
+    if left:
+        gitx.run(repo, "rm", "-q", "--cached", "-f", "--", *left)
+        print(f"asbuilt: left asbuilt's cache out of this commit ({posixpath.commonpath(left) if len(left) > 1 else left[0]}): it is this machine's")
+        if not gitx.changed_files(repo, cached=True) and not gitx.merging(repo):
+            print("asbuilt: nothing else is staged, so there is nothing to commit. (To change only the last commit's message, run it again.)")
+            return 1
     changed = sg.heal(repo, vault_rel, gitx.changed_files(repo, cached=True))
     # Fast path: no staged note, no staged file any note is bound to and no new name a note was waiting for
     # (site content, an asset) means nothing to stamp or check, so nothing to run, drift included.
@@ -188,7 +197,7 @@ def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: 
               "Commit with --no-verify to skip it; CI's asbuilt verify still checks.")
         return 1
     blocking: list[ck.Report] = []
-    acked: list[str] = []
+    acked: list[ck.Report] = []
     arrived: dict[str, list[str]] = {}
     told: list[str] = [line for r in stamped for line in stp.said(r)]
     ack_it = lambda note, why, **kw: stp.vouch(snap, vault_rel, note, by="pre-commit", reason=why, idx=index(), git_repo=repo, **kw)
@@ -208,7 +217,7 @@ def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: 
             blocking.append(r)
         elif not later:  # a branch that is asked once acks once, too
             told += stp.said(ack_it(r.note, ck.mechanical_reason(r)))
-            acked.append(r.note)
+            acked.append(r)
     if blocking and not later:  # and nothing is written: the commit that passes makes these stamps again
         print("asbuilt: commit blocked — these notes mention code this commit changes and have not been reconciled:\n")
         for r in blocking:
@@ -222,7 +231,7 @@ def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: 
         copy_records(snap, repo, vault_rel)
         stage_records(repo, vault_rel)
     if acked:
-        print("asbuilt: auto-acked (benign to the mentioned members): " + ", ".join(acked))
+        print("\n".join("asbuilt: auto-acked, because " + line for line in ck.let_through(acked)))
     if stamped:
         print("asbuilt: stamped notes in this commit: " + ", ".join(r.stamp.note for r in stamped))
     if arrived:

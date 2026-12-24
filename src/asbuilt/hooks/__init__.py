@@ -54,7 +54,10 @@ def vault_rel_for(repo: Path) -> str | None:
     """The vault path, from ASBUILT_VAULT or the repository's config.json."""
     from .. import config, names
     vault = names.env("VAULT") or config.load(repo).get("vault")
-    return config.vault_path(repo, vault) if vault else None
+    vault = config.vault_path(repo, vault) if vault else None
+    if vault:
+        names.take_cache(repo / vault)
+    return vault
 
 
 def in_vault(path: str, repo: Path, vault_rel: str) -> str | None:

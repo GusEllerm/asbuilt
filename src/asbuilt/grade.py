@@ -18,7 +18,7 @@ import subprocess
 from collections import Counter
 from pathlib import Path
 
-from . import astdiff, gitx
+from . import astdiff, gitx, stamps as st
 
 MAX_DIFF_LINES = 160
 MAX_NOTE_LINES = 120

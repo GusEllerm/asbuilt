@@ -67,7 +67,7 @@ Only names in backticks count, and each binds what it names. Prose is never read
 | `` `MAX_AGE` `` | a constant |
 | `` `src/shop/sessions.py#load` `` | the `load` in that file |
 | `` `package.json#scripts.build` ``, `` `pyproject.toml#project.version` `` | one key of a JSON or TOML file |
-| `` `deploy/fly.yaml` ``, `` `scripts/release.sh` `` | the whole file |
+| `` `deploy/fly.yaml` ``, `` `scripts/release.sh` ``, `` `./Makefile` `` | the whole file; one at the root whose name doesn't show that it is a file needs the `./` (`Makefile`, `requirements.txt`, `README.md`) |
 | `` `package.json` `` | that the file exists, and nothing in it |
 | `` `package.json#*` ``, `` `src/server.ts#*` `` | the whole file, whatever its size |
 
@@ -143,8 +143,9 @@ edit code ──► git commit
                          or, if it is still right: asbuilt ack <note> -m "<why>", commit again
 ```
 
-**What can't matter** goes through without a question: comments and formatting, code that moved unchanged, and changes to
-parts of a class or file that the note doesn't name. The commit records that it was let through.
+**What can't matter** goes through without a question: comments and formatting, code that moved unchanged, and
+changes to parts of a class or file that the note doesn't name. The commit records that it was let through. A project can add
+[other versions of the actions](#when-a-bot-updates-actions) in a GitHub workflow.
 
 **`asbuilt ack`** takes any number of notes, with a reason for each group:
 
@@ -217,15 +218,24 @@ jobs:
 
 `verify` exits with 1 if a note needs somebody, and 2 if it could not check, for instance because drift is missing. It also
 names, without failing, notes that were committed without the gate, that a merge put together, or whose code arrived in a
-merge.
+merge, and says why a note is `unknown`.
 
 With the [pre-commit](https://pre-commit.com) framework, the gate is:
 
 ```yaml
 - repo: https://github.com/GusEllerm/asbuilt
-  rev: v0.5.0
+  rev: v0.5.1
   hooks: [{ id: asbuilt-gate }]
 ```
+
+### When a bot updates actions
+
+A path to a workflow binds the whole file, so a Dependabot pull request that only updates actions asks about each note that
+names one, and `verify` fails until somebody has looked. To let those through, set `"action_versions": "pass"` in
+`.asbuilt/config.json`. It covers a version for a version, and a commit for a commit, on the `uses:` lines of steps, when
+nothing else in the file changed, also in an `action.yml`. Still asked about is a note that names the file as
+`` `ci.yml#*` ``, or that writes out a version or a commit that changed: with its `v` (`v5`, `v5.1`), or the exact number
+(`5.1.0`). A note that says it in other words ("one major behind", "checkout 5") is not, so write `v5` where it matters.
 
 ## Settings
 
@@ -237,6 +247,7 @@ With the [pre-commit](https://pre-commit.com) framework, the gate is:
 | `snapshot_globs` | `[]` | notes that are [dated records](#dated-records), as patterns from the vault |
 | `gate` | `"commit"` | `"branch"`: [ask once per branch](#asking-once-per-branch) |
 | `code_roots` | found | where the code is: `["lib", "services/api"]` |
+| `action_versions` | `"ask"` | `"pass"`: [other versions of the same actions](#when-a-bot-updates-actions) in a GitHub workflow don't ask |
 | `ignore_paths` | `[]` | paths that never bind, and whose commits pass untouched: `["content/**"]` for a site edited from Obsidian |
 | `path_anchors` | `600` | the line limit for [paths to code](#paths-to-code); `"file"`: always the whole file; `"default-export"`: never |
 | `file_anchors` | `false` | `true`: a bare module name (`` `server` ``) binds its whole file too |
@@ -301,7 +312,10 @@ asbuilt rebind              # binds unedited notes by the new rules
 git add -A && git commit
 ```
 
-`rebind` leaves alone a note whose code changed since somebody last checked it, and lists it.
+`rebind` leaves alone a note whose code changed since somebody last checked it, and lists it. A name that is bound to one file
+stays there as long as that code is there. A plain word, such as `status`, that is bound to nothing stays so if only code
+written after the note has that name: `asbuilt coverage` lists those, with what to write if the note does mean that code. What
+each version changed is in the [changelog](https://github.com/GusEllerm/asbuilt/blob/main/CHANGELOG.md).
 
 ### Coming from livedocs
 
@@ -309,8 +323,8 @@ git add -A && git commit
 
 **First update whatever still runs livedocs 0.2.2 or older** on the same projects: a CI job that pins it, a project's own
 virtual environment, another machine. Those versions crash on records that asbuilt has written, from the first commit after
-the swap. livedocs 0.2.3 reads them, so `livedocs==0.2.3` is enough until the project moves.
-
+the swap. livedocs 0.2.3 reads them, so `livedocs==0.2.3` is enough until the project moves. In a project that has moved,
+their hook lets every commit through without checking anything and doesn't say so.
 
 ```sh
 uv tool uninstall livedocs && uv tool install asbuilt
@@ -324,8 +338,13 @@ git add -A && git commit
 
 Until you move it, a project works as it is: `.livedocs/` folders, `livedocs: snapshot` notes, hooks and scripts that call `livedocs`
 (the command is still there) and the old git settings are all still read. `init` moves the two folders, updates the text it
-wrote, and names any other file that points into `.livedocs/`. Move the project's CI in the same commit, because `livedocs`
-0.2 can't read a moved project.
+wrote, and names any other file that points into `.livedocs/`, pins the old package or imports it. Move the project's CI in
+the same commit, because `livedocs` 0.2 can't read a moved project.
+
+**Branches from before the move:** merge the moved branch into them before their next commit. If git reports a conflict in
+`.livedocs/stamps.jsonl`, deleted on one side and changed on the other, leave the file where it is and run `asbuilt init`: it
+puts the records of both sides together, where `git rm` would lose the branch's own. Then run `asbuilt ack`, which lists the
+notes that need a look, and commit.
 
 What changes for your notes:
 

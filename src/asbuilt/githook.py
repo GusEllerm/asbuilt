@@ -138,6 +138,9 @@ def _leads_here(text: str) -> bool:
     return runs_gate(text) or re.search(r"^[^#\n]*(\.githooks/|\b(asbuilt|livedocs)-gate\b)", text, re.M) is not None
 
 
+_HANDS_OVER = re.compile(r"^[^#\n]*\bgit\b[^#\n]* config\b[^#\n]* (?:--get(?:-all)?|get)\b[^#\n]*\bcore\.hooksPath\b", re.M)
+
+
 def _activate(repo: Path, w: Writer) -> None:
     """Point git at .githooks/, unless that would switch off hooks this clone already runs."""
     now = config(repo, "core.hooksPath")
@@ -158,6 +161,12 @@ def _activate(repo: Path, w: Writer) -> None:
         hook = re.split(r"^\s*(?:exec|\.) ", hook, maxsplit=1, flags=re.M)[0]
     keep = f"keep git config core.hooksPath = {now}" if now else f"keep {folder}"
     listed = file is not None and _leads_here(_text(repo / file))
+    ours = _text(repo / ".githooks/pre-commit")
+    if _HANDS_OVER.search(hook) and (not ours or _leads_here(ours)):  # it runs the project's own after it, from the folder this setting named before
+        every = subprocess.run(["git", "-C", str(repo), "config", "--get-all", "core.hooksPath"], capture_output=True, text=True).stdout.split("\n")
+        if any(p and (repo / Path(p).expanduser()).resolve() == (repo / ".githooks").resolve() for p in every):
+            w.say(f"{keep}: its pre-commit hook runs the one in .githooks/, and that runs asbuilt")
+            return
     if _leads_here(hook) or listed and wrote and "pre-commit" in active:
         w.say(f"{keep}: its pre-commit hook runs asbuilt")
     elif listed:

@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import astdiff, config, configkeys, drift_io, gitx, mentions as mn, stamps as st, ts
+from . import astdiff, config, configkeys, drift_io, gitx, mentions as mn, stamps as st, ts, workflows
 
 FRESH, CHANGED, BROKEN, UNKNOWN, SNAPSHOT = "fresh", "changed", "broken", "unknown", "snapshot"
 EDITED = "edited-since-stamp"  # UNKNOWN: the note's text is not what its stamp vouched for
@@ -386,11 +386,16 @@ def expired(r) -> bool:
     return r.status != sy.UNRESOLVED and (stp._names_code(r.mention) or any(c.qualname and "." not in c.qualname for c in r.candidates))
 
 
-MECHANICAL_KINDS = frozenset({astdiff.UNCHANGED, astdiff.COMMENT_ONLY, "moved"})
+ACTION_VERSIONS = "action-versions"  # a GitHub workflow uses other versions of the same actions, and is otherwise the same
+MECHANICAL_KINDS = frozenset({astdiff.UNCHANGED, astdiff.COMMENT_ONLY, "moved", ACTION_VERSIONS})
 
 
-def _file_finding(target, path, was_src, now_src, lines, base) -> Finding:
-    """A whole-file anchor's finding: comment/format-only across the whole TS module is benign."""
+def _file_finding(target, path, was_src, now_src, lines, base, text=None) -> Finding:
+    """A whole-file anchor's finding: comment/format-only across the whole TS module is benign, and so are other
+    versions of the actions in a workflow, if the project lets those through: then `text` is the note's."""
+    if was_src is not None and now_src is not None and (versions := workflows.only_versions(path, was_src, now_src)):
+        passes = text is not None and not workflows.writes_one(text, path, was_src, now_src)
+        return Finding(target, path, "", ACTION_VERSIONS if passes else "file", None, None, lines, base, f"only the versions of actions: {versions}")
     if ts.is_ts(path) and was_src is not None and now_src is not None:
         a, b = ts.file_hash(path, was_src), ts.file_hash(path, now_src)
         if a is not None and a == b:
@@ -424,7 +429,18 @@ def mechanically_benign(r: Report) -> bool:
 
 
 def mechanical_reason(r: Report) -> str:
-    return "mechanical: " + ", ".join(sorted({f.kind for f in r.findings}))
+    return "mechanical: " + ", ".join(sorted({f.detail if f.kind == ACTION_VERSIONS else f.kind for f in r.findings}))
+
+
+def let_through(rs: list[Report]) -> list[str]:
+    """Why each of these reports, all mechanically benign, needs nobody: a line for each reason, with the notes."""
+    versions = {r.note: "; ".join(dict.fromkeys(f.detail.split(": ", 1)[1] for f in r.findings if f.kind == ACTION_VERSIONS)) for r in rs}
+    same = [n for n, v in versions.items() if not v]
+    out = [f"nothing they say changed: {', '.join(same)}"] if same else []
+    for v in dict.fromkeys(filter(None, versions.values())):
+        out.append(f"only the versions of a workflow's actions changed ({v}), which `action_versions` in config.json lets through: "
+                   + ", ".join(n for n, w in versions.items() if w == v))
+    return out
 
 
 def _worse(a: str, b: str) -> str:
@@ -460,20 +476,24 @@ def _findings_for(repo: Path, doc: str, target: str, binding: st.Binding, text: 
     git_repo = git_repo or repo
     path = target.split("#", 1)[0]
     base, was_src = _stamped_source(git_repo, doc, target, binding)
+    if now_src is None and workflows.FILE.fullmatch(path) and (repo / path).is_file():
+        now_src = (repo / path).read_text(encoding="utf-8", errors="replace")
     lines = _note_lines(text, stamp.mentions.get(target, []))
+    # `ci.yml#*` asks for every change: no version is a harmless one there.
+    says = text if config.passes_action_versions(config.load(repo)) and not any(raw.endswith("#*") for raw, _ in stamp.mentions.get(target, [])) else None
     quals = binding.qualnames or ([target.split("#", 1)[1]] if "#" in target else [])
-    if "#" not in target and _by_key(path, stamp.mentions.get(target, []), config.load(git_repo)):
+    if "#" not in target and _by_key(path, stamp.mentions.get(target, []), config.load(repo)):
         quals = [q for q in quals if q]
     sx = lambda src, q: astdiff.symbol_source(src or "", q, path=path)
     out: list[Finding] = []
     if not quals or quals == [""]:  # whole-file anchor with nothing specific mentioned
-        out.append(_file_finding(target, path, was_src, now_src, lines, base))
+        out.append(_file_finding(target, path, was_src, now_src, lines, base, says))
         return out
     top = target.split("#", 1)[1] if "#" in target else path.rsplit("/", 1)[-1]
     for q in quals:
         if not q:  # the note names the whole file (a small module): any change in it is the note's concern
             if was_src is None or was_src != now_src:
-                out.append(_file_finding(target, path, was_src, now_src, lines, base))
+                out.append(_file_finding(target, path, was_src, now_src, lines, base, says))
             continue
         member_same = bool(binding.members.get(q)) and astdiff.member_matches(binding.members[q], now_src, q, path=path)
         if member_same:

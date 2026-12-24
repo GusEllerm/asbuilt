@@ -27,6 +27,14 @@ def paths(repo: str | Path, *args: str) -> list[str]:
     return [x for x in p.stdout.decode("utf-8", "surrogateescape").split("\0") if x]
 
 
+def grep(repo: str | Path, *args: str) -> list[str]:
+    """The files that `git grep` finds something in (`<ref>:<path>` when it looks in a commit)."""
+    p = subprocess.run(["git", "-C", str(repo), "grep", "--no-color", "-lz", *args], capture_output=True, timeout=120)
+    if p.returncode > 1:  # 1: nothing found
+        raise GitError(f"git grep {' '.join(args)}: {p.stderr.decode(errors='replace').strip()}")
+    return [x for x in p.stdout.decode("utf-8", "surrogateescape").split("\0") if x]
+
+
 def unstaged_files(repo: str | Path) -> list[str]:
     """Files whose text here is not what is staged, so not what a commit would contain."""
     return paths(repo, "diff", "--name-only", "--no-renames")
@@ -38,7 +46,8 @@ def head(repo: str | Path) -> str:
 
 def blob_at(repo: str | Path, ref: str, path: str) -> str | None:
     """File contents at `ref`, or None if it doesn't exist there."""
-    p = subprocess.run(["git", "-C", str(repo), "show", f"{ref}:{path}"], capture_output=True, text=True,
+    # Not `git show`: it takes a missing file with a `[` in its path for a pattern that matched nothing, and succeeds.
+    p = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"{ref}:{path}"], capture_output=True, text=True,
                        errors="replace", timeout=60)  # a bound file may be binary (an image)
     return p.stdout if p.returncode == 0 else None
 
@@ -125,9 +134,21 @@ def lock_block(doc: str, target: str, sig: str) -> str:
     return f'doc = "{doc}"\ntarget = "{target}"\nsig = "{sig}"'
 
 
+def last_written(repo: str | Path, path: str) -> str:
+    """The commit that last changed what a file says: not one that only renamed it."""
+    at = "HEAD"
+    while commit := run(repo, "rev-list", "-1", at, "--", path).strip():
+        renames = paths(repo, "diff-tree", "-r", "-M100%", "--diff-filter=R", "--name-status", "--no-commit-id", commit)
+        was = next((old for _, old, new in zip(renames[::3], renames[1::3], renames[2::3]) if new == path), None)
+        if was is None:
+            return commit
+        path, at = was, f"{commit}^"
+    return at
+
+
 def blob_bytes(repo: str | Path, ref: str, path: str) -> bytes | None:
     """`blob_at`, exactly as stored."""
-    p = subprocess.run(["git", "-C", str(repo), "show", f"{ref}:{path}"], capture_output=True, timeout=60)
+    p = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"{ref}:{path}"], capture_output=True, timeout=60)
     return p.stdout if p.returncode == 0 else None
 
 

@@ -24,8 +24,7 @@ def main() -> int:
         hits = sorted(set(re.findall(re.escape(vault_rel) + r"/[^\s\"']+\.md", text)))
         if not hits:
             return 0
-        log = names.folder(repo / vault_rel) / "cache" / "bypass.jsonl"
-        log.parent.mkdir(parents=True, exist_ok=True)
+        log = names.cache(repo / vault_rel) / "bypass.jsonl"
         with log.open("a") as f:
             f.write(json.dumps({"ts": int(time.time()), "session": data.get("session_id"), "tool": tool, "paths": hits}) + "\n")
         return 0
