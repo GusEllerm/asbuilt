@@ -9,20 +9,21 @@ Fixes from moving eleven projects off livedocs.
 
 **Fewer needless questions**
 
-- A workflow that only uses other versions of the same actions no longer asks about the notes that name it, so a
-  Dependabot pull request that updates actions passes `asbuilt verify`. It still asks about a note that speaks of those
-  versions ("stay below v5", "setup-uv is pinned") or that binds the whole file as `ci.yml#*`, and it says which versions it
-  let through. The job needs `fetch-depth: 0`, as in the guide.
-- `rebind` leaves a plain word (`kind`, `check`) alone if it became the name of some code only after the note was written.
-  0.5.0 bound such words to unrelated code, and moved some that were bound rightly. **If you ran `rebind` with 0.5.0, run it
-  again:** it takes those back. `asbuilt coverage` lists the words, with what to write if the note means that code, and
-  editing the note binds them, as before.
+- A new setting for repositories where a bot updates actions. With `"action_versions": "pass"`, a workflow that only uses other
+  versions of the same actions doesn't ask about the notes that name it, unless a note writes one of those versions out
+  (`v5`) or names the whole file as `ci.yml#*`. `verify` says what it let through. The job needs `fetch-depth: 0`, as in the
+  guide. Without the setting it asks, as before, and `asbuilt check` says that only the versions changed.
+- `rebind` no longer gives a plain word (`kind`, `flush`) to code that was written after the note. 0.5.0 bound such words to
+  unrelated code, and moved some of them away from the code they were about. **If you ran `rebind` with 0.5.0, run it again:**
+  it undoes both. `asbuilt coverage` lists the words that only newer code has, with what to write if the note means that
+  code. Editing the note binds them, as before.
 
 **Reasons that are right**
 
 - A path that stops being checked because its file grew past 600 lines, or because the settings leave it out, is no longer
   called "gone".
 - `rebind` says what nothing checks any more, and why. Until now it dropped those without a word.
+- `ack` without a note no longer says that every note is reconciled when some were never stamped.
 - `verify` says why each note is `unknown`, and names the changed notes that nobody has to look at.
 - `compact` names the notes that are gone and whose stamps it drops, and refuses a sparse checkout, where notes that are only
   left out looked gone.
@@ -40,7 +41,8 @@ Fixes from moving eleven projects off livedocs.
 - After a pull or a merge that brings the move, the cache in the old folder follows by itself. The cache is never committed,
   also not on a branch from before the move.
 
-For scripts that read `--json`: findings have a new kind, `action-versions`, and `coverage` has a new key, `later`.
+For scripts that read `--json`: with that setting, findings can have a new kind, `action-versions`, and `coverage` has a new
+key, `later`.
 
 ## 0.5.0
 

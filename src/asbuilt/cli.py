@@ -101,11 +101,6 @@ def _stamp_all(args: argparse.Namespace) -> int:
     return 0
 
 
-def _never_stamped(notes: list[str]) -> str:
-    return (f"{len(notes)} note{'s were' if len(notes) > 1 else ' was'} committed without the gate, so nothing checks "
-            f"{'them' if len(notes) > 1 else 'it'} yet: `asbuilt stamp --all` binds {'them' if len(notes) > 1 else 'it'}")
-
-
 def cmd_ack(args: argparse.Namespace) -> int:
     from . import ack, affected as af, drift_io, stamp as stp, stamps as st
     try:
@@ -445,7 +440,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             print(f"  not checked yet: code that {len(late)} note{'s' if len(late) > 1 else ''} already named is here now, as after a merge. "
                   "`asbuilt ack` binds it: " + arrivals.line(late))
         if never := stp.unchecked(args.repo, args.vault):
-            print(f"  {_never_stamped(never)}: {', '.join(never[:12])}" + (f" and {len(never) - 12} more" if len(never) > 12 else ""))
+            print(f"  {stp.never_stamped(never)}: {', '.join(never[:12])}" + (f" and {len(never) - 12} more" if len(never) > 12 else ""))
         if bad:
             print("Code that these notes name changed, and nobody has said whether they are still right. Read each one next to its code, "
                   "then edit it, or run `asbuilt ack`.")
@@ -511,7 +506,7 @@ def cmd_install(args: argparse.Namespace) -> int:
         if p.stat().st_size > 1_000_000:
             print(f"{p.relative_to(repo)} is {p.stat().st_size / 1e6:.0f} MB, mostly superseded stamps: `asbuilt compact` drops them.")
     if never := stp.unchecked(repo, args.vault):
-        print(_never_stamped(never) + ". Then commit.")
+        print(stp.never_stamped(never) + ". Then commit.")
     from . import config
     if config.load(repo).get("gate") == "branch":
         print("\"gate\": \"branch\" lets commits on a branch through with notes left to reconcile, so CI has to stop the merge: "

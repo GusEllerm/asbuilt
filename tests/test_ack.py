@@ -86,6 +86,16 @@ def test_without_notes_it_acks_the_harmless_and_lists_the_rest(repo, capsys):
     assert cli.main(["ack"]) == 0 and "every note is reconciled" in capsys.readouterr().out
 
 
+def test_a_note_that_was_never_stamped_is_not_called_reconciled(repo, capsys):
+    (repo / V / "New.md").write_text("# New\n\n`foo()`\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "past the gate", "--no-verify")
+    capsys.readouterr()
+    assert cli.main(["ack"]) == 0
+    out = capsys.readouterr().out
+    assert "1 note was committed without the gate" in out and "`asbuilt stamp --all`" in out and "every note" not in out
+
+
 # --- once per branch
 
 @pytest.fixture

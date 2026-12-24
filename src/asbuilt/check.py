@@ -392,9 +392,10 @@ MECHANICAL_KINDS = frozenset({astdiff.UNCHANGED, astdiff.COMMENT_ONLY, "moved", 
 
 def _file_finding(target, path, was_src, now_src, lines, base, text=None) -> Finding:
     """A whole-file anchor's finding: comment/format-only across the whole TS module is benign, and so are other
-    versions of the actions in a workflow, going by the note's `text`."""
-    if text is not None and was_src is not None and now_src is not None and (versions := workflows.only_versions(path, was_src, now_src, text)):
-        return Finding(target, path, "", ACTION_VERSIONS, None, None, lines, base, f"only the versions of actions: {versions}")
+    versions of the actions in a workflow, if the project lets those through: then `text` is the note's."""
+    if was_src is not None and now_src is not None and (versions := workflows.only_versions(path, was_src, now_src)):
+        passes = text is not None and not workflows.writes_one(text, path, was_src, now_src)
+        return Finding(target, path, "", ACTION_VERSIONS if passes else "file", None, None, lines, base, f"only the versions of actions: {versions}")
     if ts.is_ts(path) and was_src is not None and now_src is not None:
         a, b = ts.file_hash(path, was_src), ts.file_hash(path, now_src)
         if a is not None and a == b:
@@ -437,7 +438,7 @@ def let_through(rs: list[Report]) -> list[str]:
     same = [n for n, v in versions.items() if not v]
     out = [f"nothing they say changed: {', '.join(same)}"] if same else []
     for v in dict.fromkeys(filter(None, versions.values())):
-        out.append(f"only the versions of a workflow's actions changed ({v}), and they don't speak of versions: "
+        out.append(f"only the versions of a workflow's actions changed ({v}), which `action_versions` in config.json lets through: "
                    + ", ".join(n for n, w in versions.items() if w == v))
     return out
 
@@ -479,7 +480,7 @@ def _findings_for(repo: Path, doc: str, target: str, binding: st.Binding, text: 
         now_src = (repo / path).read_text(encoding="utf-8", errors="replace")
     lines = _note_lines(text, stamp.mentions.get(target, []))
     # `ci.yml#*` asks for every change: no version is a harmless one there.
-    says = None if any(raw.endswith("#*") for raw, _ in stamp.mentions.get(target, [])) else text
+    says = text if config.passes_action_versions(config.load(git_repo)) and not any(raw.endswith("#*") for raw, _ in stamp.mentions.get(target, [])) else None
     quals = binding.qualnames or ([target.split("#", 1)[1]] if "#" in target else [])
     if "#" not in target and _by_key(path, stamp.mentions.get(target, []), config.load(git_repo)):
         quals = [q for q in quals if q]

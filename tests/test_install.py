@@ -412,6 +412,20 @@ exec "$repo_hooks"/pre-commit "$@"
     assert "its pre-commit hook runs the one in .githooks/, and that runs asbuilt" in log and "NOT ACTIVE" not in log
 
 
+@pytest.mark.parametrize("theirs, ours", [
+    ("# we took over core.hooksPath on install\nmake lint\n", ""),
+    ('exec "$(git config --get-all core.hooksPath | head -n 1)"/pre-commit\n', "#!/bin/sh\nmake lint\n"),
+])
+def test_a_hook_that_only_looks_as_if_it_hands_over_is_not_active(project, theirs, ours):
+    _hook_file(project / ".git/theirs/pre-commit", "#!/bin/sh\n" + theirs)
+    if ours:
+        _hook_file(project / ".githooks/pre-commit", ours)
+    for folder in (".githooks", ".git/theirs"):
+        subprocess.run(["git", "-C", str(project), "config", "--add", "core.hooksPath", folder], check=True)
+    log = "\n".join(_init(project).log)
+    assert "NOT ACTIVE" in log and "that runs asbuilt" not in log
+
+
 def test_a_hook_that_runs_the_gate_from_gits_own_folder_is_active(project):
     _hook_file(project / ".git/hooks/pre-commit", f"#!/bin/sh\n{githook.HOOK_LINE}\nmake lint\n")
     log = "\n".join(_init(project).log)

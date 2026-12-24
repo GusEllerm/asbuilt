@@ -649,12 +649,18 @@ def note_language(idx: SymbolIndex, hints: list[str], first_pass: list[Resolutio
 
 
 def resolve_note(note_path: str, note_text: str, idx: SymbolIndex, ms: list[Mention],
-                 before: dict[str, dict[str, set[str]]] | None = None, *, keep: int = 0, was_text: str | None = None) -> list[Resolution]:
+                 before: dict[str, dict[str, set[str]]] | None = None, *, keep: int = 0, was_text: str | None = None,
+                 within: dict[str, list[str]] | None = None) -> list[Resolution]:
     """`before`: what each mention meant when the note was last stamped (`Stamp.meant()`). `keep`: a mention
     still means that, as long as the code is there, if it was in at most so many files. `was_text`: the note
-    before the edit that is being stamped; what the edit says about where a name is comes first."""
+    before the edit that is being stamped; what the edit says about where a name is comes first. `within`:
+    mentions that can only mean something in these files."""
     before = _respelled(ms, before or {})
     rs = _resolve_note(note_path, note_text, idx, ms)
+    if within:
+        hints = module_hints(note_path, note_text)
+        rs = [resolve(r.mention, _FilesView(idx, dict.fromkeys(within[r.mention.raw])), hints)  # type: ignore[arg-type]
+              if r.mention.raw in within else r for r in rs]
     if keep:
         hints = module_hints(note_path, note_text)
         pointed = _pointed(note_path, note_text, was_text, idx, ms) if was_text is not None else {}

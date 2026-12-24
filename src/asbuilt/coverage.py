@@ -64,9 +64,9 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
         unresolved = [r for r in res if r.status == sy.UNRESOLVED]
         waiting, left = would - before.keys() if stamped else set(), {}
         if stamped:
-            later = stp.came_later(Path(git_repo or repo), f"{vault_rel}/{note}")
-            left = {r.mention.raw: sorted({f"{c.path}#{c.qualname}" for c in r.candidates}) for r in res if r.mention.raw not in before
-                    and not stp._names_code(r.mention) and stp.bindable(r, mode=mode, idx=idx, vault_rel=vault_rel) and later(r)}
+            loose = [r for r in res if r.mention.raw not in before and stp.bindable(r, mode=mode, idx=idx, vault_rel=vault_rel)]
+            later = stp.came_later(Path(git_repo or repo), f"{vault_rel}/{note}", text, loose)
+            left = {r.mention.raw: sorted({f"{c.path}#{c.qualname}" for c in r.candidates}) for r in loose if r.mention.raw in later}
         dangling = sorted({r.mention.raw for r in unresolved if stp._code_like(r.mention)})
         pending: dict[str, list[str]] = {}
         if idx_u is not None and unresolved:

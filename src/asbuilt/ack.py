@@ -135,8 +135,11 @@ def _benign(root: Path, repo: Path, vault_rel: str, idx) -> int:
     if late:
         print("bound and staged, because the code these notes already named is here now. Read whether they describe it as it was built: "
               + arrivals.line(late))
+    if never := stp.unstamped(repo, vault_rel):
+        print(stp.never_stamped(never))
     if not left:
-        print("every note is reconciled with the code")
+        if not never:
+            print("every note is reconciled with the code")
         return 0
     print(f"{len(left)} note{'s need' if len(left) > 1 else ' needs'} you (`asbuilt check <note>` shows what changed):")
     for line in af.summary_lines(left):
