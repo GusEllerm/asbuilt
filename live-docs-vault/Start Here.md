@@ -25,10 +25,10 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 - **What is new:** the stamps file stays small, hashes survive Python 3.15, the name asbuilt with every old name still read, config files bind by key, ambiguous names ask, code that arrives late binds, `asbuilt ack`, `"gate": "branch"`, `asbuilt brief`, claims that expire (*until* and a name), `asbuilt stamp --all`, a new README and guide. How each was built: [[Decision Log#Where the proposals stand (agent summary, 2026-10-23)]].
 - **Ten adopters are moved and pushed** (D28 to D32; two of them have no remote). The eleventh, a private service, gets a pull request that its owners merge.
 - **0.5.1 is finished and not released:** fixes for what the moves turned up, on the local branch `fix/0.5.1`. Merging and releasing it is the user's step (D33). What it holds, and the steps after it: [[2026-12-23 Moving the Rest and 0.5.1]].
-- **Next is 0.6.0, a consolidation of the code** by the user's blueprint (D33): stages 1 to 3 first, on stacked local branches.
+- **Stages 1 to 3 of 0.6.0, a consolidation of the code, are built** by the user's blueprint (D33), as three stacked local branches on top of `fix/0.5.1`: `consolidation/stage-1-tooling-tests`, `consolidation/stage-2-prune-eval` and `consolidation/stage-3-config-langs`. They wait for the user's review; stage 4 isn't started. What each holds: [[2026-12-24 Consolidation, Stages 1 to 3]].
 - **Open for the user:** [[Decision Log#Open for the user (2026-12-24)]].
 - **Known stale notes in adopters:** ten in Baesian, which `verify` names. Its CI doesn't run `verify`.
-- **Note for agents:** develop in a worktree or on a branch here; the user's global tool is the PyPI release (D20), so neither reaches other projects' gates.
+- **Note for agents:** develop in a worktree or on a branch here; the user's global tool is the PyPI release (D20), so neither reaches other projects' gates. While you work: `uv run pytest -m unit` (seconds), `uv run ruff check src tests eval`, `uv run mypy src`; before you hand over, `uv run pytest -n auto`.
 - **Candidate next steps:** step 5 of the [[Roadmap]] (P50–P52); report drift's gaps upstream (no symbols in `.tsx` with JSX or in `.mjs`, comment-sensitive fingerprints, files over 1 MB, percent-encoded links, file fingerprints blind to lines inside module-level strings); a testbench written by someone else (all so far were built by the user's agents).
 
 *Update this section at the end of every session, and move what is finished to the next one or to a session log.*
@@ -66,6 +66,7 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 - **Adopter study, roadmap and name (2026-12-22):** eleven projects use the tool ([[Adopter Study 2026-12]]); the user chose the name asbuilt (D24) and accepted the [[Roadmap]] (D25). See [[2026-12-22 Adopter Study and Roadmap]].
 - **Steps 1–4 built (2026-12-23).** See [[2026-12-23 Building the Roadmap]].
 - **Every adopter moved to asbuilt, and 0.5.1 (2026-12-23).** See [[2026-12-23 Moving the Rest and 0.5.1]].
+- **Consolidation for 0.6.0, stages 1 to 3 (2026-12-24).** See [[2026-12-24 Consolidation, Stages 1 to 3]].
 
 ## Reading order for a fresh agent
 
@@ -106,6 +107,7 @@ Quick triage without opening every note: `grep -rh --include='*.md' '^summary:' 
   - [[Obsidian Platform Constraints]]: what Obsidian can and can't do here.
 - **Decisions:** [[Decision Log]]
 - **Sessions** (newest first):
+  - [[2026-12-24 Consolidation, Stages 1 to 3]]
   - [[2026-12-23 Moving the Rest and 0.5.1]]
   - [[2026-12-23 Building the Roadmap]]
   - [[2026-12-22 Adopter Study and Roadmap]]

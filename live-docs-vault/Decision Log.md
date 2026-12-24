@@ -197,7 +197,7 @@ Made by agents under D25, within the roadmap. The user can overrule any of them.
 
 ## Open for the user (2026-12-24)
 
-1. **The merge and release of 0.5.1** (D33), and the private service's pull request. (The other moves are done and pushed: D32.) Steps in [[2026-12-23 Moving the Rest and 0.5.1]].
+1. **The merge and release of 0.5.1** (D33), and the private service's pull request. (The other moves are done and pushed: D32.) Steps in [[2026-12-23 Moving the Rest and 0.5.1]]. Then the review of the three consolidation branches: [[2026-12-24 Consolidation, Stages 1 to 3]].
 2. **Should `"gate": "branch"` be the default,** or recommended for projects that merge through pull requests? 65% of hand acks repeat a note acked the same day. The agent kept every commit as the default, because without a required CI job the branch mode checks nothing.
 3. **Should `init` add a Claude Code SessionStart hook that runs `brief`?** Now `AGENTS.md` asks the agent to run it.
 4. **Should this vault be gated by its own tool?** It isn't stamped today.
