@@ -140,9 +140,9 @@ def left_out(repo: str | Path) -> Callable[[str], str | None]:
     return why
 
 
-def code_roots(repo: str | Path) -> tuple[str, ...] | None:
+def code_roots(repo: str | Path, cfg: config.Config | None = None) -> tuple[str, ...] | None:
     """Explicit code roots from .asbuilt/config.json (`code_roots`), else None = discover."""
-    return tuple(r.rstrip("/") + "/" for r in config.load(repo).code_roots) or None
+    return tuple(r.rstrip("/") + "/" for r in (cfg or config.load(repo)).code_roots) or None
 
 
 def index(repo: str | Path, ref: str = "HEAD", roots: tuple[str, ...] | None = None, *,

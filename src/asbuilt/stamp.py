@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import astdiff, config, drift_io, gitx, langs, mentions as mn, names, stamps as st, symbols as sy
+from .workspace import RecordStore, Workspace
 
 
 class StampError(RuntimeError):
@@ -43,11 +44,6 @@ def _dangling(ms: list[mn.Mention], unresolved: set[str], previous: st.Stamp | N
         if m.raw in previously_resolved or _code_like(m):
             out.add(m.raw)
     return sorted(out)
-
-
-def path_anchor_mode(repo: str | Path, file_anchors: bool = False) -> str | int:
-    """`Config.whole_files`, or as if the setting were "file"."""
-    return "file" if file_anchors else config.load(repo).whole_files
 
 
 def binds(r: sy.Resolution, c: langs.Symbol, file_anchors: bool = False, *, mode: str | int = config.PATH_ANCHOR_MAX_LINES,
@@ -113,48 +109,12 @@ def find_note(repo: str | Path, vault_rel: str, arg: str) -> str:
     raise StampError(f"no note called {arg!r} in {vault_rel}/")
 
 
-def forget(repo: str | Path, vault_rel: str, note: str) -> None:
-    """Drop a deleted (or renamed) note's stamps and bindings."""
-    repo = Path(repo)
-    doc = f"{vault_rel}/{note}" if vault_rel else note
-    with st.writing(repo / vault_rel):
-        for d, t in drift_io.lock(repo):
-            if d == doc:
-                drift_io.unlink(repo, d, t)
-        st.forget(repo / vault_rel, note)
-
-
-def renamed(repo: str | Path, vault_rel: str, old: str, new: str) -> None:
-    """Give a renamed note its records under its new name. A rename vouches for nothing: stamped as a new
-    note, one whose code had changed came out verified."""
-    repo = Path(repo)
-    vault = repo / vault_rel
-    line = lambda note: f'doc = "{vault_rel}/{note}"\n'
-    with st.writing(vault):
-        lock = repo / "drift.lock"
-        if lock.exists():
-            lock.write_text(lock.read_text(encoding="utf-8").replace(line(old), line(new)), encoding="utf-8")
-        st.rename(vault, old, new)
-
-
 def compact(repo: str | Path, vault_rel: str) -> tuple[int, int]:
     """Drop superseded stamps, and the stamps and bindings of notes that are gone."""
-    repo = Path(repo)
-    whole(repo)
-    vault, prefix = repo / vault_rel, f"{vault_rel}/"
-    for note in sorted({d[len(prefix):] for d, _ in drift_io.lock(repo) if d.startswith(prefix)}):
-        if not (vault / note).exists():
-            for d, t in drift_io.lock(repo):
-                if d == prefix + note:
-                    drift_io.unlink(repo, d, t)
     from .check import Now
-    out = st.compact(vault, drift_io.lock(repo), vault_rel, Now(repo))
-    kept = st.load(vault)
-    for d, t in drift_io.lock(repo):  # versions before 0.1.3 left bindings to code a note no longer names
-        s = kept.latest(d[len(prefix):]) if d.startswith(prefix) else None
-        if s and t not in s.bindings and s.note_hash == st.note_hash((repo / d).read_text(encoding="utf-8")):
-            drift_io.unlink(repo, d, t)
-    return out
+    whole(repo)
+    records = RecordStore.at(repo, vault_rel)
+    return records.compact(Now(records.ws))
 
 
 def _says_the_same(a: st.Stamp, b: st.Stamp, *, to_the_letter: bool = False) -> bool:
@@ -166,15 +126,15 @@ def _says_the_same(a: st.Stamp, b: st.Stamp, *, to_the_letter: bool = False) -> 
     return says(a) == says(b)
 
 
-def _previous(repo: Path, vault_rel: str, note: str, text_hash: str) -> st.Stamp | None:
+def _previous(records: RecordStore, note: str, text_hash: str) -> st.Stamp | None:
     """What this note was last checked as: the newest stamp of this text, else the newest of all, and after a
     merge what the branches' stamps say together."""
     from .check import Now
-    stamps = st.load(repo / vault_rel).for_note(note)
+    stamps = records.stamps.for_note(note)
     if len(stamps) < 2:
         return st.latest(stamps)
-    doc = f"{vault_rel}/{note}" if vault_rel else note
-    return st.vouched(stamps, text_hash, drift_io.lock(repo), doc, Now(repo))[0]
+    said = records.vouched(note, text_hash, Now(records.ws))
+    return said and said[0]
 
 
 def _refuse(previous: st.Stamp | None, current: str, verdict: str | None, reason: str) -> None:
@@ -191,17 +151,19 @@ def _refuse(previous: st.Stamp | None, current: str, verdict: str | None, reason
 
 def stamp(repo: str | Path, vault_rel: str, note: str, *, by: str, verdict: str | None = None,
           reason: str = "", file_anchors: bool = False, idx: sy.SymbolIndex | None = None,
-          only_if_changed: bool = False, rules: bool = False, git_repo: str | Path | None = None) -> StampResult:
+          only_if_changed: bool = False, rules: bool = False, records: RecordStore | None = None) -> StampResult:
     """`rules`: bind by the current rules, even where the note's last stamp has it otherwise (`rebind`).
-    `git_repo`: the repository, when `repo` is a copy of what is staged."""
-    repo = Path(repo)
-    text = (repo / vault_rel / note).read_text(encoding="utf-8")
-    if not config.is_snapshot(repo, note, text):
+    `records`: those of this tree, from whoever stamps more than one note or in a copy of what is staged."""
+    records = records or RecordStore.at(repo, vault_rel)
+    ws = records.ws
+    text = (ws.vault / note).read_text(encoding="utf-8")
+    if not ws.is_snapshot(note, text):
         current = st.note_hash(text)
-        _refuse(_previous(repo, vault_rel, note, current), current, verdict, reason)
-        idx = idx or sy.index(repo, "WORKTREE")  # the slow part: before the lock, so parallel acks share it
-    with st.writing(repo / vault_rel):
-        return _stamp(repo, vault_rel, note, by, verdict, reason, file_anchors, idx, only_if_changed, rules, Path(git_repo or repo))
+        with records.writing():  # drift writes drift.lock in place: read while another command stamps, it can be half a file
+            _refuse(_previous(records, note, current), current, verdict, reason)
+        idx = idx or sy.index(ws.files_root, "WORKTREE")  # the slow part: before the lock, so that others get theirs
+    with records.all_or_nothing():
+        return _stamp(records, note, by, verdict, reason, file_anchors, idx, only_if_changed, rules)
 
 
 @dataclass
@@ -223,13 +185,13 @@ class Plan:
         return {raw for raws in self.raws.values() for raw, _line in raws}
 
 
-def vouch(repo: Path, vault_rel: str, note: str, *, by: str, reason: str, idx: sy.SymbolIndex, only_if_changed: bool = False,
-          git_repo: Path | None = None) -> StampResult:
+def vouch(records: RecordStore, note: str, *, by: str, reason: str, idx: sy.SymbolIndex, only_if_changed: bool = False) -> StampResult:
     """An ack, or the first stamp of this text: whoever says a note is right shouldn't have to know which."""
-    text_hash = st.note_hash((repo / vault_rel / note).read_text(encoding="utf-8"))
-    known = any(s.note_hash == text_hash for s in st.load(repo / vault_rel).for_note(note))
-    return stamp(repo, vault_rel, note, by=by, verdict=st.ACK if known else None, reason=reason, idx=idx,
-                 only_if_changed=only_if_changed, git_repo=git_repo)
+    ws = records.ws
+    text_hash = st.note_hash((ws.vault / note).read_text(encoding="utf-8"))
+    known = any(s.note_hash == text_hash for s in records.stamps.for_note(note))
+    return stamp(ws.files_root, ws.vault_rel, note, by=by, verdict=st.ACK if known else None, reason=reason, idx=idx,
+                 only_if_changed=only_if_changed, records=records)
 
 
 def _names_code(m: mn.Mention) -> bool:
@@ -342,15 +304,15 @@ def _why_lost(repo: Path, m: mn.Mention, files: dict[str, set[str]], idx: sy.Sym
     return ": a path to such a file binds nothing"
 
 
-def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stamp | None, *, vault_rel: str | None = None,
-         file_anchors: bool = False, ack: bool = False, rules: bool = False, git_repo: Path | None = None) -> Plan:
+def plan(ws: Workspace, note: str, text: str, idx: sy.SymbolIndex, previous: st.Stamp | None, *, file_anchors: bool = False,
+         ack: bool = False, rules: bool = False) -> Plan:
     """What `text` binds, given what the note bound before. A mention that meant code in one file still means
     that code: another file or function that has the name by now is not what it was about. In an `ack` the
     whole text is the one that was stamped, so whatever it bound stays bound where the code still is; a
     comment-only commit must not drop a binding because a rule changed. `rules`: bind by the rules alone."""
     from . import check as ck
-    git_repo = git_repo or repo
-    mode = path_anchor_mode(repo, file_anchors)
+    repo, git_repo, vault_rel, doc = ws.files_root, ws.git_root, ws.vault_rel, ws.doc(note)
+    mode = "file" if file_anchors else ws.config.whole_files
     ms = mn.mentions(text)
     awaited = mn.awaited(text)
     before = previous.meant() if previous else {}
@@ -427,28 +389,34 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     return out
 
 
-def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, reason: str, file_anchors: bool,
-           idx: sy.SymbolIndex | None, only_if_changed: bool, rules: bool, git_repo: Path) -> StampResult:
-    vault = repo / vault_rel
-    doc = f"{vault_rel}/{note}" if vault_rel else note
-    text = (vault / note).read_text(encoding="utf-8")
+def _unbind(records: RecordStore, note: str, targets: list[str]) -> None:
+    """A binding that drift can't drop stays. But a drift that wasn't there or didn't get to an answer stops the stamp, as when it binds."""
+    for t in targets:
+        try:
+            records.unlink(note, t)
+        except (drift_io.DriftMissing, drift_io.DriftStopped):
+            raise
+        except drift_io.DriftError:
+            pass
+
+
+def _stamp(records: RecordStore, note: str, by: str, verdict: str | None, reason: str, file_anchors: bool,
+           idx: sy.SymbolIndex | None, only_if_changed: bool, rules: bool) -> StampResult:
+    ws = records.ws
+    repo = ws.files_root
+    text = (ws.vault / note).read_text(encoding="utf-8")
     current = st.note_hash(text)
-    previous = _previous(repo, vault_rel, note, current)
+    previous = _previous(records, note, current)
 
     if verdict is None:
         verdict = st.INITIAL if previous is None else st.UPDATE
-    if config.is_snapshot(repo, note, text):
+    if ws.is_snapshot(note, text):
         # Snapshot notes bind nothing: drop any bindings an earlier stamp made and record the fact.
         # Declaring a snapshot is always a valid re-stamp, so this precedes the update/ack rules.
-        for (d, t), _sig in drift_io.lock(repo).items():
-            if d == doc:
-                try:
-                    drift_io.unlink(repo, d, t)
-                except drift_io.DriftError:
-                    pass
+        _unbind(records, note, records.targets(note))
         s = st.Stamp(note=note, note_hash=current, bindings={}, mentions={}, unresolved=[],
                      stamped=st.now_iso(), by=by, verdict=verdict, reason=reason or "snapshot", snapshot=True)
-        st.put(vault, s)
+        records.put(s)
         return StampResult(s, 0, [])
     _refuse(previous, current, verdict, reason)
     if previous is not None and previous.reason == st.FOUND and verdict == st.ACK and (rules or by in st.MECHANICAL):
@@ -456,16 +424,16 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
 
     # A dated record binds nothing, so acking a note that was one binds it for the first time.
     ack = verdict == st.ACK and not rules and not (previous and previous.snapshot)
-    p = plan(repo, doc, text, idx or sy.index(repo, "WORKTREE"), previous, vault_rel=vault_rel, file_anchors=file_anchors, ack=ack, rules=rules, git_repo=git_repo)
+    p = plan(ws, note, text, idx or sy.index(repo, "WORKTREE"), previous, file_anchors=file_anchors, ack=ack, rules=rules)
     quals, raws = p.quals, p.raws
     sigs: dict[str, str] = {}
     failed: list[str] = []
     fallback: list[str] = []
     for target in sorted(quals.keys() | raws.keys()):
         try:
-            sigs[target] = drift_io.link(repo, doc, target)
-        except drift_io.DriftMissing:
-            raise  # nothing can bind: never record a silently unbound stamp
+            sigs[target] = records.link(note, target)
+        except (drift_io.DriftMissing, drift_io.DriftStopped):
+            raise  # it says nothing about this target: never record a stamp that is unbound because of that
         except drift_io.DriftError as e:
             path = target.split("#", 1)[0]
             if target in p.carried:
@@ -483,8 +451,8 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
             failed.append(f"{target}: {e}")
     for path in sorted(set(fallback) - sigs.keys()):
         try:
-            sigs[path] = drift_io.link(repo, doc, path)
-        except drift_io.DriftMissing:
+            sigs[path] = records.link(note, path)
+        except (drift_io.DriftMissing, drift_io.DriftStopped):
             raise
         except drift_io.DriftError as e:
             failed.append(f"{path}: {e}")
@@ -510,12 +478,7 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
     # The lock holds what the note mentions now: drop bindings to code it no longer names (an edit
     # removed the mention, or a rule changed what binds). Orphans cost drift time and list the note
     # in `affected` for changes it doesn't depend on.
-    for (d, t), _sig in drift_io.lock(repo).items():
-        if d == doc and t not in bindings:
-            try:
-                drift_io.unlink(repo, d, t)
-            except drift_io.DriftError:
-                pass
+    _unbind(records, note, [t for t in records.targets(note) if t not in bindings])
 
     s = st.Stamp(note=note, note_hash=current, bindings=bindings, mentions={t: raws[t] for t in bindings},
                  unresolved=p.unresolved, stamped=st.now_iso(), by=by, verdict=verdict, reason=reason,
@@ -523,9 +486,9 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
     first_look = previous is not None and previous.reason == st.FOUND != reason
     if only_if_changed and previous is not None and _says_the_same(previous, s, to_the_letter=rules) and not first_look:
         return StampResult(previous, len(bindings), failed, True, p.ambiguous, left=p.left)
-    for old in st.former_names(vault, note):
-        forget(repo, vault_rel, old)
-    st.put(vault, s)
+    for old in records.former_names(note):
+        records.forget(old)
+    records.put(s)
     told = set(previous.ambiguous) if previous else set()  # said once, when it was written; coverage keeps listing it
     return StampResult(s, len(bindings), failed, False, p.ambiguous, [r for r in p.ambiguous if r.mention.raw not in told], p.lost,
                        _turned(previous, s, p), p.left)
@@ -611,20 +574,20 @@ def never_stamped(notes: list[str]) -> str:
             f"`asbuilt stamp --all` binds {'them' if many else 'it'}")
 
 
-def unstamped(repo: str | Path, vault_rel: str) -> list[str]:
+def unstamped(repo: str | Path, vault_rel: str, records: RecordStore | None = None) -> list[str]:
     """Committed notes that nothing was ever recorded for: they were there before asbuilt, or came in past the
     gate. A commit stamps the notes it adds or edits, so no commit gets to these, and until 0.5 an existing
     vault was checked only as far as people happened to edit it. A note with an edit in progress is left
     out: the commit that contains the edit stamps it."""
-    repo = Path(repo)
     if not gitx.has_head(repo):
         return []
-    prefix = f"{vault_rel}/"
-    known = {*st.load(repo / vault_rel).notes(), *(d[len(prefix):] for d, _ in drift_io.lock(repo) if d.startswith(prefix))}
+    records = records or RecordStore.at(repo, vault_rel)
+    ws, prefix = records.ws, f"{vault_rel}/"
+    known = {*records.stamps.notes(), *records.bound_notes()}
     editing = set(gitx.changed_files(repo))
     notes = [p[len(prefix):] for p in gitx.paths(repo, "ls-files", "--", prefix) if p.endswith(".md") and p not in editing]
-    return sorted(n for n in notes if n not in known and not names.in_hidden(n) and (repo / vault_rel / n).is_file()
-                  and not config.is_snapshot(repo, n, (repo / vault_rel / n).read_text(encoding="utf-8", errors="replace")))
+    return sorted(n for n in notes if n not in known and not names.in_hidden(n) and (ws.vault / n).is_file()
+                  and not ws.is_snapshot(n, (ws.vault / n).read_text(encoding="utf-8", errors="replace")))
 
 
 def unchecked(repo: str | Path, vault_rel: str) -> list[str]:
@@ -636,14 +599,14 @@ def unchecked(repo: str | Path, vault_rel: str) -> list[str]:
 def stamp_all(repo: str | Path, vault_rel: str, *, by: str = "human") -> list[StampResult]:
     """Bind every unstamped note to the code it names, as both are now. That says nothing about whether the note
     is right, and the stamp records so: from here on, a change to that code asks about it."""
-    repo = Path(repo)
-    notes = unstamped(repo, vault_rel)
-    if not notes:
-        return []
-    whole(repo)
-    idx = sy.index(repo, "WORKTREE")
-    with st.writing(repo / vault_rel):
-        return [stamp(repo, vault_rel, n, by=by, reason=st.FOUND, idx=idx) for n in notes]
+    records = RecordStore.at(repo, vault_rel)
+    with records.writing():  # from the list on: a note that another command stamps meanwhile would stop this one halfway
+        notes = unstamped(repo, vault_rel, records)
+        if not notes:
+            return []
+        whole(repo)
+        idx = sy.index(repo, "WORKTREE")
+        return [stamp(repo, vault_rel, n, by=by, reason=st.FOUND, idx=idx, records=records) for n in notes]
 
 
 class Rebound(NamedTuple):
@@ -666,22 +629,27 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
     as verified. A note that already binds what it would bind gets no new stamp (1,027 of one adopter's
     1,043 rebind stamps said nothing new), unless its hashes are of an older scheme, which can miss a second
     definition that a merge brings."""
-    from . import affected as af, check as ck
-    repo = Path(repo)
-    vault = repo / vault_rel
+    records = RecordStore.at(repo, vault_rel)
     whole(repo)
-    reports = {r.note: r for r in af.verify(repo, vault_rel)}
+    with records.writing():  # what the check says of a note has to hold until the note is stamped
+        return _rebind(records, reason, by)
+
+
+def _rebind(records: RecordStore, reason: str, by: str) -> Rebound:
+    from . import affected as af, check as ck
+    repo, vault_rel, vault = records.ws.files_root, records.ws.vault_rel, records.ws.vault
+    reports = {r.note: r for r in af.verify(repo, vault_rel, records=records)}
     if any(x.startswith(ck.CHECKER_ERROR) for r in reports.values() for x in r.reasons):
         raise StampError("drift could not check the notes, so nothing says which of them are up to date")
     idx = sy.index(repo, "WORKTREE")
     out = Rebound([], [], [], 0, {}, [], {}, {}, [])
     committed = st.committed(repo, vault_rel)
-    for note in st.load(vault).notes():
+    for note in records.stamps.notes():
         p = vault / note
         if not p.exists():
             continue
         text_hash = st.note_hash(p.read_text(encoding="utf-8"))
-        latest = _previous(repo, vault_rel, note, text_hash)
+        latest = _previous(records, note, text_hash)
         if latest is None or latest.snapshot:
             continue
         if any(x.startswith("parse-error") for x in reports[note].reasons):
@@ -696,7 +664,7 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
         # An ack that isn't committed yet has its reason only in the stamp that this one takes the place of.
         mine = latest.reason and all((s.stamped, s.by, s.reason) != (latest.stamped, latest.by, latest.reason) for s in committed.for_note(note))
         r = stamp(repo, vault_rel, note, by=latest.by if mine else by, verdict=st.ACK, reason=latest.reason if mine else reason, idx=idx,
-                  only_if_changed=True, rules=True)
+                  only_if_changed=True, rules=True, records=records)
         if r.ambiguous:
             out.ambiguous[note] = len({x.mention.raw for x in r.ambiguous})
         if r.left:

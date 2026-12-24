@@ -14,6 +14,7 @@ user): additionalContext on Stop starts a new turn, so a failing hook would loop
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -24,7 +25,7 @@ import sys
 from itertools import takewhile
 from pathlib import Path
 
-from . import config, githook, gitx, names
+from . import config, githook, gitx, names, stamps as st
 from .githook import PRE_COMMIT  # noqa: F401  (part of this module's surface)
 from .writer import Writer
 
@@ -238,7 +239,7 @@ def _join_folders(repo: Path, vault_rel: str, w: Writer) -> bool:
             found = True
             if f == "stamps.jsonl":
                 lines = dict.fromkeys(l for text in (ours, theirs) for l in text.split("\n") if l.strip())
-                w.write(new, "\n".join(l + "\n" for l in lines))
+                w.write(new, "\n".join(l + "\n" for l in lines), record=True)
             elif f == "config.json" and config.parse(theirs, w.rel(old)) != config.parse(ours, w.rel(new)):
                 w.say(f"CHECK {w.rel(old)}: it says something else than {w.rel(new)}, which counts. Copy over what you need and delete it")
                 continue
@@ -250,12 +251,13 @@ def move_old_folders(repo: Path, vault_rel: str, w: Writer) -> None:
     """A project set up when the tool was called livedocs: move its two folders, or what is left in them, and
     name the files that still point into them. Nothing else has to change; the old command, notes and settings
     keep working."""
-    moved = _join_folders(repo, vault_rel, w)
-    for root in (repo, repo / vault_rel):
-        old, new = root / names.OLD_FOLDER, root / names.FOLDER
-        if names.folder(root) == old or any((old / f).exists() and not (new / f).exists() for f in names.TRACKED):
-            w.move(old, new)
-            moved = True
+    with contextlib.nullcontext() if w.dry else st.writing(repo / vault_rel):  # the stamps are among it
+        moved = _join_folders(repo, vault_rel, w)
+        for root in (repo, repo / vault_rel):
+            old, new = root / names.OLD_FOLDER, root / names.FOLDER
+            if names.folder(root) == old or any((old / f).exists() and not (new / f).exists() for f in names.TRACKED):
+                w.move(old, new)
+                moved = True
     if not moved:
         return
     # Without a slash after it, because code builds such a path in parts (`REPO / ".livedocs" / "config.json"`).
@@ -287,7 +289,7 @@ def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] =
     # note's frontmatter); e.g. ["Reference/Review *", "Sessions/*"].
     cfg["snapshot_globs"] = sorted({*said.snapshot_globs, *snapshot_globs}) if snapshot_globs else list(said.snapshot_globs)
     w.write(p, _dump(cfg, text))
-    # The vault's cache (a lock) is per-machine noise; keep it out of git
+    # The vault's cache (until 0.6 it held the lock) is per-machine noise; keep it out of git
     # so agents never see it as an unexplained modified file (a 1b finding).
     gi = repo / vault_rel / names.FOLDER / ".gitignore"
     text = w.read(gi) or ""
@@ -392,10 +394,10 @@ def install_agents_block(repo: Path, vault_rel: str, extra: str = "", w: Writer 
     return first
 
 
-def check_drift() -> str | None:
+def check_drift(repo: Path) -> str | None:
     from . import drift_io
     try:
-        return drift_io.binary()
+        return drift_io.binary(repo)
     except drift_io.DriftMissing:
         return None
 

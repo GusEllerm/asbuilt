@@ -45,7 +45,7 @@ def test_verify_fails_when_it_could_not_check(mini_repo, monkeypatch, capsys):
     argv = ["verify", "--repo", str(mini_repo)]
     assert cli.main(argv) == 0
 
-    def missing():
+    def missing(_repo):
         raise drift_io.DriftMissing("drift not found")
     monkeypatch.setattr(drift_io, "binary", missing)
     assert cli.main(argv) == 2  # it passed before 0.2.3: a CI job without drift checked nothing, and was green

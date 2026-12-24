@@ -34,14 +34,18 @@ def cmd_stamp(args: argparse.Namespace) -> int:
 
 
 def _stamp_all(args: argparse.Namespace) -> int:
-    from . import drift_io, staged, stamp as stp, stamps as st
+    from . import drift_io, gitx, stamp as stp, stamps as st
+    from .workspace import RecordStore
     repo = Path(args.repo)
     if args.ack or args.reason or args.file_anchors:
         print("asbuilt stamp: --all binds notes as they stand, so it takes no --ack, --reason or --file-anchors", file=sys.stderr)
         return 2
     try:
-        rs = stp.stamp_all(repo, args.vault, by=args.by)
-    except (stp.StampError, st.Busy, drift_io.DriftError) as e:
+        with st.writing(repo / args.vault):  # another command between the two would find records that aren't staged
+            rs = stp.stamp_all(repo, args.vault, by=args.by)
+            if rs:
+                RecordStore.at(repo, args.vault).stage()
+    except (stp.StampError, st.Busy, drift_io.DriftError, gitx.GitError) as e:
         print(f"asbuilt stamp: {e}", file=sys.stderr)
         return 2
     if not rs:
@@ -49,7 +53,6 @@ def _stamp_all(args: argparse.Namespace) -> int:
         return 0
     for line in [l for r in rs for l in stp.said(r)]:
         print(line, file=sys.stderr)
-    staged.stage_records(repo, args.vault)
     bound = [r for r in rs if r.linked]
     print(f"bound {len(bound)} of {len(rs)} notes to the code they name, and staged the records: commit them. From then on, a commit that "
           "changes that code asks about the note.")
@@ -61,10 +64,10 @@ def _stamp_all(args: argparse.Namespace) -> int:
 
 
 def cmd_ack(args: argparse.Namespace) -> int:
-    from . import ack, affected as af, drift_io, stamp as stp, stamps as st
+    from . import ack, affected as af, drift_io, gitx, stamp as stp, stamps as st
     try:
         return ack.run(Path(args.repo), args.vault, ack.groups(args.steps or []), by=args.by)
-    except (ack.AckError, stp.StampError, st.Busy, af.CannotVerify, drift_io.DriftError) as e:
+    except (ack.AckError, stp.StampError, st.Busy, af.CannotVerify, drift_io.DriftError, gitx.GitError) as e:
         print(f"asbuilt ack: {e}", file=sys.stderr)
         return 2
 
@@ -103,11 +106,12 @@ def cmd_compact(args: argparse.Namespace) -> int:
     from . import install, stamp as stp, stamps as st
     vault = Path(args.repo) / args.vault
     p = st.stamps_path(vault)
-    size = p.stat().st_size if p.exists() else 0
-    gone = [n for n in st.load(vault).notes() if not (vault / n).exists()]
     try:
-        before, kept = stp.compact(args.repo, args.vault)
-    except stp.StampError as e:
+        with st.writing(vault):  # so that what is said below is about the stamps that were there
+            size = p.stat().st_size if p.exists() else 0
+            gone = [n for n in st.load(vault).notes() if not (vault / n).exists()]
+            before, kept = stp.compact(args.repo, args.vault)
+    except (stp.StampError, st.Busy) as e:
         print(f"asbuilt compact: {e}", file=sys.stderr)
         return 2
     install.install_attributes(names.folder(vault), install.Writer(Path(args.repo)))
@@ -287,13 +291,14 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     from .config import ConfigError
     from .drift_io import DriftError
-    from .stamps import Unreadable
+    from .gitx import GitError
+    from .stamps import Busy, Unreadable
     from .writer import SetupError
     try:
         if hasattr(args, "vault") and args.cmd != "new-vault":
             _resolve(args)
         return args.fn(args)
-    except (ConfigError, DriftError, Unreadable, SetupError) as e:
+    except (Busy, ConfigError, DriftError, GitError, Unreadable, SetupError) as e:
         print(f"asbuilt: {e}", file=sys.stderr)
         return 2
 
@@ -401,7 +406,7 @@ def cmd_install(args: argparse.Namespace) -> int:
     _report(writer.carry_out(repo, steps, args.dry_run), args.dry_run)
     if args.dry_run:
         return 0
-    if not install.check_drift():
+    if not install.check_drift(repo):
         print("warning: `drift` is not on PATH. Install it: brew install fiberplane/tap/drift  (or curl -fsSL https://drift.fp.dev/install.sh | sh)")
     if msg := install.check_languages(repo):
         print(msg)
@@ -430,7 +435,7 @@ def cmd_new_vault(args: argparse.Namespace) -> int:
                                dry=args.dry_run), args.dry_run)
     if args.dry_run:
         return 0
-    if not install.check_drift():
+    if not install.check_drift(repo):
         print("warning: `drift` is not on PATH. Install it: brew install fiberplane/tap/drift")
     if msg := install.check_languages(repo):
         print(msg)

@@ -90,8 +90,10 @@ module = [
     "asbuilt",
     "asbuilt.astdiff",
     "asbuilt.config",
-    "asbuilt.hooks.read_gate",
-    "asbuilt.hooks.stop_heads_up",
+    "asbuilt.drift_io",
+    "asbuilt.gitx",
+    "asbuilt.hooks",
+    "asbuilt.hooks.*",
     "asbuilt.langs",
     "asbuilt.langs.*",
     "asbuilt.mentions",
@@ -99,7 +101,10 @@ module = [
     "asbuilt.render",
     "asbuilt.scaffold",
     "asbuilt.signatures",
+    "asbuilt.staged",
+    "asbuilt.stamps",
     "asbuilt.symbols",
+    "asbuilt.workspace",
     "asbuilt.writer",
 ]
 check_untyped_defs = true

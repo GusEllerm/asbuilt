@@ -165,6 +165,8 @@ reports a conflict in either file, settle the ones in your code and notes first,
 of both sides, and lists the notes that need another look. When a merge combines two edits of one note, `asbuilt ack` stamps
 the result.
 
+Commands that write the records take turns, so agents can ack in parallel. One that has waited for a minute gives up and says so.
+
 ### Asking once per branch
 
 Agents that commit often get asked about the same note again and again: in nine projects, 65% of acks repeated a note that

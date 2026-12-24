@@ -8,9 +8,10 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
-from . import drift_io, gitx, names, stamps as st
+from . import drift_io, gitx, names, stamps as st, writer
 
 
 def records(root: Path, vault_rel: str) -> list[str]:
@@ -52,9 +53,9 @@ def half_moved(repo: Path, vault_rel: str) -> bool:
 
 
 @contextlib.contextmanager
-def tree(repo: Path, vault_rel: str):
+def tree(repo: Path, vault_rel: str) -> Iterator[Path]:
     """A copy of the index, removed afterwards."""
-    tmp = Path(tempfile.mkdtemp(prefix="asbuilt-index-"))
+    tmp = Path(tempfile.mkdtemp(prefix=names.COPY))
     try:
         # A sparse checkout leaves files out here, not in the commit.
         whole = ["--ignore-skip-worktree-bits"] if gitx.sparse(repo) else []
@@ -77,7 +78,7 @@ def tree(repo: Path, vault_rel: str):
 
 
 @contextlib.contextmanager
-def complete(repo: Path, vault_rel: str):
+def complete(repo: Path, vault_rel: str) -> Iterator[Path]:
     """The files as they are here, with the ones that a sparse checkout leaves out: that code isn't gone."""
     if not gitx.sparse(repo):
         yield repo
@@ -102,7 +103,7 @@ def join(repo: Path, vault_rel: str) -> list[str]:
         text = p.read_text(encoding="utf-8") if p.is_file() else ""
         new = drift_io.joined(repo, text) if rel == "drift.lock" else st.joined(text)
         if new is not None:
-            p.write_text(new, encoding="utf-8")
+            writer.replace_file(p, new.encode("utf-8"))
             gitx.run(repo, "add", "--", rel)
             done.append(rel)
     return done
@@ -111,11 +112,12 @@ def join(repo: Path, vault_rel: str) -> list[str]:
 def copy_records(src: Path, dst: Path, vault_rel: str) -> None:
     for rel in records(src, vault_rel):
         if (src / rel).exists():
-            (dst / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(src / rel, dst / rel)
+            writer.replace_file(dst / rel, (src / rel).read_bytes())
 
 
 def stage_records(repo: Path, vault_rel: str) -> None:
-    for rel in records(repo, vault_rel):
-        if (repo / rel).exists():
-            gitx.run(repo, "add", "--", rel)
+    """Both or neither. When git ignores one of the paths it is given, `git add` fails, but it has staged the others; a dry run
+    fails for the same reasons and stages nothing."""
+    if there := [rel for rel in records(repo, vault_rel) if (repo / rel).exists()]:
+        gitx.run(repo, "add", "--dry-run", "--", *there)
+        gitx.run(repo, "add", "--", *there)

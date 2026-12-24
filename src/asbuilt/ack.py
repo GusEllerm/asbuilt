@@ -12,7 +12,8 @@ from __future__ import annotations
 import shlex
 from pathlib import Path
 
-from . import affected as af, arrivals, check as ck, drift_io, gitx, staged, stamp as stp, stamps as st, symbols as sy
+from . import affected as af, arrivals, check as ck, gitx, stamp as stp, stamps as st, symbols as sy
+from .workspace import RecordStore, SnapshotSession, Workspace
 
 WHY = "<why>"
 
@@ -57,40 +58,45 @@ def command(notes: list[str]) -> str:
 
 
 def run(repo: Path, vault_rel: str, asked: list[tuple[list[str], str]], *, by: str = "human") -> int:
-    repo = Path(repo)
-    if joined := staged.join(repo, vault_rel):
+    records = RecordStore(Workspace.at(repo, vault_rel))
+    with records.writing():
+        return _run(records, asked, by)
+
+
+def _run(records: RecordStore, asked: list[tuple[list[str], str]], by: str) -> int:
+    ws = records.ws
+    repo, vault_rel = ws.git_root, ws.vault_rel
+    if joined := records.join():
         print(f"kept the records of both branches in {' and '.join(joined)}")
+    if not (repo / "drift.lock").exists() and not gitx.sparse(repo) and (why := af.records_missing(None, records.stamps, vault_rel)):
+        raise AckError(f"{why}: git checkout HEAD -- drift.lock")  # an ack would make one with nothing else in it
     named = [([stp.find_note(repo, vault_rel, n) for n in notes], why) for notes, why in asked]
-    prefix = f"{vault_rel}/"
     not_staged = set(gitx.unstaged_files(repo)) | set(gitx.paths(repo, "ls-files", "--others", "--exclude-standard", "--", vault_rel))
-    if edited := [n for notes, _ in named for n in notes if prefix + n in not_staged]:
+    if edited := [n for notes, _ in named for n in notes if ws.doc(n) in not_staged]:
         raise AckError(f"{', '.join(edited)} {'has' if len(edited) == 1 else 'have'} an edit that isn't staged. The commit that contains an "
                        f"edit stamps it, so `git add` {'it' if len(edited) == 1 else 'them'} and there is nothing to ack")
-    with st.writing(repo / vault_rel):
-        # An ack belongs to a commit. Code that is staged is what the commit will contain, so that is what
-        # the note is checked against; with none staged, it is the files as they are here.
-        bound = af.bound_files(repo, vault_rel, st.load(repo / vault_rel), drift_io.lock(repo))
-        if set(gitx.changed_files(repo, cached=True)) & bound or gitx.sparse(repo):
-            with staged.tree(repo, vault_rel) as root:
-                staged.copy_records(repo, root, vault_rel)  # acks made here that nobody staged
-                rc = _ack(root, repo, vault_rel, named, by, not_staged)
-                staged.copy_records(root, repo, vault_rel)
-        else:
-            rc = _ack(repo, repo, vault_rel, named, by, not_staged)
-        staged.stage_records(repo, vault_rel)
+    # An ack belongs to a commit. Code that is staged is what the commit will contain, so that is what
+    # the note is checked against; with none staged, it is the files as they are here.
+    if set(gitx.changed_files(repo, cached=True)) & records.bound_files() or gitx.sparse(repo):
+        with SnapshotSession(records, seed_records_from_repo=True) as session:  # with the acks made here that nobody staged
+            rc = _ack(session.records, named, by, not_staged)
+            session.commit_records()  # with notes left that need somebody, too: what was acked is acked
+    else:
+        rc = _ack(records, named, by, not_staged)
+        records.stage()
     return rc
 
 
-def _ack(root: Path, repo: Path, vault_rel: str, named: list[tuple[list[str], str]], by: str, not_staged: set[str]) -> int:
-    idx = sy.index(root, "WORKTREE")
+def _ack(records: RecordStore, named: list[tuple[list[str], str]], by: str, not_staged: set[str]) -> int:
+    idx = sy.index(records.ws.files_root, "WORKTREE")
     if not named:
-        return _benign(root, repo, vault_rel, idx)
+        return _benign(records, idx)
     done: list[str] = []
     covered: list[str] = []
     here: dict[str, list[str]] = {}  # file with changes that aren't staged → the notes that name it
     for notes, why in named:
         for note in notes:
-            r = stp.vouch(root, vault_rel, note, by=by, reason=why, idx=idx, only_if_changed=True, git_repo=repo)
+            r = stp.vouch(records, note, by=by, reason=why, idx=idx, only_if_changed=True)
             (covered if r.unchanged else done).append(note)
             for path in sorted(r.stamp.paths() & not_staged):
                 here.setdefault(path, []).append(note)
@@ -100,7 +106,7 @@ def _ack(root: Path, repo: Path, vault_rel: str, named: list[tuple[list[str], st
         print("acked and staged: " + ", ".join(done))
     if covered:
         print("nothing to ack, the last stamp covers this code: " + ", ".join(covered))
-    if here and root != repo:
+    if here and records.ws.is_copy:
         print(f"but {', '.join(here)} {'has' if len(here) == 1 else 'have'} changes that aren't staged, and an ack covers what is staged. "
               f"To commit them too, `git add` them and ack again: {', '.join(sorted({n for ns in here.values() for n in ns}))}")
         return 1 if covered else 0
@@ -110,27 +116,28 @@ def _ack(root: Path, repo: Path, vault_rel: str, named: list[tuple[list[str], st
     return 0
 
 
-def _benign(root: Path, repo: Path, vault_rel: str, idx) -> int:
-    reports = af.verify(root, vault_rel, git_repo=repo)
+def _benign(records: RecordStore, idx: sy.SymbolIndex) -> int:
+    root, repo, vault_rel = records.ws.files_root, records.ws.git_root, records.ws.vault_rel
+    reports = af.verify(root, vault_rel, records=records)
     if failed := af.check_failed(reports):
         raise AckError(f"nothing was checked: {failed}")
     benign = [r for r in reports if ck.mechanically_benign(r)]
     for r in benign:
-        stp.stamp(root, vault_rel, r.note, by="ack", verdict=st.ACK, reason=ck.mechanical_reason(r), idx=idx, git_repo=repo)
+        stp.stamp(root, vault_rel, r.note, by="ack", verdict=st.ACK, reason=ck.mechanical_reason(r), idx=idx, records=records)
     for line in ck.let_through(benign):
         print("acked and staged, because " + line)
     left = [r for r in reports if r.state in (ck.CHANGED, ck.BROKEN) and r not in benign]
     unstamped = af.uncovered(repo, vault_rel, reports)
     for note, why in unstamped.items():
-        for line in stp.said(stp.vouch(root, vault_rel, note, by="ack", reason=why, idx=idx, git_repo=repo)):
+        for line in stp.said(stp.vouch(records, note, by="ack", reason=why, idx=idx)):
             print(line)
     if unstamped:
         print("stamped and staged, because no stamp was about their text (a merge put it together, or it was committed past the gate): "
               + ", ".join(unstamped))
-    late = arrivals.unbound(root, vault_rel, st.load(root / vault_rel), lambda: idx, only={r.note for r in reports} - {r.note for r in left})
+    late = arrivals.unbound(records, lambda: idx, only={r.note for r in reports} - {r.note for r in left})
     for note, raws in late.items():
         bound = stp.stamp(root, vault_rel, note, by="ack", verdict=st.ACK, reason=f"the code it names arrived: {', '.join(raws)}", idx=idx,
-                          git_repo=repo)
+                          records=records)
         for line in stp.said(bound):
             print(line)
     if late:

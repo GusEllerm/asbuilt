@@ -3,6 +3,7 @@ change must stay a change, and what either branch bound must stay bound."""
 
 import subprocess
 import sys
+import tempfile
 
 import pytest
 
@@ -191,12 +192,16 @@ def test_committing_one_path_after_an_ack_says_how(hooked):
     assert _verify() == 0
 
 
-def test_a_blocked_commit_leaves_no_records_behind(repo):
+def test_a_blocked_commit_leaves_no_records_behind(repo, tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
     _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
     _note(repo, "N.md", "Uses `foo()`.")
-    before = (repo / STAMPS).read_bytes(), (repo / "drift.lock").read_bytes()
-    _commit(repo, blocked=True)
-    assert before == ((repo / STAMPS).read_bytes(), (repo / "drift.lock").read_bytes())
+    _git(repo, "add", "-A")
+    records = lambda: ((repo / STAMPS).read_bytes(), (repo / "drift.lock").read_bytes(), gitx.run(repo, "ls-files", "-s"))
+    before = records()
+    _commit(repo, blocked=True)  # it had stamped N in its copy
+    assert records() == before and not list((tmp_path / "tmp").iterdir())
     _git(repo, "checkout", "HEAD", "--", "src")
     _commit(repo)
     assert _verify() == 0
@@ -646,6 +651,107 @@ def test_a_lock_conflict_that_shares_lines(repo, style):
     assert "<<<<<<<" in (repo / "drift.lock").read_text()
     before = {k for ref in ("main", "side") for k in drift_io.parse_lock(gitx.blob_at(repo, ref, "drift.lock"))}
     assert cli.main(["ack"]) == 0 and drift_io.lock(repo).keys() == before
+
+
+SIDES = {
+    # what git says → (doc, target) → sig, of both sides
+    "two notes bound to the same code": ("""
+<<<<<<< HEAD
+doc = "N2.md"
+=======
+doc = "N3.md"
+>>>>>>> side
+target = "a.py#f"
+sig = "11"
+""", {("N2.md", "a.py#f"): "11", ("N3.md", "a.py#f"): "11"}),
+    "a note more on one side": ("""doc = "N1.md"
+<<<<<<< HEAD
+target = "b.py#late"
+sig = "22"
+
+[[bindings]]
+doc = "N2.md"
+target = "b.py#late"
+sig = "22"
+||||||| 1234567
+<<<<<<<<< of what they started from
+target = "x"
+=========
+target = "y"
+>>>>>>>>> that
+=======
+target = "b.py#early"
+sig = "33"
+>>>>>>> side
+""", {("N1.md", "b.py#late"): "22", ("N2.md", "b.py#late"): "22", ("N1.md", "b.py#early"): "33"}),
+    "one binding, two sigs": ("""doc = "N1.md"
+target = "gone.py"
+<<<<<<< HEAD
+sig = "44"
+=======
+sig = "55"
+>>>>>>> side
+""", {("N1.md", "gone.py"): "44"}),
+    "only the markers taken out": ("""doc = "N1.md"
+target = "gone.py"
+sig = "44"
+sig = "55"
+""", {("N1.md", "gone.py"): "44"}),
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("what", SIDES)
+def test_a_binding_goes_to_the_note_it_had(tmp_path, what):
+    """git leaves out of a conflict what both sides have, before it and after it. Read as one list of lines, a side's binding went to the
+    other side's note, or was lost."""
+    text, bindings = SIDES[what]
+    first = {("A.md", "a.py"): "00"}
+    out = drift_io.joined(tmp_path, f'version = 1\n\n[[bindings]]\n{gitx.lock_block("A.md", "a.py", "00")}\n\n[[bindings]]\n{text}')
+    assert drift_io.parse_lock(out) == first | bindings and drift_io.joined(tmp_path, out) is None
+    assert drift_io.joined(tmp_path, text + "something = else\n") is None
+
+
+def test_two_branches_bind_another_note_to_the_same_code(repo):
+    for branch, name in (("side", "M3.md"), ("main", "M2.md")):
+        _git(repo, "checkout", "-q", *(["-b"] if branch == "side" else []), branch)
+        _note(repo, name, "Uses `foo()`.")
+        _commit(repo)
+    subprocess.run(["git", "merge", "-q", "side", "-m", "m"], capture_output=True)
+    assert "<<<<<<<" in (repo / "drift.lock").read_text()
+    assert cli.main(["ack"]) == 0
+    assert {d for d, _ in drift_io.lock(repo)} == {f"{V}/{n}" for n in ("A.md", "B.md", "M2.md", "M3.md")}
+
+
+@pytest.mark.parametrize("style", ["merge", "diff3"])
+def test_a_conflict_about_names_that_toml_writes_otherwise(repo, style, capsys):
+    """The names were taken as TOML writes them: no file was found under them, so the code couldn't say which side fits, and each
+    name came out with one more backslash."""
+    _git(repo, "config", "merge.conflictStyle", style)
+    note, code = 'Café "x" \\y.md', 'src/pkg/we"ird\\é.py'
+    odd = f"{V}/{note}", f"{code}#odd"
+    (repo / code).write_text("def odd():\n    return 1\n")
+    _note(repo, note, "Uses `odd()`.")
+    _commit(repo)
+    sigs = {}
+    for branch in ("side", "main"):
+        _git(repo, "checkout", "-q", *(["-b"] if branch == "side" else []), branch)
+        (repo / code).write_text(f"def odd():\n    return '{branch}'\n")
+        _git(repo, "add", "-A")
+        assert cli.main(["ack", note, "-m", branch]) == 0
+        _commit(repo)
+        sigs[branch] = drift_io.lock(repo)[odd]
+    before = drift_io.lock(repo).keys()
+    subprocess.run(["git", "merge", "-q", "side", "-m", "m"], capture_output=True)
+    assert "<<<<<<<" in (repo / "drift.lock").read_text()
+    _git(repo, "checkout", "--theirs", "--", code)
+    _git(repo, "add", code)
+    capsys.readouterr()
+    cli.main(["ack"])
+    assert "kept the records of both branches" in capsys.readouterr().out
+    lock = drift_io.lock(repo)
+    assert lock.keys() == before and sigs["main"] != sigs["side"] == lock[odd]
+    assert _state(repo, note).state == ck.FRESH
 
 
 @pytest.mark.parametrize("n", [3, 4])

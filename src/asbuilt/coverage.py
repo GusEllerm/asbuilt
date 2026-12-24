@@ -10,7 +10,8 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config, drift_io, langs, mentions as mn, names, stamp as stp, stamps as st, symbols as sy
+from . import langs, mentions as mn, names, stamp as stp, stamps as st, symbols as sy
+from .workspace import RecordStore
 
 
 @dataclass
@@ -39,32 +40,31 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
     idx = sy.index(repo, "WORKTREE")
     for lang in sorted(idx.unavailable):
         print(f"warning: {lang} files present but not parseable here; their mentions read as unresolved")
-    mode = stp.path_anchor_mode(repo)
+    records = RecordStore.at(repo, vault_rel, git_repo)
+    ws = records.ws
     # New code that isn't `git add`ed yet is invisible to the index (stamping reads the committed tree), so
     # mentions of it read as unresolved. Resolve against the untracked files too, to say so.
     idx_u = sy.index(repo, "WORKTREE", untracked=True) if _has_untracked_code(repo) else None
-    all_stamps, lock = st.load(vault), drift_io.lock(repo)
     out: list[NoteCoverage] = []
     for p in sorted(vault.rglob("*.md")):
         if names.in_hidden(p.relative_to(vault)):
             continue
         note = str(p.relative_to(vault))
         text = p.read_text(encoding="utf-8")
-        if config.is_snapshot(repo, note, text):
+        if ws.is_snapshot(note, text):
             out.append(NoteCoverage(note, 0, 0, [], 0, True, 0))  # snapshots are out of scope by declaration
             continue
         ms = mn.mentions(text)
-        latest = all_stamps.standing(vault, vault_rel, note, lock)
+        latest = records.standing(note)
         before = latest.meant() if latest else {}
         res = sy.resolve_note(f"{vault_rel}/{note}", text, idx, ms, before)
         # Anchored is what the gate checks: what the stamp binds, or, if there is none of this text, what it would.
-        would = {r.mention.raw for r in res if any(stp.binds(r, c, mode=mode, idx=idx, vault_rel=vault_rel) for c in r.candidates)}
+        would = {r.mention.raw for r in res if any(stp.binds(r, c, mode=ws.config.whole_files, idx=idx, vault_rel=vault_rel) for c in r.candidates)}
         stamped = latest is not None and latest.note_hash == st.note_hash(text)
         anchored = sum(1 for m in ms if m.raw in (before.keys() if stamped else would))
         # What `rebind` would do about it, so that it is asked; or what the stamp of an edit would.
-        plan = stp.plan(repo, f"{vault_rel}/{note}", text, idx, latest, vault_rel=vault_rel, rules=True,
-                        git_repo=Path(git_repo or repo)) if stamped else None
-        several = plan or stp.plan(repo, f"{vault_rel}/{note}", text, idx, latest, vault_rel=vault_rel)
+        plan = stp.plan(ws, note, text, idx, latest, rules=True) if stamped else None
+        several = plan or stp.plan(ws, note, text, idx, latest)
         unresolved = [r for r in res if r.status == sy.UNRESOLVED and r.mention.raw not in several.bound]
         waiting = plan.bound - before.keys() if plan else set()
         left = {raw: where for raw, where in plan.left.items() if raw not in before} if plan else {}

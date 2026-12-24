@@ -7,7 +7,7 @@ import pytest
 
 from asbuilt import ack, check as ck, cli, gitx, stamps as st
 from asbuilt.hooks import pre_commit
-from _helpers import V, _commit, _git, _state, _sub, _verify
+from _helpers import STAMPS, V, _commit, _git, _state, _sub, _verify
 
 
 def _staged(r):
@@ -84,6 +84,22 @@ def test_without_notes_it_acks_the_harmless_and_lists_the_rest(repo, capsys):
     assert cli.main(["ack"]) == 0 and "every note is reconciled" in capsys.readouterr().out
 
 
+def test_an_ack_stays_when_other_notes_still_wait_and_the_gates_stamps_do_not(repo, capsys):
+    """Both make records in a copy of what is staged. The commit that passes makes the gate's again; nobody would make the ack again."""
+    _sub(repo, "src/pkg/a.py", "# c1", "# another comment")
+    _sub(repo, "src/pkg/a.py", "return y", "return y + 1")
+    (repo / V / "N.md").write_text("# N\n\nUses `foo()`.\n")
+    _git(repo, "add", "-A")
+    before = (repo / "drift.lock").read_bytes(), (repo / STAMPS).read_bytes()
+    assert pre_commit.main() == 1 and 'asbuilt ack B.md -m "<why>"' in capsys.readouterr().out
+    assert before == ((repo / "drift.lock").read_bytes(), (repo / STAMPS).read_bytes()) and STAMPS not in _staged(repo)
+    assert cli.main(["ack"]) == 1  # B needs somebody
+    assert _last(repo, "A.md").reason.startswith("mechanical: ") and STAMPS in _staged(repo) and not gitx.unstaged_files(repo)
+    assert cli.main(["ack", "B.md", "-m", "fine"]) == 0
+    _commit(repo)
+    assert st.load(repo / V).notes() == ["A.md", "B.md", "N.md"] and _verify() == 0
+
+
 def test_a_note_that_was_never_stamped_is_not_called_reconciled(repo, capsys):
     (repo / V / "New.md").write_text("# New\n\n`foo()`\n")
     _git(repo, "add", "-A")
@@ -147,6 +163,21 @@ def test_a_branch_is_asked_once(per_branch, capsys):
     assert cli.main(["ack", "A.md", "-m", "fine"]) == 0
     _commit(repo)
     assert _verify() == 0
+
+
+def test_when_to_ask_is_what_the_commit_says(per_branch, capsys):
+    """Not the file here, when that has an edit which isn't staged."""
+    cfg = per_branch / ".asbuilt/config.json"
+    _sub(per_branch, "src/pkg/a.py", "return x", "return x + 1")
+    _git(per_branch, "add", "-A")
+    branch, commit = cfg.read_text(), cfg.read_text().replace('"branch"', '"commit"')
+    assert branch != commit
+    for staged, here, rc in ((branch, commit, 0), (commit, branch, 1)):
+        cfg.write_text(staged)
+        _git(per_branch, "add", cfg.as_posix())
+        cfg.write_text(here)
+        assert pre_commit.main() == rc
+    capsys.readouterr()
 
 
 def test_a_branch_still_stamps_the_notes_it_edits(per_branch):

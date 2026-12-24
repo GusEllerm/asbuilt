@@ -9,24 +9,26 @@ means nothing, because a union merge can put an old line after a newer one: `sta
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import json
 import os
 import re
-import tempfile
+import threading
 import time
-from collections.abc import Iterator
+import weakref
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, fields, asdict, replace
 from datetime import datetime, UTC
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol, TextIO
 
-from . import gitx, names
+from . import gitx, names, writer
 from .mentions import frontmatter_end
 
 try:
     import fcntl
-except ImportError:  # Windows: no lock
+except ImportError:  # Windows: only the threads of one process take turns
     fcntl = None  # type: ignore[assignment]
 
 INITIAL, UPDATE, ACK = "initial", "update", "ack"
@@ -48,7 +50,7 @@ class Stamp:
     note: str  # vault-relative path
     note_hash: str
     bindings: dict[str, Binding]  # drift target → Binding
-    mentions: dict[str, list[list]]  # drift target → [[raw, line], …]
+    mentions: dict[str, list[list[Any]]]  # drift target → [[raw, line], …]
     unresolved: list[str]
     stamped: str
     by: str
@@ -108,12 +110,12 @@ def _untag(h: str) -> str:
     return h.split(":", 1)[1] if ":" in h else h
 
 
-def _binding_out(b: Binding) -> dict:
+def _binding_out(b: Binding) -> dict[str, Any]:
     return {"fp": _tag("drift:", b.sig), "deco": _tag("ast:", b.deco), "qualnames": b.qualnames,
             "members": [[q, h if ":" in h else _tag("ast:", h)] for q, h in b.members.items()]}
 
 
-def _binding_in(v: dict) -> Binding:
+def _binding_in(v: dict[str, Any]) -> Binding:
     sig = _untag(v.get("fp", "")) or v.get("sig", "")  # v2 "fp", v1 "sig"
     members = v.get("members") or {}
     if isinstance(members, list):  # `ast:` is the 0.1 scheme, kept bare; newer schemes keep their tag
@@ -166,7 +168,7 @@ def _note_of(line: bytes) -> str:
     """The note a line is about, without parsing the rest of it."""
     m = _NOTE_FIELD.match(line)
     try:
-        return json.loads(m.group(1)) if m else json.loads(line)["note"]
+        return str(json.loads(m.group(1)) if m else json.loads(line)["note"])
     except (ValueError, KeyError, TypeError):
         raise Unreadable(f"stamps.jsonl has a line that is no stamp: {line[:40].decode(errors='replace')!r}. If that is from a "
                          "merge conflict, `asbuilt ack` keeps the stamps of both sides") from None
@@ -178,7 +180,7 @@ class Unreadable(RuntimeError):
 
 def joined(text: str) -> str | None:
     """A stamps file with a merge conflict in it, with the stamps of both sides; None if it has none."""
-    lines = text.splitlines()
+    lines = text.removesuffix("\n").split("\n")
     kept = [l for l in lines if l.startswith("{") or not l.strip()]
     return "\n".join(kept) + "\n" if len(kept) < len(lines) and any(l.startswith("<<<<<<<") for l in lines) else None
 
@@ -214,7 +216,7 @@ class Stamps:
             self._latest[note] = self._parsed[note][-1] if note in self._parsed else Stamp.from_json(max(enumerate(lines), key=when)[1])
         return self._latest.get(note)
 
-    def standing(self, vault: Path, vault_rel: str, note: str, lock: dict[tuple[str, str], str]) -> Stamp | None:
+    def standing(self, vault: Path, vault_rel: str, note: str, lock: Mapping[tuple[str, str], str]) -> Stamp | None:
         """What the note, as its file is now, was checked as (`vouched`). After a merge the newest stamp may be
         the other branch's, of another text: going by that one, until 0.5 the names and the code that this text
         has and the other hasn't were forgotten."""
@@ -226,7 +228,7 @@ class Stamps:
         stamps = sorted(map(Stamp.from_json, own), key=lambda s: s.stamped) if own else self.for_note(note)
         return vouched(stamps, text_hash, lock, f"{vault_rel}/{note}")[0]
 
-    def all_standing(self, vault: Path, vault_rel: str, lock: dict[tuple[str, str], str]) -> Iterator[tuple[str, Stamp]]:
+    def all_standing(self, vault: Path, vault_rel: str, lock: Mapping[tuple[str, str], str]) -> Iterator[tuple[str, Stamp]]:
         """Every note that has a stamp, with what it was checked as."""
         for note in self.notes():
             if s := self.standing(vault, vault_rel, note, lock):
@@ -246,15 +248,29 @@ def committed(repo: str | Path, vault_rel: str) -> Stamps:
     return Stamps([l for l in text.split(b"\n") if l.strip()])
 
 
-def load(vault: str | Path, *, as_written: bool = False) -> Stamps:
-    """`as_written`: without the stamps that a note finds under its former name (`_former`)."""
+Texts = Callable[[], Mapping[str, list[str]]]
+
+
+def texts(vault: Path) -> dict[str, list[str]]:
+    """A vault's notes by the hash of their text. That reads every one of them, so `RecordStore` asks once."""
+    out: dict[str, list[str]] = {}
+    for p in sorted(vault.rglob("*.md")):
+        note = p.relative_to(vault).as_posix()
+        if not names.in_hidden(note) and p.is_file():
+            out.setdefault(note_hash(p.read_text(encoding="utf-8", errors="replace")), []).append(note)
+    return out
+
+
+def load(vault: str | Path, *, as_written: bool = False, notes: Texts | None = None) -> Stamps:
+    """`as_written`: without the stamps that a note finds under its former name (`_former`). `notes`: the vault's `texts`, for who
+    has them already."""
     lines = _lines(stamps_path(vault))
-    for i, note in () if as_written else _former(Path(vault), lines):
+    for i, note in () if as_written else _former(Path(vault), lines, notes):
         lines[i] = replace(Stamp.from_json(lines[i]), note=note).to_json().encode()
     return Stamps(lines)
 
 
-def _former(vault: Path, lines: list[bytes]) -> list[tuple[int, str]]:
+def _former(vault: Path, lines: list[bytes], notes: Texts | None = None) -> list[tuple[int, str]]:
     """Lines that are about a note under another name than it has now: one branch renamed it and the other edited
     it, so the merge has the stamp of its text under a name that is gone. Left there, a change to what
     the edit named passed. Files from before format 3 also have the stamps of notes deleted long ago."""
@@ -263,70 +279,127 @@ def _former(vault: Path, lines: list[bytes]) -> list[tuple[int, str]]:
     if not orphans:
         return []
     known = {(_note_of(l), m[1].decode()) for l in lines if (m := _HASH_FIELD.search(l))}
-    out = []
-    for p in sorted(vault.rglob("*.md")):
-        note = p.relative_to(vault).as_posix()
-        if names.in_hidden(note) or not p.is_file():
-            continue
-        h = note_hash(p.read_text(encoding="utf-8", errors="replace"))
-        if h in orphans and (note, h) not in known:
-            out.append((orphans.pop(h), note))
-    return out
+    there = notes() if notes else texts(vault)
+    return [(i, new) for h, i in orphans.items() if (new := next((n for n in there.get(h, ()) if (n, h) not in known), None))]
 
 
-def former_names(vault: str | Path, note: str) -> list[str]:
+def former_names(vault: str | Path, note: str, notes: Texts | None = None) -> list[str]:
     """Names that are gone and still have stamps which `note` goes by."""
     lines = _lines(stamps_path(vault))
-    return [_note_of(lines[i]) for i, n in _former(Path(vault), lines) if n == note]
+    return [_note_of(lines[i]) for i, n in _former(Path(vault), lines, notes) if n == note]
 
 
 LOCK_WAIT_S = 60
-_held: set[str] = set()  # vaults this process has locked: stamping locks, and so does the write inside it
 
 
 class Busy(RuntimeError):
-    pass
+    """The records could not be locked, so nothing was written."""
+
+
+class _Lock:
+    """One lock file, as this process has it. The file's own lock keeps other processes out. It can't tell threads apart, and a
+    second one taken by the same process would wait for the first, so inside the process threads take turns, and the one whose turn it
+    is may go in again: stamping locks, and so does each write inside it."""
+
+    def __init__(self) -> None:
+        self.turn = threading.RLock()
+        self.owner: int | None = None  # the thread whose turn it is
+        self.depth = 0  # how often it went in
+        self.file: TextIO | None = None
+
+
+_locks: weakref.WeakValueDictionary[str, _Lock] = weakref.WeakValueDictionary()  # by path, for as long as somebody has or wants it
+_finding = threading.Lock()
+
+
+_IN_CACHE = "write.lock"  # what the lock is called there
+
+
+def lock_path(vault: str | Path) -> Path:
+    """The file that whoever writes the records of this vault holds. One for the whole checkout, because drift.lock is: in git's
+    own folder, where no `git status` shows it, each worktree has another, and a move of `.asbuilt/` changes nothing. A copy of what is
+    staged has no such folder, and its lock is in the vault's cache: a `.git` further up belongs to somebody else (a home folder that
+    is a repository, with the temporary files in it). By its real path, because `/var` and `/private/var`, or a
+    relative path and an absolute one, lead to the same file. This only says where it is: whoever takes it makes its folder."""
+    here, real = Path(os.path.abspath(vault)), Path(os.path.realpath(vault))
+    for d in (here, *here.parents, real, *real.parents):  # a vault can be a link to a folder that is somewhere else
+        if (d / ".git").exists():
+            return Path(_git_dir(str(d)), "asbuilt-write.lock")
+        if d.name.startswith(names.COPY):
+            break
+    return Path(os.path.realpath(names.folder(real)), "cache", _IN_CACHE)
+
+
+@functools.lru_cache(maxsize=32)
+def _git_dir(top: str) -> str:
+    return os.path.realpath(os.path.join(top, gitx.run(top, "rev-parse", "--git-dir").strip()))
 
 
 @contextlib.contextmanager
-def writing(vault: str | Path):
-    """One writer at a time. An agent acks several notes with parallel commands; each rewrites the stamps
+def writing(vault: str | Path) -> Iterator[None]:
+    """One writer at a time in a checkout. An agent acks several notes with parallel commands; each rewrites the stamps
     file and drift.lock, and without this the last one wins (24 parallel `drift link`s left 8 bindings)."""
-    p = stamps_path(vault).parent / "cache" / "write.lock"  # as `names.cache` has it, which makes the folder
-    if fcntl is None or str(p) in _held:
-        yield
-        return
-    names.cache(vault)
-    with p.open("w") as f:
-        deadline = time.monotonic() + LOCK_WAIT_S
-        while True:
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() > deadline:
-                    raise Busy(f"another asbuilt has been writing to {vault} for {LOCK_WAIT_S} s") from None
-                time.sleep(0.05)
-        _held.add(str(p))
+    p = lock_path(vault)
+    with _finding:
+        lock = _locks.setdefault(str(p), _Lock())
+    until = time.monotonic() + LOCK_WAIT_S
+    if not lock.turn.acquire(timeout=LOCK_WAIT_S):
+        raise Busy(f"another thread has been writing to {vault} for {LOCK_WAIT_S} s")
+    try:
+        if not lock.depth:
+            lock.file = _flocked(p, until, vault)
+            lock.owner = threading.get_ident()
+        lock.depth += 1
         try:
             yield
         finally:
-            _held.discard(str(p))  # closing the file releases the lock
+            lock.depth -= 1
+            if not lock.depth:
+                lock.owner = None
+                f, lock.file = lock.file, None
+                if f:
+                    f.close()  # which releases it
+    finally:
+        lock.turn.release()
+
+
+def _flocked(p: Path, until: float, vault: str | Path) -> TextIO | None:
+    if fcntl is None:
+        return None
+    try:
+        if p.name == _IN_CACHE:
+            names.cache(os.path.realpath(vault))
+        f = p.open("a")  # not "w": whoever only waits for it changes nothing
+    except OSError as e:
+        raise Busy(f"the records can't be locked ({e})") from e
+    try:
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return f
+            except BlockingIOError:
+                if time.monotonic() > until:
+                    raise Busy(f"another asbuilt has been writing to {vault} for {LOCK_WAIT_S} s") from None
+                time.sleep(0.05)
+            except OSError as e:  # a file system that has no locks
+                raise Busy(f"the records can't be locked ({p}: {e})") from e
+    except BaseException:
+        f.close()
+        raise
+
+
+def held(vault: str | Path) -> bool:
+    """Whether this thread is the one that may write."""
+    p = str(lock_path(vault))
+    with _finding:
+        lock = _locks.get(p)
+    return lock is not None and lock.owner == threading.get_ident()
 
 
 def _write(p: Path, lines: list[bytes]) -> None:
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=p.name, dir=p.parent)
-    try:
-        # A blank line between stamps: git then merges two branches that stamped neighbouring notes without
-        # a conflict, on GitHub too, where a pull request ignores `merge=union`.
-        with os.fdopen(fd, "wb") as f:
-            f.write(b"\n".join(l + b"\n" for l in lines))
-        os.chmod(tmp, p.stat().st_mode & 0o777 if p.exists() else 0o644)  # mkstemp makes it private
-        os.replace(tmp, p)  # an interrupted write must not leave half a file
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    # A blank line between stamps: git then merges two branches that stamped neighbouring notes without
+    # a conflict, on GitHub too, where a pull request ignores `merge=union`.
+    writer.replace_file(p, b"\n".join(l + b"\n" for l in lines))
 
 
 def acked(stamps: list[Stamp], text_hash: str) -> int:
@@ -375,12 +448,13 @@ def rename(vault: str | Path, old: str, new: str) -> None:
     with writing(vault):
         lines = _lines(p)
         moved = [replace(Stamp.from_json(l), note=new).to_json().encode() for l in lines if _note_of(l) == old]
-        kept = [l for l in lines if _note_of(l) != old]
-        at = next((i for i, l in enumerate(kept) if _note_of(l) > new), len(kept))
-        _write(p, kept[:at] + moved + kept[at:])
+        if moved:
+            kept = [l for l in lines if _note_of(l) != old]
+            at = next((i for i, l in enumerate(kept) if _note_of(l) > new), len(kept))
+            _write(p, kept[:at] + moved + kept[at:])
 
 
-def compact(vault: str | Path, lock: dict[tuple[str, str], str], vault_rel: str, code: Code | None = None) -> tuple[int, int]:
+def compact(vault: str | Path, lock: Mapping[tuple[str, str], str], vault_rel: str, code: Code | None = None) -> tuple[int, int]:
     """Keep one stamp for each existing note: what it is compared with, which after a merge may be put
     together from several. Returns (stamps before, stamps kept)."""
     vault = Path(vault)
@@ -401,12 +475,6 @@ def compact(vault: str | Path, lock: dict[tuple[str, str], str], vault_rel: str,
     return before, len(out)
 
 
-def for_note(all_stamps: Stamps | list[Stamp], note: str) -> list[Stamp]:
-    if isinstance(all_stamps, Stamps):
-        return all_stamps.for_note(note)
-    return [s for s in all_stamps if s.note == note]
-
-
 MERGED = 3  # as many stamps as a merge usually leaves a note with; more of an older format are its history
 
 
@@ -422,7 +490,7 @@ class Code(Protocol):
     def member(self, target: str, qualname: str, h: str) -> bool: ...
 
 
-def vouched(stamps: list[Stamp], text_hash: str, lock: dict[tuple[str, str], str], doc: str,
+def vouched(stamps: list[Stamp], text_hash: str, lock: Mapping[tuple[str, str], str], doc: str,
             code: Code | None = None) -> tuple[Stamp, set[str]]:
     """What `stamps` (one note's, oldest first) vouch for, and the targets that drift.lock has otherwise.
 
@@ -458,22 +526,27 @@ def vouched(stamps: list[Stamp], text_hash: str, lock: dict[tuple[str, str], str
         every = [s.bindings[t] for s in having]
         first = (trusted or every)[0]
         quals = own.qualnames if own else list(dict.fromkeys(q for b in every for q in b.qualnames))
-        known = lambda q: [b.members[q] for b in trusted if q in b.members] or [b.members[q] for b in every if q in b.members]  # noqa: B023
-        pick = lambda options, fits: next((x for x in options if len(set(options)) > 1 and fits(x)), options[0])
+        known = {q: [b.members[q] for b in trusted if q in b.members] or [b.members[q] for b in every if q in b.members]
+                 for q in (own.members if own else quals)}
         bindings[t] = Binding(
-            sig=pick([b.sig for b in trusted] or [first.sig], lambda x: code.sig(t, x) if code else x == lock.get((doc, t))),  # noqa: B023
-            deco=pick([b.deco for b in trusted] or [first.deco], lambda x: code and code.deco(t, x)),  # noqa: B023
+            sig=_pick([b.sig for b in trusted] or [first.sig], lambda x: code.sig(t, x) if code else x == lock.get((doc, t))),  # noqa: B023
+            deco=_pick([b.deco for b in trusted] or [first.deco], lambda x: code is not None and code.deco(t, x)),  # noqa: B023
             qualnames=quals,
-            members={q: pick(hs, lambda h: code and code.member(t, q, h)) for q in (own.members if own else quals) if (hs := known(q))})  # noqa: B023
+            members={q: _pick(hs, lambda h: code is not None and code.member(t, q, h)) for q, hs in known.items() if hs})  # noqa: B023
         if not own:
             mentions[t] = list({raw: [raw, line] for s in reversed(having) for raw, line in s.mentions.get(t, [])}.values())
     odd = {t for t, b in bindings.items() if lock.get((doc, t)) != b.sig}
     bound = {raw for raws in mentions.values() for raw, _line in raws}
     speak = [base] if ours else order
-    left = lambda f: sorted({raw for s in speak for raw in getattr(s, f)} - bound)
+    left = {f: sorted({raw for s in speak for raw in getattr(s, f)} - bound) for f in ("unresolved", "ambiguous", "dangling")}
     whole = replace(base, bindings=bindings, mentions=mentions,
-                    unresolved=left("unresolved"), ambiguous=left("ambiguous"), dangling=left("dangling"))
+                    unresolved=left["unresolved"], ambiguous=left["ambiguous"], dangling=left["dangling"])
     return (base if whole == base else whole), odd
+
+
+def _pick(options: list[str], fits: Callable[[str], bool]) -> str:
+    """The option that fits the code, if they differ; else the first."""
+    return next((x for x in options if len(set(options)) > 1 and fits(x)), options[0])
 
 
 def latest(note_stamps: list[Stamp]) -> Stamp | None:

@@ -13,6 +13,7 @@ from pathlib import Path
 
 TOOL, OLD_TOOL = "asbuilt", "livedocs"
 FOLDER, OLD_FOLDER = ".asbuilt", ".livedocs"
+COPY = "asbuilt-index-"  # how the name of a folder with a copy of the staged tree begins (`staged.tree`)
 HIDDEN = (FOLDER, OLD_FOLDER, ".obsidian", ".trash")  # folders in a vault that hold no notes (Obsidian moves deleted ones to .trash)
 
 # Git tracks these, so they say which folder a checkout uses. A folder alone doesn't: the untracked cache
@@ -38,8 +39,9 @@ def leftover(root: str | Path) -> Path | None:
 
 
 def cache(root: str | Path) -> Path:
-    """A vault's cache folder: a lock, for this machine only. It ignores itself, because the rule in
-    `.asbuilt/.gitignore` isn't there on a branch from before the folder had this name."""
+    """A vault's cache folder, for this machine only. It held the lock until 0.6; now it does so only in a copy of a checkout, which
+    has no git folder for it. It ignores itself, because the rule in `.asbuilt/.gitignore` isn't there on a branch from before the
+    folder had this name."""
     d = folder(root) / "cache"
     d.mkdir(parents=True, exist_ok=True)
     if not (d / ".gitignore").exists():

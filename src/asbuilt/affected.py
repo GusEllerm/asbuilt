@@ -3,71 +3,56 @@
 from __future__ import annotations
 
 import functools
+from collections.abc import Mapping
 from pathlib import Path
 
 from . import check as ck, drift_io, gitx, names, staged, stamps as st
+from .workspace import RecordStore
 
 
-def affected_notes(repo: str | Path, vault_rel: str, changed: list[str]) -> list[str]:
+def affected_notes(records: RecordStore, changed: list[str]) -> list[str]:
     """Notes (vault-relative) with a binding whose path is in `changed`, in drift.lock or in their stamp: a
     merge conflict settled for one side leaves a stamp whose binding the lock has lost."""
-    repo = Path(repo)
     changed_set = set(changed)
     notes: set[str] = set()
-    prefix = f"{vault_rel}/" if vault_rel else ""
-    lock = drift_io.lock(repo)
-    all_stamps = st.load(repo / vault_rel)
-    for doc, target in lock:
+    prefix = records.ws.doc("")
+    for doc, target in records.lock:
         if target.split("#", 1)[0] in changed_set and doc.startswith(prefix):
             note = doc[len(prefix):]
-            if not ((s := all_stamps.latest(note)) and s.strayed(target)):
+            if not ((s := records.stamps.latest(note)) and s.strayed(target)):
                 notes.add(note)
-    notes |= {n for n, s in all_stamps.all_standing(repo / vault_rel, vault_rel, lock) if n not in notes
-              and changed_set & s.paths() and (repo / vault_rel / n).exists()}
+    notes |= {n for n, s in records.all_standing() if n not in notes and changed_set & s.paths() and (records.ws.vault / n).exists()}
     return sorted(notes)
 
 
-def bound_files(repo: Path, vault_rel: str, all_stamps: st.Stamps, lock: dict) -> set[str]:
-    """Every file that a note is bound to, by drift.lock or by its stamp."""
-    return {t.split("#", 1)[0] for _, t in lock}.union(
-        *(s.paths() for _, s in all_stamps.all_standing(repo / vault_rel, vault_rel, lock)))
-
-
-def affected(repo: str | Path, vault_rel: str, *, cached: bool = False, base: str = "HEAD",
-             changed: list[str] | None = None, snapshot: str | Path | None = None) -> list[ck.Report]:
-    """Reports for every note bound to a changed file. `snapshot` runs the checks against a
-    checkout-index copy (the pre-commit gate) while git operations use `repo`; the gate has stamped the
-    notes this commit edits, so any other edited note there was committed without a stamp."""
+def affected(repo: str | Path, vault_rel: str, *, cached: bool = False, base: str = "HEAD") -> list[ck.Report]:
+    """Reports for every note bound to a file that changed here."""
     repo = Path(repo)
-    if changed is None:
-        changed = gitx.changed_files(repo, cached=cached, base=base)
-    if snapshot:
-        return reports(repo, vault_rel, affected_notes(snapshot, vault_rel, changed), snapshot=snapshot)
+    changed = gitx.changed_files(repo, cached=cached, base=base)
     with staged.complete(repo, vault_rel) as root:
-        return reports(repo, vault_rel, affected_notes(root, vault_rel, changed), snapshot=root, compare_edited=False)
+        records = RecordStore.at(root, vault_rel, repo)
+        return reports(records, affected_notes(records, changed), compare_edited=False)
 
 
-def reports(repo: Path, vault_rel: str, notes: list[str], *, snapshot: str | Path | None = None,
-            compare_edited: bool = True) -> list[ck.Report]:
-    """`affected`, for notes already picked."""
-    files_root = Path(snapshot) if snapshot else repo
+def reports(records: RecordStore, notes: list[str], *, compare_edited: bool) -> list[ck.Report]:
+    """What the check says of these notes. The gate has stamped the notes that its commit edits, so any other edited note in its copy
+    was committed without a stamp, and is compared with what its last one covered (`compare_edited`)."""
+    ws = records.ws
     if not notes:
         return []
     try:
-        dj = drift_io.check_json(files_root)
+        dj = drift_io.check_json(ws.files_root, git_repo=ws.git_root)
     except drift_io.DriftError as e:
         return [ck.Report(n, ck.UNKNOWN, [f"{ck.CHECKER_ERROR}: {e}"]) for n in notes]
-    all_stamps = st.load(files_root / vault_rel)
-    idx = functools.cache(lambda: ck._index(files_root))
-    return [ck.check(files_root, vault_rel, n, drift_json=dj, all_stamps=all_stamps, git_repo=repo, idx=idx,
-                     compare_edited=snapshot is not None and compare_edited) for n in notes]
+    idx = functools.cache(lambda: ck._index(ws.files_root))
+    return [ck.check(ws.files_root, ws.vault_rel, n, drift_json=dj, records=records, idx=idx, compare_edited=compare_edited) for n in notes]
 
 
 class CannotVerify(RuntimeError):
     """The records to check against are not there: that must not read as a pass."""
 
 
-def records_missing(lock: dict | None, all_stamps: st.Stamps, vault_rel: str) -> str | None:
+def records_missing(lock: Mapping[tuple[str, str], str] | None, all_stamps: st.Stamps, vault_rel: str) -> str | None:
     """Why the stamps and drift.lock (None: there is no such file) can't be checked against each other."""
     if lock is None and any(s.bindings for s in all_stamps):
         return "drift.lock is missing, so nothing says which code the notes are bound to. Restore it from git"
@@ -90,38 +75,35 @@ def two_folders(vault: Path, vault_rel: str) -> str | None:
             f"`asbuilt init --vault {vault_rel}` puts them together")
 
 
-def verify(repo: str | Path, vault_rel: str, *, git_repo: str | Path | None = None) -> list[ck.Report]:
+def verify(repo: str | Path, vault_rel: str, *, records: RecordStore | None = None) -> list[ck.Report]:
     """CI check: every stamped, non-snapshot note against the tree as checked out. Catches commits
-    made with --no-verify, merges and rebases, which pre-commit never sees. `git_repo` as in `check`."""
-    repo = Path(repo)
-    if git_repo is None and gitx.sparse(repo):  # code that isn't checked out isn't gone
-        with staged.complete(repo, vault_rel) as root:
-            return verify(root, vault_rel, git_repo=repo)
-    vault = repo / vault_rel
+    made with --no-verify, merges and rebases, which pre-commit never sees. `records`: those of the tree to look at, which
+    may be a copy of what is staged."""
+    if records is None and gitx.sparse(repo):  # code that isn't checked out isn't gone
+        with staged.complete(Path(repo), vault_rel) as root:
+            return verify(root, vault_rel, records=RecordStore.at(root, vault_rel, repo))
+    records = records or RecordStore.at(repo, vault_rel)
+    ws, vault = records.ws, records.ws.vault
     if not vault.is_dir():
         raise CannotVerify(f"there is no vault at {vault_rel}")
     if why := two_folders(vault, vault_rel):
         raise CannotVerify(why)
-    all_stamps = st.load(vault)
-    lock = drift_io.lock(repo)
-    if why := records_missing(lock if (repo / "drift.lock").exists() else None, all_stamps, vault_rel):
+    if why := records_missing(records.lock if (ws.files_root / "drift.lock").exists() else None, records.stamps, vault_rel):
         raise CannotVerify(why)
-    prefix = f"{vault_rel}/"
-    bound = {d[len(prefix):] for d, _ in lock if d.startswith(prefix)}
-    notes = sorted({*all_stamps.notes(), *(n for n in bound if (vault / n).exists())})
+    notes = sorted({*records.stamps.notes(), *(n for n in records.bound_notes() if (vault / n).exists())})
     if not notes:
         return []
     try:
-        editing = set(gitx.changed_files(git_repo or repo))  # an edit in progress: the commit that contains it stamps it
+        editing = set(gitx.changed_files(ws.git_root))  # an edit in progress: the commit that contains it stamps it
     except gitx.GitError:
         editing = set()
     try:
-        dj = drift_io.check_json(repo)
+        dj = drift_io.check_json(ws.files_root, git_repo=ws.git_root)
     except drift_io.DriftError as e:
         return [ck.Report(n, ck.UNKNOWN, [f"{ck.CHECKER_ERROR}: {e}"]) for n in notes]
-    idx = functools.cache(lambda: ck._index(repo))
-    return [ck.check(repo, vault_rel, n, drift_json=dj, all_stamps=all_stamps,
-                     compare_edited=f"{vault_rel}/{n}" not in editing, git_repo=git_repo, idx=idx) for n in notes]
+    idx = functools.cache(lambda: ck._index(ws.files_root))
+    return [ck.check(ws.files_root, vault_rel, n, drift_json=dj, records=records, compare_edited=ws.doc(n) not in editing, idx=idx)
+            for n in notes]
 
 
 def needs_nobody(r: ck.Report) -> bool:
@@ -133,7 +115,7 @@ def unbound(repo: Path, vault_rel: str, rs: list[ck.Report]) -> dict[str, list[s
     """Notes that need nobody, and name code that nothing is bound to yet: note → the mentions."""
     from . import arrivals
     fine = {r.note for r in rs if needs_nobody(r)}
-    return arrivals.unbound(repo, vault_rel, st.load(repo / vault_rel), functools.cache(lambda: ck._index(repo)), only=fine)
+    return arrivals.unbound(RecordStore.at(repo, vault_rel), functools.cache(lambda: ck._index(repo)), only=fine)
 
 
 def uncovered(repo: str | Path, vault_rel: str, rs: list[ck.Report]) -> dict[str, str]:
