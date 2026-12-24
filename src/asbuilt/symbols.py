@@ -569,8 +569,10 @@ def among(m: Mention, idx: SymbolIndex, names: dict[str, set[str]], hints: list[
 
 
 def exactly(m: Mention, idx: SymbolIndex, names: dict[str, set[str]]) -> Resolution:
-    """The mention, meaning these names in these files, whatever the rules would make of it."""
-    return _finish(m, [c for f, qs in names.items() for q in sorted(qs) if (c := idx.at(f, q))], [], "name" + KEPT)
+    """The mention, meaning these names in these files, whatever the rules would make of it: each of them, though by the
+    rules a constant gives way to anything else of that name."""
+    cands = tuple(c for f, qs in names.items() for q in sorted(qs) if (c := idx.at(f, q)))
+    return Resolution(m, RESOLVED if len({c.drift_target for c in cands}) == 1 else SUPERSET if cands else UNRESOLVED, cands, "name" + KEPT)
 
 
 def _finish(m: Mention, cands: list[Symbol], hints: list[str], rule: str) -> Resolution:

@@ -644,6 +644,82 @@ def test_rebind_names_code_that_a_name_goes_to_in_the_same_file(repo, capsys):
     assert "N.md: `load_config` (line 3): src/pkg/conf.py#load_config, was src/pkg/conf.py#Config.load_config" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("file, code", [
+    ("Card.tsx", 'export const title = "a";\n\nexport interface CardProps {\n  title: string;\n}\n\nexport function Card(p: CardProps) {\n  return <h1>{p.title}</h1>;\n}\n'),
+    ("Card.mjs", 'export const title = "a";\n\nexport const CardProps = {\n  title: 1,\n};\n'),
+    ("Card.astro", '---\nconst title = "a";\ninterface CardProps {\n  title: string;\n}\n---\n<h1>{title}</h1>\n'),
+])
+def test_a_constant_stays_bound_next_to_a_member_of_its_name(repo, file, code):
+    """Found in review: names in such a file share one target, and `rebind` kept the member alone. The constant's next change passed."""
+    (repo / "src" / file).write_text(code)
+    _note(repo, "The page is called by `title`; a card takes `CardProps.title`.")
+    _commit(repo)
+    names = lambda: {q for b in st.load(repo / V).latest("N.md").bindings.values() for q in b.qualnames}  # noqa: E731
+    assert names() == {"title", "CardProps.title"}
+    assert cli.main(["rebind"]) == 0 and names() == {"title", "CardProps.title"}
+    _git(repo, "commit", "-qam", "rebound", "--allow-empty")
+    _sub(repo, f"src/{file}", '"a"', '"b"')
+    _commit(repo, blocked=True)
+
+
+@pytest.mark.parametrize("mention", ["load", "load()"])
+def test_a_word_that_the_rules_read_as_a_file_now(repo, mention, capsys):
+    """Found in review: with more Python in the note, `load` is the file `load.py` by the rules. It was dropped as "too short"."""
+    (repo / "src/load.ts").write_text("export function load() {\n  return 1;\n}\n")
+    (repo / "src/pkg/more.py").write_text("".join(f"def {n}():\n    return 1\n\n\n" for n in ("one", "two", "three")))
+    _note(repo, f"It starts with `{mention}`.")
+    _commit(repo)
+    _note(repo, f"It starts with `{mention}`. Then come `foo()`, `one()`, `two()` and `three()`.")
+    _commit(repo)
+    assert "src/load.ts#load" in _targets(repo)
+    _past_the_gate(repo, load="x = 1\n")
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0
+    out = capsys.readouterr().out
+    if mention == "load":
+        assert "src/load.ts#load" in _targets(repo) and "Nothing checks" not in out
+    else:  # by the rules, as in 0.5.0, but with the reason
+        assert "Nothing checks these any more: the name alone no longer says that it is the one in src/load.ts. Name the code" in out
+
+
+def test_a_move_of_other_code_does_not_hide_that_a_name_moved(repo, capsys):
+    """Found in review: `parse_it` went to the file that `reload()` was moved to, so nothing was said of `reload()`."""
+    (repo / "src/pkg/a1.py").write_text("class A:\n    def reload(self):\n        return 1\n")
+    (repo / "src/pkg/b1.py").write_text("def parse_it():\n    return 1\n")
+    _note(repo, "First `reload()`, then `parse_it()`.")
+    _commit(repo)
+    _past_the_gate(repo, b1="", c1="def parse_it():\n    return 1\n\n\ndef reload():\n    return 2\n")
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/c1.py#parse_it", "src/pkg/c1.py#reload"}
+    out = capsys.readouterr().out
+    assert "N.md: `reload()` (line 3): src/pkg/c1.py, was src/pkg/a1.py" in out and "parse_it" not in out
+
+
+def test_a_constant_named_like_its_file_stays_bound(repo):
+    (repo / "lib").mkdir()
+    (repo / "lib/theme.tsx").write_text("export const theme = 1;\n")
+    _note(repo, "Colours come from `theme`, in `theme.tsx`.")
+    _commit(repo)
+    _git(repo, "mv", "lib/theme.tsx", "src/theme.tsx")
+    assert cli.main(["ack", "N.md", "-m", "moved"]) == 0
+    _commit(repo)
+    assert _targets(repo) == {"src/theme.tsx"}
+    _past_the_gate(repo, hooks="def theme():\n    return 1\n")
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/theme.tsx"}
+
+
+def test_a_dropped_path_whose_file_is_there_is_not_called_missing(repo, capsys):
+    (repo / "src/big.ts").write_text("export const a = 1;\n")
+    _note(repo, "Settings are in `src/big.ts`.")
+    _commit(repo)
+    (repo / "src/big.ts").write_text("export const a = 1;\n" + "// x\n" * 700)
+    _git(repo, "commit", "-qam", "past the gate")
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == set()
+    assert st.load(repo / V).latest("N.md").dangling == []
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0 and "rebound 0 notes" in capsys.readouterr().out
+
+
 def test_the_order_of_names_is_no_news(repo, capsys):
     (repo / "src/pkg/tool.py").write_text(STORE + "\n    def reset(self):\n        return 0\n")
     _note(repo, "Rows are kept; `flush` writes them all, and `reset` drops them.")

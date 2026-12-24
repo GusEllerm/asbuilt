@@ -17,14 +17,15 @@ Fixes from moving eleven projects off livedocs.
   unbound word to code that was written after the note. 0.5.0 bound such words to unrelated code, and moved some away from the
   code they were about. **What 0.5.0's `rebind` got wrong stays as it is.** Where a note is asked about code it doesn't mean,
   write the name in full, as `Store.flush`. `asbuilt coverage` lists the words that only newer code has, with what to write if
-  the note means that code. Editing the note binds them, as before. (In a shallow clone nothing says which code is newer.)
+  the note means that code. Editing the note binds them, as before. (Where something of that name has gone since, or in a
+  shallow clone, nothing says which code is newer, and the word is bound as before.)
 
 **Reasons that are right**
 
 - A path that stops being checked because its file grew past 600 lines, or because the settings leave it out, is no longer
   called "gone".
 - `rebind` says what nothing checks any more, and why. Until now it dropped those without a word. It also names what moves to
-  other code within a file, as from a method to a function.
+  other code within a file, as from a method to a function. `check` no longer says of a file that is there that it doesn't exist.
 - `ack` without a note no longer says that every note is reconciled when some were never stamped, or have a merge conflict that
   isn't settled.
 - `check` names what changed also for a note whose last edit was committed past the gate, as `verify` does.

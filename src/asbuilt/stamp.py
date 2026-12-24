@@ -175,7 +175,8 @@ def _says_the_same(a: st.Stamp, b: st.Stamp, *, to_the_letter: bool = False) -> 
     """`to_the_letter`: a hash of an older scheme doesn't say the same, though the code is what it was."""
     tag = (lambda h: h) if to_the_letter else astdiff.current_tag
     hashes = lambda b: replace(b, members={q: tag(h) for q, h in b.members.items()}, qualnames=sorted(b.qualnames))  # noqa: E731
-    says = lambda s: (s.note_hash, {t: hashes(b) for t, b in s.bindings.items()}, s.mentions, s.unresolved, s.ambiguous, s.dangling)  # noqa: E731
+    said_in = lambda s: {t: {tuple(x) for x in raws} for t, raws in s.mentions.items()}  # noqa: E731
+    says = lambda s: (s.note_hash, {t: hashes(b) for t, b in s.bindings.items()}, said_in(s), s.unresolved, s.ambiguous, s.dangling)  # noqa: E731
     return says(a) == says(b)
 
 
@@ -228,7 +229,7 @@ class Plan:
     left: dict[str, list[str]]  # words that would bind, but only to code that was written after the note → what to write for that code
     dangling: list[str]
     carried: dict[str, st.Binding]  # target → what it was: its file doesn't parse now
-    moved_to: set[str]  # files that code the note is bound to moved to, unchanged
+    followed: dict[str, set[str]]  # mention → the files that the code it is bound to moved to, unchanged
     narrowed: set[str] = field(default_factory=set)  # words that were bound to newer code too, and now to the older alone
 
     @property
@@ -249,6 +250,11 @@ def _names_code(m: mn.Mention) -> bool:
     """Whether a mention can only be about code. `result` and `status` are words as well: they bind when
     somebody writes the note, not when some later commit happens to define one."""
     return m.kind in (mn.PATH, mn.CAPS) or m.call or m.jsx or any(ch.isupper() or ch in "._" for ch in m.text)
+
+
+def _last_names(raw: str) -> set[str]:
+    """`flush` of `flush()`, `Store.flush` and `store.py#Store.flush`."""
+    return {(m.symbol or m.text).rsplit(".", 1)[-1] for m in mn.mentions(f"`{raw}`")}
 
 
 def when_written(git_repo: Path, doc: str, text: str, words: set[str]) -> dict[str, dict[str, set[str]]] | None:
@@ -298,11 +304,11 @@ class _AsWritten:
                  rs: list[sy.Resolution], awaited: Collection[str], could_bind: Callable[[sy.Resolution], bool]):
         self.repo, self.idx, self.before, self.hints = git_repo, idx, before, sy.module_hints(doc, text)
         self._there = functools.cache(self._now)
-        rs = [r for r in rs if not _names_code(r.mention) and could_bind(r)]
+        rs = [r for r in rs if not _names_code(r.mention)]
         self.kept = {id(r.mention): own for r in rs if (own := self._keeps(r.mention)) and could_bind(own)}
         # A file's own name (`server`), or an alias that comes from it, is not a word in the code.
         self.words = {id(r.mention): r.mention.text for r in rs if id(r.mention) not in self.kept
-                      and r.mention.raw not in awaited and r.candidates and all(c.name == r.mention.text for c in r.candidates)}
+                      and r.mention.raw not in awaited and could_bind(r) and all(c.name == r.mention.text for c in r.candidates)}
         self.then = when_written(git_repo, doc, text, {*self.words.values()}) if self.words else None
         self.newer: dict[int, sy.Resolution] = {}  # mention (by id) → what it would mean with the code that was written later
         self.narrowed: set[str] = set()  # mentions that were bound to such code too, and are bound to the older alone now
@@ -319,11 +325,12 @@ class _AsWritten:
         return self._still({f: {q for q in qs if q.rsplit(".", 1)[-1] == m.text} for f, qs in self.before.get(m.raw, {}).items() if f in self.idx.all_files})
 
     def _keeps(self, m: mn.Mention) -> sy.Resolution | None:
+        if len(bound := self._bound(m)) == 1:
+            return sy.exactly(m, self.idx, bound)
         files = self.before.get(m.raw, {})
-        if len(files) == 1 and "" in files[f := next(iter(files))] and f in self.idx.all_files and sy._strip_ext(posixpath.basename(f)) == m.text:
+        if not bound and len(files) == 1 and "" in files[f := next(iter(files))] and f in self.idx.all_files and sy._strip_ext(posixpath.basename(f)) == m.text:
             return sy.Resolution(m, sy.RESOLVED, (sy.Symbol(f, "", sy.FILE),), "name:module" + sy.KEPT)
-        bound = self._bound(m)
-        return sy.exactly(m, self.idx, bound) if len(bound) == 1 else None
+        return None
 
     def __call__(self, r: sy.Resolution) -> sy.Resolution:
         if own := self.kept.get(id(r.mention)):
@@ -361,8 +368,10 @@ def _why_lost(repo: Path, raw: str, files: dict[str, set[str]], idx: sy.SymbolIn
         why = left_out(f) or ("git doesn't track it" if f not in idx.all_files else "can't be parsed here" if sy.is_code(f) and f not in idx.files else "")
         if why:
             return f": {why}" + (f" ({f})" if by_name else "")
-    if by_name and any(idx.at(f, q) for f in here for q in files[f] if q.rsplit(".", 1)[-1] == raw):
-        return NEWER if newer else ": such a short name says too little by itself. Write it with its class, as `Class.name`"
+    there = {q for f in here for q in files[f] if by_name and q.rsplit(".", 1)[-1] in _last_names(raw) and idx.at(f, q)}
+    if there:
+        return NEWER if newer else ": such a short name says too little by itself. Write it with its class, as `Class.name`" \
+            if all("." in q for q in there) else f": the name alone no longer says that it is the one in {here[0]}. {_BY_NAME}"
     if by_name or not here:
         return GONE  # its file may be here, but the name in it isn't
     f = here[0]
@@ -387,19 +396,19 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     before = previous.meant() if previous else {}
     bindings = previous.bindings if previous else {}
     broken = functools.cache(lambda path: _hashable(path) and (src := idx.read(path)) is not None and not astdiff.parses(src, path=path))
-    moved_to: set[str] = set()
+    followed: dict[str, set[str]] = defaultdict(set)
     for t, b in bindings.items():
         path = t.split("#", 1)[0]
         gone = {q for q in b.members if not broken(path) and not idx.at(path, q) and not astdiff.member_hash(idx.read(path), q, path=path)}
         dests = {dest for top, dest in (ck.moves(git_repo, doc, t, b, lambda: idx).items() if gone else ())
                  if dest and any(q == top or q.startswith(top + ".") for q in gone)}
-        moved_to |= dests
         for raw, _line in previous.mentions.get(t, []) if dests else ():
+            followed[raw] |= dests
             before[raw].update({dest: set(b.qualnames) for dest in dests})
     whole = {(raw, t) for t, b in bindings.items() if "#" not in t and "" in b.qualnames
              for raw, _ in previous.mentions.get(t, [])} if ack else set()
 
-    out = Plan(defaultdict(list), defaultdict(list), [], [], [], {}, [], {}, moved_to)
+    out = Plan(defaultdict(list), defaultdict(list), [], [], [], {}, [], {}, followed)
     unresolved: dict[str, mn.Mention] = {}
     was_text = None if ack or rules or previous is None else gitx.blob_at(git_repo, "HEAD", doc)
     could_bind = lambda r: bindable(r, file_anchors, mode=mode, idx=idx, vault_rel=vault_rel)  # noqa: E731
@@ -443,10 +452,11 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
             out.carried[t] = b
     bound = out.bound
     out.unresolved = sorted(unresolved.keys() - bound)
-    out.dangling = _dangling(ms, set(out.unresolved) - {*out.left}, previous)
     told = {r.mention.raw for r in out.ambiguous}
     first = {m.raw: m.line for m in reversed(ms)}
     out.lost = [(raw, first[raw], _why_lost(repo, raw, before[raw], idx, mode, raw in out.left)) for raw in sorted(before) if raw in first and raw not in bound | told]
+    there = {*out.left} | {raw for raw, _, why in out.lost if why != GONE}
+    out.dangling = _dangling(ms, set(out.unresolved) - there, previous)
     return out
 
 
@@ -563,12 +573,11 @@ def _turned(before: st.Stamp | None, now: st.Stamp, p: Plan, idx: sy.SymbolIndex
     for raw in sorted(was.keys() & means.keys()):
         a, b = was[raw], means[raw]
         if not a.keys() & b.keys() or raw in p.narrowed:
-            if not b.keys() & p.moved_to:
+            if not b.keys() & p.followed.get(raw, set()):
                 out.append((raw, first[raw], *(", ".join(sorted(files)) for files in (a, b))))
         elif len(a) == len(b) == 1:
             path = next(iter(a))
-            last = {(m.symbol or m.text).rsplit(".", 1)[-1] for m in mn.mentions(f"`{raw}`")}
-            x, y = ({q for q in names[path] if q.rsplit(".", 1)[-1] in last} for names in (a, b))
+            x, y = ({q for q in names[path] if q.rsplit(".", 1)[-1] in _last_names(raw)} for names in (a, b))
             if y and not x & y and any(idx.at(path, q) for q in x):
                 out.append((raw, first[raw], *(", ".join(f"{path}#{q}" for q in sorted(qs)) for qs in (x, y))))
     return out
