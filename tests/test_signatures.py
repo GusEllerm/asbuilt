@@ -83,6 +83,71 @@ def test_python_what_counts():
 
 
 @pytest.mark.unit
+def test_python_names_with_underscores_and_constants():
+    p = "pkg/store.py"
+    src = """__version__ = "1"
+LIMIT = 3
+TIMEOUT: int = 5
+_seen = {}
+class Store:
+    SIZE = 3
+    __slots__ = ("path",)
+    _open = False
+    def __init__(self, path: str): self.path = path
+    def __eq__(self, other): return self.path == other.path
+    def __load(self): ...
+    def _close(self): ...
+"""
+    edit = lambda a, b: src.replace(a, b)
+    assert set(sg.api(p, src)) == {"LIMIT", "TIMEOUT", "Store", "Store.SIZE", "Store.__slots__", "Store.__init__", "Store.__eq__"}
+    assert kinds(p, src, edit("path: str)", "path: str, mode='r')")) == {("Store.__init__", "signature")}  # how a Store is made
+    assert kinds(p, src, edit("SIZE = 3", "SIZE = 4")) == {("Store.SIZE", "signature")}
+    assert kinds(p, src, edit("TIMEOUT: int", "TIMEOUT: float")) == {("TIMEOUT", "signature")}
+    assert kinds(p, src, edit("TIMEOUT: int = 5", "TIMEOUT: int = 6")) == kinds(p, src, edit("LIMIT = 3", "LIMIT = 4")) == set()  # a value
+    assert kinds(p, src, edit("LIMIT = 3\n", "")) == {("LIMIT", "removed")}
+    assert kinds(p, src, edit('"1"', '"2"')) == kinds(p, src, edit("_close(self)", "_close(self, now)")) == set()
+
+
+@pytest.mark.unit
+def test_ts_enums_and_namespaces():
+    """Whole: what is in one is part of its own signature, and gets no line of its own."""
+    p = "src/api.ts"
+    src = """export enum Color { Red = 1, Green }
+export const enum Size { S, M }
+enum Hidden { A }
+export namespace Geo { export const R = 6371; export function area(r: number): number { return r * R } }
+namespace Inner { export const X = 1 }
+"""
+    edit = lambda a, b: src.replace(a, b)
+    api = sg.api(p, src)
+    assert set(api) == {"Color", "Size", "Geo"} and api["Color"].text == "enum Color { Red = 1, Green }"
+    assert kinds(p, src, edit("Green }", "Green, Blue }")) == kinds(p, src, edit("Red = 1", "Red = 2")) == {("Color", "signature")}
+    assert kinds(p, src, edit("const enum", "enum")) == {("Size", "signature")}
+    assert kinds(p, src, edit("area(r: number)", "area(r: number, unit = 'km')")) == {("Geo", "signature")}
+    assert kinds(p, src, edit("Green }", "Green /* leaf */ }")) == set()
+    assert kinds(p, src, edit("{ A }", "{ A, B }")) == kinds(p, src, edit("X = 1", "X = 2")) == set()  # not exported
+
+
+@pytest.mark.unit
+def test_what_an_astro_component_takes_is_its_signature():
+    p = "src/Card.astro"
+    src = """---
+interface Props { title: string; tone?: string }
+const { title } = Astro.props;
+const size = 3;
+export const prerender = true;
+---
+<article>{title}</article>
+"""
+    edit = lambda a, b: src.replace(a, b)
+    assert set(sg.api(p, src)) == {"default", "prerender"} and "title: string" in sg.api(p, src)["default"].text
+    assert kinds(p, src, edit("title: string;", "title: string; href: string;")) == {("default", "signature")}
+    assert kinds(p, src, edit("tone?: string", "tone: string")) == {("default", "signature")}
+    assert kinds(p, src, edit("<article>", "<article class='x'>")) == kinds(p, src, edit("size = 3", "size = 4")) == set()
+    assert kinds(p, src, edit("export const prerender = true;\n", "")) == {("prerender", "removed")}
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("path, src", [("src/api.ts", TS), ("pkg/models.py", PY)])
 def test_a_file_with_a_byte_order_mark_has_the_same_api(path, src):
     """Editors on Windows write one. In Python it hid the whole file."""

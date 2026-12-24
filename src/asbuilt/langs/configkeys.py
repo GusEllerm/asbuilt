@@ -19,7 +19,7 @@ import re
 import tomllib
 from typing import Any
 
-from . import BODY, COMMENT_ONLY, KEY, Change, ExtractedFile, KeyedConfigBackend, Symbol, compare, excluded
+from .base import BODY, COMMENT_ONLY, KEY, Change, ExtractedFile, KeyedConfigBackend, Symbol, compare, excluded
 
 _NAMES = frozenset({
     "package.json", "tsconfig.json", "jsconfig.json", "wrangler.json", "deno.json", "vercel.json",

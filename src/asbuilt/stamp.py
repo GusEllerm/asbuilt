@@ -471,7 +471,7 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
             if target in p.carried:
                 sigs[target] = p.carried[target].sig  # which drift.lock still has
                 continue
-            if "#" in target and not path.endswith(".py") and "cannot compute fingerprint" in str(e):
+            if "#" in target and langs.whole_file(path) and "cannot compute fingerprint" in str(e):
                 # drift can't fingerprint this symbol (JSX in a .js file, a declaration form it doesn't
                 # parse): bind the file and let the member hashes carry the substance (P24's pattern).
                 for q in quals.pop(target, []):

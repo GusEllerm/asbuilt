@@ -30,9 +30,9 @@ from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from . import (ATTRIBUTE, BODY, CLASS, COMMENT_ONLY, COMPONENT, CONSTANT, DECORATOR, ENUM, FUNCTION, INTERFACE, KEY, LOCAL, METHOD,
-               NAMESPACE, SIGNATURE, TYPE, Aliases, ApiSignature, ApiSurfaceBackend, Change, ExtractedFile, ModuleLinkingBackend, Symbol,
-               Unavailable, WholeFileBackend, compare, excluded)
+from .base import (ATTRIBUTE, BODY, CLASS, COMMENT_ONLY, COMPONENT, CONSTANT, DECORATOR, ENUM, FUNCTION, INTERFACE, KEY, LOCAL, METHOD,
+                   NAMESPACE, SIGNATURE, TYPE, Aliases, ApiSignature, ApiSurfaceBackend, Change, ExtractedFile, ModuleLinkingBackend, Symbol,
+                   Unavailable, WholeFileBackend, compare, excluded)
 from .configkeys import jsonc_loads
 
 if TYPE_CHECKING:
@@ -60,8 +60,9 @@ def _language(grammar: str) -> Language:
 
 
 class _Parsers(threading.local):
-    """This thread's parsers. One parser holds the state of the parse it is in, so two threads can't use it at once. (That
-    tree-sitter 0.26 lets no other thread run while it parses isn't promised.) A language never changes: threads share it."""
+    """This thread's parsers. One parser holds the state of the parse it is in, so two threads can't use it at once: from
+    version 0.27 on, tree-sitter lets other threads run while it reads 16,384 bytes or more, and a parser that is in use then
+    raises an error. (0.26 lets none run.) A language never changes: threads share it."""
 
     def __init__(self) -> None:
         self.by_grammar: dict[str, Parser] = {}

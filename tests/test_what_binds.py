@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from asbuilt import arrivals, astdiff, check as ck, cli, coverage, drift_io, gitx, langs, stamp as stp, stamps as st, workflows
+from asbuilt import arrivals, astdiff, check as ck, cli, coverage, drift_io, gitx, langs, stamp as stp, stamps as st, symbols as sy, workflows
 from asbuilt.langs import configkeys, python
 from asbuilt.hooks import pre_commit
 from _helpers import V, _commit, _git, _note, _state, _sub, _targets, _verify
@@ -390,6 +390,54 @@ def test_whatever_a_note_named_first_is_checked_from_the_commit_that_adds_it(con
     assert f"N.md (`{mention}`)" in capsys.readouterr().out
     _sub(config, next(iter(files)), a, b)
     _commit(config, blocked=True)
+
+
+@pytest.mark.parametrize("path, was, now, mention", [
+    ("src/ui/Header.tsx", "const x = 1;\n", "export default function () { return 1 }\n", "<Header />"),
+    ("src/ui/Header.tsx", "function Panel() { return 1 }\n", "export default function Panel() { return 1 }\n", "<Header />"),
+    ("src/Widgets/index.ts", "const x = 1;\n", "export default class { }\n", "<Widgets />"),
+])
+def test_a_file_that_gets_a_default_export_brings_the_name_of_the_file(repo, path, was, now, mention, capsys):
+    """The file was there before, and the name stands nowhere in its code."""
+    (repo / path).parent.mkdir(parents=True)
+    (repo / path).write_text(was)
+    _note(repo, f"The top is `{mention}`.")
+    _commit(repo)
+    assert _targets(repo) == set() and mention in st.load(repo / V).latest("N.md").unresolved
+    (repo / path).write_text(now)
+    _commit(repo)
+    assert f"N.md (`{mention}`)" in capsys.readouterr().out and len(_targets(repo)) == 1
+
+
+def test_only_a_key_that_is_new_in_its_file_settles_a_mention(repo):
+    """One that several files have was there before, whatever else changes beside it."""
+    for d in "xy":
+        (repo / d).mkdir()
+        (repo / d / "limits.json").write_text('{"max": 3, "min": 1}\n')
+    _note(repo, "See `limits.json#max` and `limits.json#step`.")
+    _commit(repo)
+    s = st.load(repo / V)
+    assert s.latest("N.md").ambiguous == ["limits.json#max"] and s.latest("N.md").unresolved == ["limits.json#step"]
+
+    def waiting(text):
+        (repo / "x/limits.json").write_text(text)
+        _git(repo, "add", "-A")
+        return arrivals.notes(repo, V, ["x/limits.json"], s, drift_io.lock(repo))
+    assert waiting('{"max": 4, "min": 2}\n') == {}
+    assert waiting('{"max": 4, "min": 1, "step": 1}\n') == {"N.md": ["limits.json#step"]}
+
+
+@pytest.mark.parametrize("cfg, why", [
+    ({}, {"src/a.py": None, "scripts/a.py": "tests, ", "scripts/package.json": "tests, ", "scripts/data.json": None, "docs/x.txt": None, "data.json": None}),
+    ({"code_roots": ["scripts"]}, {"src/a.py": "outside the `code_roots`", "scripts/a.py": None, "scripts/package.json": "tests, ", "scripts/data.json": None}),
+    ({"ignore_paths": ["scripts/**"]}, {"src/a.py": None, "scripts/a.py": "left out by `ignore_paths`", "scripts/data.json": "left out by `ignore_paths`"}),
+])
+def test_why_a_file_is_not_read(repo, cfg, why):
+    """Data in such a folder is not read for its names anywhere, so its folder is no reason."""
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": V, **cfg}))
+    said = sy.left_out(repo)
+    for path, start in why.items():
+        assert said(path) is None if start is None else said(path).startswith(start), (path, said(path))
 
 
 def test_a_plain_word_does_not_bind_by_itself(repo):

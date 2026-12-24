@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import posixpath
 import re
 import sys
 import unicodedata
@@ -87,7 +88,7 @@ def read(raw: dict[str, Any]) -> Config:
         return p
 
     return Config(
-        vault=_get(raw, "vault", None, lambda v: isinstance(v, str), "a path") or None,
+        vault=_get(raw, "vault", None, lambda v: isinstance(v, str) and bool(v.strip()), "a path"),  # without one, the gate checks nothing
         snapshot_globs=_strings(raw, "snapshot_globs"),
         gate=_one_of(raw, "gate", "commit", "branch"),
         action_versions=_one_of(raw, "action_versions", "ask", "pass"),
@@ -123,8 +124,14 @@ def _count(v: Any) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and v >= 0
 
 
+_DRIVE = re.compile(r"[A-Za-z]:")
+
+
 def _inside(v: Any) -> bool:
-    return isinstance(v, str) and bool(v) and not v.startswith(("/", "~")) and ".." not in v.split("/")
+    """Whether it is a path to something in the vault, from the vault's own folder and written with `/`: one that means the
+    same on every system, and never the vault itself."""
+    return (isinstance(v, str) and not v.startswith(("/", "~")) and not _DRIVE.match(v) and "\\" not in v and "\0" not in v
+            and ".." not in v.split("/") and posixpath.normpath(v).strip() not in ("", "."))
 
 
 def vault_path(repo: str | Path, vault: str) -> str:

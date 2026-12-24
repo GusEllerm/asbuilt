@@ -13,8 +13,8 @@ import functools
 import hashlib
 from collections.abc import Callable
 
-from . import (ATTRIBUTE, BODY, CLASS, COMMENT_ONLY, CONSTANT, DECORATOR, FUNCTION, METHOD, SIGNATURE, ApiSignature,
-               ApiSurfaceBackend, Change, ExtractedFile, Symbol, compare, excluded)
+from .base import (ATTRIBUTE, BODY, CLASS, COMMENT_ONLY, CONSTANT, DECORATOR, FUNCTION, METHOD, SIGNATURE, ApiSignature,
+                   ApiSurfaceBackend, Change, ExtractedFile, Symbol, compare, excluded)
 
 Function = ast.FunctionDef | ast.AsyncFunctionDef
 

@@ -1,14 +1,18 @@
 """The language backends: which one reads a file, what each can do, and what they share (`asbuilt.langs`)."""
 
+import ast
+import graphlib
+import importlib.util
 import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
 from asbuilt import arrivals, astdiff, coverage, install, langs, symbols as sy
-from asbuilt.langs import configkeys, python, typescript
+from asbuilt.langs import base, configkeys, python, typescript
 
 PY, TS, KEYS = python.BACKEND, typescript.BACKEND, configkeys.BACKEND
 PY_MATCHES = python.member_matches
@@ -182,28 +186,68 @@ def test_without_the_parser_a_web_project_is_told(tmp_path, monkeypatch, capsys)
 
 @pytest.mark.unit
 def test_each_thread_has_its_own_parser():
-    """A parser keeps the state of the parse it is in. The binding of today lets no other Python thread run
-    meanwhile; one that does would mix two files up."""
+    """A parser keeps the state of the parse it is in. While tree-sitter 0.27 reads 16,384 bytes or more, other threads run,
+    and one that wanted the same parser would get an error. What was read is shared: several threads ask one tree at once."""
     n = 8
-    together, made, results = threading.Barrier(n), [None] * n, [None] * n
-    source = lambda i, j: f"export class C{i} {{\n  m{j}(x: number) {{ return x + {i * j} }}\n}}\n" * 20
+    together = threading.Barrier(n, timeout=30)
+    source = lambda i, members: f"export class C{i} {{\n" + "".join(f"  m{j}(x: number) {{ return x + {i * j} }}\n" for j in range(members)) + "}\n"
+    small, large = [source(i, 20) for i in range(n)], [source(i, 600) for i in range(n)]
+    assert all(len(s) < 16_384 for s in small) and all(len(s) >= 16_384 for s in large)
+    hashes = lambda text, i: [TS.member_hash("a.ts", text, f"C{i}.m{j}") for j in (0, 7, 19)]
 
-    def work(i):
-        together.wait(10)
-        made[i] = (typescript._parser("ts"), typescript._parser("tsx"))
-        together.wait(10)
-        results[i] = [TS.member_hash("a.ts", source(i, j), f"C{i}.m{j}") for j in range(20)]
-
-    threads = [threading.Thread(target=work, args=(i,)) for i in range(n)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(30)
-    assert len({id(p) for pair in made for p in pair}) == 2 * n
+    with ThreadPoolExecutor(n) as pool:
+        def at_once(work):
+            """`work(0)` to `work(7)`, each in a thread of its own: none starts before all have one. An error in one is raised here."""
+            return list(pool.map(lambda i: (together.wait(), work(i))[1], range(n)))
+        made = at_once(lambda i: [typescript._parser(g) for g in ("ts", "tsx", "ts")])
+        assert all(a is again for a, _, again in made) and len({id(p) for a, b, _ in made for p in (a, b)}) == 2 * n
+        typescript._module.cache_clear()
+        apart = at_once(lambda i: [hashes(small[i], i), hashes(large[i], i)])
+        typescript._module.cache_clear()
+        first = at_once(lambda i: hashes(large[0], 0))  # all want to read one file
+        again = at_once(lambda i: hashes(large[0], 0))  # which has been read by now
+        assert typescript._module.cache_info().hits >= 3 * n
     typescript._module.cache_clear()
-    assert results == [[TS.member_hash("a.ts", source(i, j), f"C{i}.m{j}") for j in range(20)] for i in range(n)]
-    with ThreadPoolExecutor(1) as one:  # and one thread has one, however many files it reads
-        assert one.submit(lambda: typescript._parser("ts") is typescript._parser("ts")).result()
+    assert apart == [[hashes(small[i], i), hashes(large[i], i)] for i in range(n)]
+    assert first == again == [hashes(large[0], 0)] * n and None not in first[0]
+
+
+def _imports(package):
+    """Which modules of a package import which, wherever the import is written: at the top, in a function or for types only."""
+    files = {f"{package.__name__}.{f.stem}".removesuffix(".__init__"): f for f in Path(package.__file__).parent.glob("*.py")}
+    found = {}
+    for name, f in files.items():
+        out = set()
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                out |= {a.name for a in node.names}
+            elif isinstance(node, ast.ImportFrom):
+                start = importlib.util.resolve_name("." * node.level + (node.module or ""), package.__name__) if node.level else node.module
+                out |= {start, *(f"{start}.{a.name}" for a in node.names)}
+        found[name] = out & files.keys()
+    return found
+
+
+@pytest.mark.unit
+def test_the_modules_of_langs_do_not_import_each_other_in_a_circle():
+    """The backends need what is in `base`, never the package that looks them up."""
+    found = _imports(langs)
+    list(graphlib.TopologicalSorter(found).static_order())  # raises CycleError
+    assert found["asbuilt.langs.base"] == set() and found["asbuilt.langs"] == found.keys() - {"asbuilt.langs"}
+
+
+@pytest.mark.unit
+def test_what_every_module_may_use_is_offered_by_langs():
+    assert set(langs.__all__) == {n for n in vars(langs) if not n.startswith("_") and n not in ("annotations", "functools", "LOOKUP")
+                                  and not isinstance(getattr(langs, n), type(langs))} and langs.Symbol is base.Symbol
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("path, extension", [
+    ("a.py", ".py"), ("web/x.test.tsx", ".tsx"), ("Makefile", ""), ("bin/run", ""), ("", ""), (".gitignore", ".gitignore"), ("a.", "."),
+])
+def test_the_extension_of_a_path(path, extension):
+    assert langs._extension(path) == extension
 
 
 def test_no_parser_is_loaded_before_a_file_needs_it():

@@ -42,6 +42,8 @@ def test_which_modules_bind_whole(raw, whole):
 @pytest.mark.parametrize("raw, message", [
     ({"vault": 1}, '"vault" in config.json is a path, not 1'),
     ({"vault": ["vault"]}, '"vault" in config.json is a path'),
+    ({"vault": ""}, '"vault" in config.json is a path, not \'\''),
+    ({"vault": " \t"}, '"vault" in config.json is a path'),
     ({"snapshot_globs": "Reviews/*"}, '"snapshot_globs" in config.json is a list of strings, not \'Reviews/*\''),
     ({"ignore_paths": "content/**"}, '"ignore_paths" in config.json is a list of strings'),
     ({"ignore_paths": ["content/**", None]}, '"ignore_paths" in config.json is a list of strings'),
@@ -57,6 +59,7 @@ def test_which_modules_bind_whole(raw, whole):
     ({"file_anchors": "false"}, '"file_anchors" in config.json is true or false, not \'false\''),
     ({"file_anchors": 1}, '"file_anchors" in config.json is true or false'),
     ({"memory": "Home.md"}, '"memory" in config.json is an object, {…}, not \'Home.md\''),
+    ({"memory": []}, '"memory" in config.json is an object, {…}, not []'),
     ({"memory": {"home": ""}}, '"memory.home" in config.json is a path in the vault'),
     ({"memory": {"home": "/Home.md"}}, '"memory.home" in config.json is a path in the vault'),
     ({"memory": {"templates_dir": "~/Templates"}}, '"memory.templates_dir" in config.json is a path in the vault'),
@@ -64,11 +67,37 @@ def test_which_modules_bind_whole(raw, whole):
     ({"memory": {"decision_log": ["D.md"]}}, '"memory.decision_log" in config.json is a path in the vault'),
     ({"memory": {"home_max_words": "2000"}}, '"memory.home_max_words" in config.json is a number of words, or 0, not \'2000\''),
     ({"memory": {"home_max_words": False}}, '"memory.home_max_words" in config.json is a number of words'),
+    ({"memory": {"home_max_words": True}}, '"memory.home_max_words" in config.json is a number of words'),
+    ({"memory": {"home_max_words": -1}}, '"memory.home_max_words" in config.json is a number of words, or 0, not -1'),
 ])
 def test_a_value_that_a_setting_cannot_have_is_named(raw, message):
     with pytest.raises(config.ConfigError) as e:
         config.read(raw)
     assert str(e.value).startswith(message)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("key", ["home", "decision_log", "sessions_dir", "templates_dir"])
+def test_a_path_in_the_vault_leads_to_something_in_it(key):
+    read = lambda p: getattr(config.read({"memory": {key: p}}).memory, key)
+    for p in ("Home.md", "Log/2026", "Log/", "./Log", "Start Here.md", ".hidden/Log", "a..b", "...", "Café.md", "10:30.md"):
+        assert read(p) == p
+    for p in ("", "  ", ".", "./", "././", "./ ", "..", "Log/..", "Log/../..", "../Log", "/", "/Log", "~", "~me/Log",
+              "..\\escape", "Log\\2026", "\\\\host\\Log", "C:/Windows", "c:Log", "C:", "\0", "Log\0.md"):
+        with pytest.raises(config.ConfigError, match=f"^\"memory.{key}\" in config.json is a path in the vault, not "):
+            read(p)
+
+
+@pytest.mark.parametrize("vault", ["", "   "])
+def test_a_vault_without_a_name_does_not_switch_the_gate_off(repo, vault, capsys):
+    """It was taken for no vault at all, and then there is nothing to check."""
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": vault}))
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _git(repo, "add", "-A")
+    assert cli.main(["hook", "pre-commit"]) == 1 and '"vault" in config.json is a path, not ' in capsys.readouterr().out
+    for command in (["verify"], ["init"]):
+        assert cli.main(command) == 2 and '"vault" in config.json is a path, not ' in capsys.readouterr().err, command
+    assert cli.main(["init", "--vault", V]) == 0 and config.load(repo).vault == V
 
 
 def test_a_wrong_setting_stops_the_gate_and_verify(repo, capsys):

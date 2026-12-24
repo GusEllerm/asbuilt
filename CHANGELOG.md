@@ -8,8 +8,8 @@ What changed for people who use asbuilt. How to upgrade is in
 - A `tsconfig.json` that holds a list, or that is nested too deeply to read, no longer stops every command with a traceback.
 - A setting in `.asbuilt/config.json` with a value it can't have stops every command, and the message names it. Until now some
   were misread without a word: `"ignore_paths": "*.md"`, a string where a list belongs, was read letter by letter, and its
-  `*` left out every file, so nothing was checked. If the message comes up after the upgrade, check what the setting was meant
-  to do: it may have done something else. A key that is `null` counts as left out. `init` puts a wrong `vault` or `gate` right if
+  `*` left out every file, so nothing was checked. An empty name, `"vault": ""`, was taken for no vault at all, and commits passed
+  unchecked. If the message comes up after the upgrade, check what the setting was meant to do: it may have done something else. A key that is `null` counts as left out. `init` puts a wrong `vault` or `gate` right if
   you give it `--vault` or `--gate`, and refuses to run while another setting is wrong. The key `memory` is taken, for a later
   version: nothing uses it yet, but its values are checked like the others.
 - A `config.json` that isn't UTF-8, is nested too deeply, or holds a number of thousands of digits stops every command with a
