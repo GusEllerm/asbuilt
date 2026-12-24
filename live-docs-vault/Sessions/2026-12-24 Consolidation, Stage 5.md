@@ -15,7 +15,7 @@ Follows [[2026-12-24 Consolidation, Stage 4]].
 
 ## Goal
 
-The user passed on the architect's brief for stage 5 (D39): break the circle of `affected`, `arrivals`, `check` and `stamp`, fix the engine's known faults on the way, and hold the result in place with tests. On a branch of its own, `consolidation/stage-5-engine-dag`, up to a pull request that waits for review. No new version.
+The user passed on the architect's brief for stage 5 (D39): break the circle of `affected`, `arrivals`, `check` and `stamp`, fix the engine's known faults on the way, and hold the result in place with tests. On a branch of its own, `consolidation/stage-5-engine-dag`, up to a pull request that waits for review. No new version. It was merged the same day, after an audit (D41).
 
 ## What was done
 
