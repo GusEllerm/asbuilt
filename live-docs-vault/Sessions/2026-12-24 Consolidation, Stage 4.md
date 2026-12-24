@@ -15,7 +15,7 @@ Follows [[2026-12-24 Consolidation, Stages 1 to 3]].
 
 ## Goal
 
-The user passed on the architect's brief for stage 4 (D36): one lock for all writers, atomic writes, names escaped as TOML in one place, `Workspace`, `RecordStore` and `SnapshotSession`, and four faults in caches and hooks. On a branch of its own, `consolidation/stage-4-store-locks`, up to a pull request that waits for review. Not merged, no new version.
+The user passed on the architect's brief for stage 4 (D36): one lock for all writers, atomic writes, names escaped as TOML in one place, `Workspace`, `RecordStore` and `SnapshotSession`, and four faults in caches and hooks. On a branch of its own, `consolidation/stage-4-store-locks`, up to a pull request that waits for review. No new version. Merged the same day (D38).
 
 ## What was done
 
@@ -77,8 +77,8 @@ Agent decisions; the user can change each.
 
 ## Open threads / next steps
 
-1. **An `ack` that meets a `git commit -a` or `git commit <path>` can't stage its records.** git keeps the index to itself until the hook is done. The `ack` ends with 2 and says what to run; the records are written. A commit that has nothing to do with the notes no longer waits for the `ack`, so that window is now about a second (the start of the gate), and not up to a minute. It was so in 0.5.1 too. Trying `git add` again for a few seconds would close most of it. Not built: the audit didn't ask for it.
-2. **The architect's last look,** then the merge. Stage 5 (`moves.py`, `planner.py`, `checker.py`, `audit.py`, and the import cycle of `affected`, `arrivals`, `check` and `stamp`) isn't started.
+1. **An `ack` that meets a `git commit -a` or `git commit <path>` can't stage its records.** git keeps the index to itself until the hook is done. The `ack` ends with 2 and says what to run; the records are written. A commit that has nothing to do with the notes no longer waits for the `ack`, so that window is now about a second (the start of the gate), and not up to a minute. It was so in 0.5.1 too. Trying `git add` again for a few seconds would close most of it. Not built: the architect agreed to leave it.
+2. **Stage 5** (`moves.py`, `planner.py`, `checker.py`, `audit.py`, and the import cycle of `affected`, `arrivals`, `check` and `stamp`) isn't started.
 3. **A reader can still meet a `drift.lock` that drift is writing,** because drift writes in place and reading takes no lock. `verify` or a hook then says that it can't be read. It is only possible while another command stamps in the same checkout.
 4. **The two files aren't replaced as a pair.** An interruption between them leaves one new and one old, which the next check reports as changed.
 5. **On Windows only threads take turns,** because there is no `flock`.
