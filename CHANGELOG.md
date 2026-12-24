@@ -67,13 +67,19 @@ What changed for people who use asbuilt. How to upgrade is in
   with the code. Both name all such files; they named one for each note.
 - A deleted file doesn't count as moved because one constant that the note names is in another file now. The gate acked that by itself.
   A file that is all there under another name still counts as moved, also with other comments.
+- A note that was edited past the gate, and whose code has changed as well, is asked about by the commit that changes it, also if that
+  commit brings something else that the note was waiting for. The gate acked the note then, "because the code it names arrived".
+- Code that is gone from its file, and that another file had at the last commit already, counts as moved only if git's history says that
+  the other file didn't have it when the note was stamped. Otherwise one of two copies may have been removed. Where the history
+  doesn't say, as in a shallow clone, `verify` passed. It asks now, so give the CI job `fetch-depth: 0`, as in the guide.
 - `check` shows the code that was stamped, or none. After an ack of a new decorator it could show the code from before that ack as what
   the note was checked against.
 - A note that 0.4 or earlier bound to asbuilt's own settings, because it says `config.json`, is no longer told that nothing checks that
   any more.
 - `"code_roots": [""]` stops every command with a message, and so do `"/"`, `"."` and paths that lead out of the repository. No file is
   in such a folder, so every code file was left out, without a word. `"./src"` works like `"src"`.
-- `verify` searches git's history once for code that several notes are about. It did so for each of them.
+- `verify` searches git's history once for code that several notes are about, if 0.5 or later stamped them. It did so for each of them.
+  In `--json`, `base_commit` can therefore be another commit than before with the same code in it.
 
 **Gone**
 

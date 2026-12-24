@@ -265,20 +265,22 @@ def test_init_says_that_asking_per_branch_needs_ci(repo, capsys):
 def test_a_bare_ack_names_the_files_that_it_cannot_read(repo, capsys):
     """Nothing in those was compared, so the notes about them are not known to be right."""
     (repo / "src/pkg/b.py").write_text("def new():\n    return 1\n")
-    (repo / V / "New.md").write_text("# New\n\nUses `new()` and `foo()`.\n")
+    (repo / "src/pkg/c.py").write_text("def newer():\n    return 1\n")
+    (repo / V / "New.md").write_text("# New\n\nUses `new()`, `newer()` and `foo()`.\n")
     _commit(repo)
     capsys.readouterr()
     assert cli.main(["ack"]) == 0 and capsys.readouterr().out == "every note is reconciled with the code\n"
     before = (repo / STAMPS).read_text()
     _sub(repo, "src/pkg/a.py", "def bar", "def bar(")
     _sub(repo, "src/pkg/b.py", "def new", "def new(")
+    _sub(repo, "src/pkg/c.py", "def newer", "def newer(")
     assert cli.main(["ack"]) == 0 and _verify() == 0
-    said = "not checked, because src/pkg/a.py, src/pkg/b.py can't be parsed: A.md, B.md, New.md"
+    said = "not checked, because src/pkg/a.py, src/pkg/b.py, src/pkg/c.py can't be parsed: A.md, B.md, New.md"
     out = capsys.readouterr().out
     assert out.startswith(said + "\nasbuilt verify: ") and out.count(said) == 2 and "reconciled" not in out
     _sub(repo, "src/pkg/a.py", "def bar(", "def bar")
     _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
     assert cli.main(["ack"]) == 1
     out = capsys.readouterr().out
-    assert "not checked, because src/pkg/b.py can't be parsed: New.md\n" in out and "2 notes need you" in out
+    assert "not checked, because src/pkg/b.py, src/pkg/c.py can't be parsed: New.md\n" in out and "2 notes need you" in out
     assert (repo / STAMPS).read_text() == before

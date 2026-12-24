@@ -29,6 +29,7 @@ LAYERS = [
 ]
 RANK = {f"asbuilt.{m}": i for i, (_, _, ms) in enumerate(LAYERS) for m in ms.split()}
 ANYBODYS = {"_replace", "_asdict", "_fields", "_make", "_exit"}  # documented for everybody's use: those of a namedtuple, and `os._exit`
+AT_HOME = {("asbuilt.stamps", "all_stamps._lines")}  # a class's own module, which asks an object of it
 
 
 def _package():
@@ -80,22 +81,17 @@ def _private(name):
 
 
 def _reached_into(sources):
-    """Private names of one module that another one uses: imported, or asked of something that it didn't define itself."""
+    """Private names of one module that another one uses: imported, or asked of anything but the object that asks. What an object is
+    can't be read from the source, so one that a module made itself is no exception, but for those in AT_HOME."""
     out = []
     for name, text in sources.items():
         tree = ast.parse(text)
-        aliases, taken = _imported(name, tree, sources)
-        out += [(name, f"{m}.{x}") for m, x in taken if _private(x)]
-        modules = {a for names in aliases.values() for a in names}
-        own = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store)} | ANYBODYS
-        for c in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)):
-            own |= {n.name for n in c.body if isinstance(n, ast.FunctionDef)}
-            own |= {t.id for n in c.body if isinstance(n, ast.Assign | ast.AnnAssign) for t in ast.walk(n) if isinstance(t, ast.Name)
-                    and isinstance(t.ctx, ast.Store)}
+        out += [(name, f"{m}.{x}") for m, x in _imported(name, tree, sources)[1] if _private(x) or x == "*"]
         for n in ast.walk(tree):
-            if isinstance(n, ast.Attribute) and _private(n.attr) and (ast.unparse(n.value) in modules or n.attr not in own):
+            if isinstance(n, ast.Attribute) and _private(n.attr) and n.attr not in ANYBODYS and ast.unparse(n.value) not in ("self", "cls") \
+                    and (name, ast.unparse(n)) not in AT_HOME:
                 out.append((name, ast.unparse(n)))
-            if isinstance(n, ast.Call) and ast.unparse(n.func) in ("getattr", "setattr") and len(n.args) > 1 \
+            if isinstance(n, ast.Call) and ast.unparse(n.func) in ("getattr", "setattr", "hasattr", "delattr") and len(n.args) > 1 \
                     and isinstance(n.args[1], ast.Constant) and _private(str(n.args[1].value)):
                 out.append((name, ast.unparse(n)))
     return sorted(out)
@@ -153,11 +149,16 @@ def test_these_find_an_import_wherever_and_however_it_is_written(written):
     ("from .b import B\nB()._x", ["B()._x"]),
     ("from . import b\ngetattr(b, '_x')", ["getattr(b, '_x')"]),
     ("from . import b\nclass C:\n    def _x(self): ...\nb._x", ["b._x"]),
-    ("class C:\n    def __init__(self, other):\n        self._x = other._x\n    def _y(self):\n        return self._y", []),
+    ("from . import b\ndef f():\n    return hasattr(b, '_x')", ["hasattr(b, '_x')"]),
+    ("from .b import *", ["asbuilt.b.*"]),
+    ("from . import c\nc.b._x", ["c.b._x"]),
+    ("from .b import B\nclass C:\n    def __init__(self, b: B):\n        self._x = b._x\n        self.b, self._y = b, self._x\n"
+     "    def z(self):\n        return self.b._y", ["b._x", "self.b._y"]),  # its own have the same names
+    ("class C:\n    def _y(self):\n        self._x = self._y\n    @classmethod\n    def z(cls):\n        return cls._y", []),
     ("from . import __version__\nx._replace(a=1)", []),
 ])
 def test_these_find_a_private_name_however_it_is_reached(written, found):
-    assert _reached_into({"asbuilt": "", "asbuilt.a": written, "asbuilt.b": ""}) == [("asbuilt.a", x) for x in found]
+    assert _reached_into({"asbuilt": "", "asbuilt.a": written, "asbuilt.b": "", "asbuilt.c": "from . import b"}) == [("asbuilt.a", x) for x in found]
 
 
 def test_little_is_loaded_when_there_is_nothing_to_do(repo):

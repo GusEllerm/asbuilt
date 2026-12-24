@@ -13,7 +13,8 @@ from . import astdiff, drift_io, gitx, langs, stamps as st, symbols as sy
 from .workspace import Workspace
 
 Source = tuple[str, str]  # a commit, and a file's text in it
-_Checked = tuple[str, str, str, frozenset[tuple[str, str]]]  # a target, and all the hashes that a stamp has of it
+# A target, and all the hashes that a stamp has of it. Before them the note, if they are not all there is to know (`_say_it_all`).
+_Checked = tuple[str, str, str, str, frozenset[tuple[str, str]]]
 
 
 class CodeView:
@@ -26,7 +27,7 @@ class CodeView:
         self.git_repo = ws.git_root
         self.content: Callable[[str], bytes | None] = functools.cache(
             lambda path: (repo / path).read_bytes() if (repo / path).is_file() else None)
-        self.stamped: dict[_Checked, Source] = {}  # what a binding was made from, whichever note has it
+        self.stamped: dict[_Checked, Source] = {}  # what a binding was made from
         self.not_found: set[tuple[str, _Checked]] = set()  # with the note: the history of another one's binding may still have it
 
     def _source(self, target: str) -> tuple[str, str, str | None]:
@@ -51,11 +52,12 @@ def stamped_source(code: CodeView, doc: str, target: str, binding: st.Binding) -
     """The commit and the text of the file as it was when the binding was made; (None, None) if this clone's
     history doesn't have it. The commit that brought the binding in is only a candidate: after a merge, a rebase or
     a squash, and in a shallow clone always, it holds later changes as well, and comparing with those made
-    a real change look like none (until 0.2.3). Notes that bind the same code share what is found: a text with the
-    same hashes is what the other one was checked against too."""
-    key = target, binding.sig, binding.deco, frozenset(binding.members.items())
+    a real change look like none (until 0.2.3). Notes that bind the same code share what is found, if their hashes
+    say all there is to know about it. So the commit may be one from before this note was stamped, or after."""
+    whose = "" if _say_it_all(binding) else doc
+    key = whose, target, binding.sig, binding.deco, frozenset(binding.members.items())
     if key not in code.stamped and (doc, key) not in code.not_found:
-        near = (s for (t, sig, *_), s in code.stamped.items() if (t, sig) == (target, binding.sig))  # another member of the same class
+        near = () if whose else [s for (w, t, sig, *_), s in code.stamped.items() if (w, t, sig) == ("", target, binding.sig)]
         if found := next((s for s in near if _is_from(s[1], target, binding)), None) or _in_history(code.git_repo, doc, target, binding):
             code.stamped[key] = found
         else:
@@ -63,25 +65,32 @@ def stamped_source(code: CodeView, doc: str, target: str, binding: st.Binding) -
     return code.stamped.get(key, (None, None))
 
 
-def _in_history(git_repo: Path, doc: str, target: str, binding: st.Binding) -> Source | None:
+def _say_it_all(binding: st.Binding) -> bool:
+    """Whether a text with these hashes is as good as the one they were made from. Not if something has only drift's, which leaves out
+    decorators and lines of a string, nor if one is from before 0.5: that is of a name's first definition, also where it has more."""
+    hashes = [binding.members.get(q, "") for q in binding.qualnames]
+    return bool(hashes) and all(":" in h and astdiff.current_tag(h) == h for h in hashes)
+
+
+def _in_history(git_repo: Path, doc: str, target: str, binding: st.Binding, *, deco: bool = True) -> Source | None:
     path = target.split("#", 1)[0]
     try:
         for base in gitx.diff_bases(git_repo, doc, target, binding.sig):
             raw = gitx.blob_bytes(git_repo, base, path)
             if raw is None or drift_io.fingerprint(target, raw, git_repo) != binding.sig:
                 continue
-            if _is_from(src := raw.decode("utf-8", "replace"), target, binding):
+            if _is_from(src := raw.decode("utf-8", "replace"), target, binding, deco=deco):
                 return base, src
     except gitx.GitError:
         pass
     return None
 
 
-def _is_from(src: str, target: str, binding: st.Binding) -> bool:
+def _is_from(src: str, target: str, binding: st.Binding, *, deco: bool = True) -> bool:
     """Whether a text with drift's fingerprint of a binding has the rest of it as well. That leaves out decorators, and lines that a
     string constant got."""
     path, _, top = target.partition("#")
-    return (not top or astdiff.decorator_hash(src, top, path=path) == binding.deco) \
+    return (not top or not deco or astdiff.decorator_hash(src, top, path=path) == binding.deco) \
         and all(astdiff.member_matches(h, src, q, path=path, first=True) for q, h in binding.members.items() if ":" in h)
 
 
@@ -97,10 +106,14 @@ def moves(code: CodeView, doc: str, target: str, binding: st.Binding, idx: Calla
     git_repo = code.git_repo
 
     @functools.cache
-    def before() -> str | None:
-        """The last commit known to have it where it was."""
+    def before() -> str:
+        """The last commit known to have it where it was. This note's own: what another one was stamped with says nothing of what else
+        there was when this one was. Whatever its decorators, as an ack of those is not in drift.lock. And the last commit
+        if none is known: what isn't there yet has arrived with this change, and what is may have been a copy all along."""
         at_head = gitx.blob_at(git_repo, "HEAD", old_path) or ""
-        return "HEAD" if any(astdiff.symbol_source(at_head, x, path=old_path) for x in tops) else stamped_source(code, doc, target, binding)[0]
+        if any(astdiff.symbol_source(at_head, x, path=old_path) for x in tops):
+            return "HEAD"
+        return (_in_history(git_repo, doc, target, binding, deco=False) or ("HEAD", ""))[0]
 
     def has(src: str | None, path: str, members: dict[str, str]) -> bool:
         for q, h in members.items():
@@ -130,7 +143,7 @@ def moves(code: CodeView, doc: str, target: str, binding: st.Binding, idx: Calla
         members = {q: h for q, h in binding.members.items() if q == name or q.startswith(name + ".")}
         out[name] = next((c.path for c in idx().by_qualname(name) if c.path != old_path and c.qualname == name
                           and has(idx().read(c.path), c.path, members)
-                          and not ((base := before()) and has(gitx.blob_at(git_repo, base, c.path), c.path, members))), None)
+                          and not has(gitx.blob_at(git_repo, before(), c.path), c.path, members)), None)
     if rest := [q for q in binding.qualnames if q not in binding.members]:
         there = set(out.values())
         dest = there.pop() if len(there) == 1 else None

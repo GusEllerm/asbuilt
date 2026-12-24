@@ -149,13 +149,17 @@ def test_code_that_arrives_is_bound_to_the_notes_that_named_it(repo, capsys):
     _commit(repo, blocked=True)
 
 
-def test_an_arrival_does_not_vouch_for_another_change(repo):
+@pytest.mark.parametrize("edited", [False, True])
+def test_an_arrival_does_not_vouch_for_another_change(repo, edited, capsys):
     _note(repo, "Will call `later()`, next to `foo()`.")
     _commit(repo)
+    if edited:  # past the gate, so nobody says that it was read against `foo()` as it is now
+        _sub(repo, f"{V}/N.md", "Will call", "Is going to call")
+        _git(repo, "commit", "-qam", "x", "--no-verify")
     (repo / "src/pkg/new.py").write_text("def later():\n    return 1\n")
     _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
     _commit(repo, blocked=True)
-    assert _targets(repo) == {"src/pkg/a.py#foo"}
+    assert '"N" is CHANGED' in capsys.readouterr().out and _targets(repo) == {"src/pkg/a.py#foo"}
     assert cli.main(["ack", "N.md", "A.md", "-m", "fine"]) == 0
     assert _targets(repo) == {"src/pkg/a.py#foo", "src/pkg/new.py#later"}
 
@@ -1762,8 +1766,11 @@ def test_a_binding_made_by_mistake_is_not_missed(repo, capsys):
     _note(repo, "Uses `foo()`. The server reads `config.json`.")
     _commit(repo)
     s = st.load(repo / V).latest("N.md")
+    key = astdiff.member_hash(json.dumps({"vault": V}), "vault", path="config.json")
     for own in (".asbuilt/config.json", ".livedocs/config.json"):
-        s.bindings[own], s.mentions[own] = st.Binding("drift:1", "", [""]), [["config.json", 3]]
+        s.bindings[own], s.mentions[own] = st.Binding("drift:1", "", ["vault"], {"vault": key}), [["config.json", 3]]
+    (repo / "app.config.json").write_text(json.dumps({"vault": V}))  # no place for the settings of `.livedocs/` to have moved to
+    _git(repo, "add", "-A")
     assert s.meant() == {"foo()": {"src/pkg/a.py": {"foo"}}} and s.paths() == {"src/pkg/a.py"}
     st.put(repo / V, s)
     ws = Workspace.at(repo, V)
