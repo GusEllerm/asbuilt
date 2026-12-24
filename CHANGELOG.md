@@ -18,7 +18,8 @@ Fixes from moving eleven projects off livedocs.
   code they were about. **What 0.5.0's `rebind` got wrong stays as it is.** Where a note is asked about code it doesn't mean,
   write the name in full, as `Store.flush`. `asbuilt coverage` lists the words that only newer code has, with what to write if
   the note means that code. Editing the note binds them, as before. (Where something of that name has gone since, or in a
-  shallow clone, nothing says which code is newer, and the word is bound as before.)
+  shallow clone, nothing says which code is newer, and the word is bound as before. So is one that is a file's name, as
+  `status` for the default export of `status.ts`.)
 
 **Reasons that are right**
 

@@ -720,6 +720,66 @@ def test_a_dropped_path_whose_file_is_there_is_not_called_missing(repo, capsys):
     assert cli.main(["rebind"]) == 0 and "rebound 0 notes" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("mention, old, new, full", [
+    ("flush()", STORE, FLUSH, "Store.flush"),
+    ("Point", "from collections import namedtuple\n\nPoint = namedtuple('Point', 'x y')\n", "class Point:\n    x = 1\n", "Point"),
+])
+def test_rebind_names_a_tie_it_drops_since_several_files_define_the_name(repo, mention, old, new, full, capsys):
+    """Found in review: it was one more in a count, and the next change to the code passed."""
+    (repo / "src/pkg/tool.py").write_text(old)
+    _note(repo, f"`{mention}` is used, and so is `foo()`.")
+    _commit(repo)
+    _past_the_gate(repo, log=new, net=new)
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/a.py#foo"}
+    out = capsys.readouterr().out
+    assert ("Nothing checks these any more, because several files define that name now. If the note still means this one, write it so: "
+            f"`src/pkg/tool.py#{full}`:\n  N.md: `{mention}` (line 3)") in out
+    _note(repo, f"`src/pkg/tool.py#{full}` is used, and so is `foo()`.")  # what it says to write works
+    _commit(repo)
+    assert any("tool.py" in t for t in _targets(repo))
+
+
+def test_a_path_whose_code_moved_is_told_so(repo, capsys):
+    """Found in review: it said to write `src/pkg/tool.py#Store.flush` with its class, and with its path."""
+    (repo / "src/pkg/tool.py").write_text(STORE)
+    _note(repo, "Rows are written by `src/pkg/tool.py#Store.flush`.")
+    _commit(repo)
+    _git(repo, "mv", "src/pkg/tool.py", "src/pkg/store.py")
+    capsys.readouterr()
+    assert cli.main(["ack", "N.md", "-m", "still right"]) == 0
+    out = capsys.readouterr().out
+    assert "because the code it named is gone. Correct the note" in out and "short name" not in out and "no longer says" not in out
+    assert st.load(repo / V).latest("N.md").dangling == ["src/pkg/tool.py#Store.flush"]
+
+
+@pytest.mark.parametrize("newer", ["export function middleware() {\n  return 2;\n}\n", "function gate() {}\nexport { gate as middleware };\n"])
+@pytest.mark.parametrize("older", ["const handler = { a: 1 };\nexport default handler;\n", "const inner = { a: 1 };\nexport { inner as middleware };\n"])
+def test_a_word_for_a_default_export_or_an_alias_stays(repo, older, newer, capsys):
+    (repo / "src/middleware.ts").write_text(older)
+    _note(repo, "Every request goes through the `middleware`.")
+    _commit(repo)
+    was = _targets(repo)
+    (repo / "src/admin").mkdir()
+    (repo / "src/admin/gate.ts").write_text(newer)
+    _past_the_gate(repo)
+    capsys.readouterr()
+    assert was and cli.main(["rebind"]) == 0 and _targets(repo) == was
+    assert "Nothing checks" not in capsys.readouterr().out
+
+
+def test_a_setting_that_no_longer_binds_files_by_name_says_so(repo, capsys):
+    (repo / ".asbuilt/config.json").write_text('{"vault": "docs/vault", "path_anchors": "file"}')
+    (repo / "src/pkg/server.py").write_text("x = 1\n")
+    _note(repo, "Requests go to the `server`.")
+    _commit(repo)
+    (repo / ".asbuilt/config.json").write_text('{"vault": "docs/vault"}')
+    _git(repo, "commit", "-qam", "settings")
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == set()
+    assert "a file's name alone no longer binds the file. Write its path, as `src/pkg/server.py#*`:" in capsys.readouterr().out
+
+
 def test_the_order_of_names_is_no_news(repo, capsys):
     (repo / "src/pkg/tool.py").write_text(STORE + "\n    def reset(self):\n        return 0\n")
     _note(repo, "Rows are kept; `flush` writes them all, and `reset` drops them.")
@@ -729,6 +789,18 @@ def test_the_order_of_names_is_no_news(repo, capsys):
     s.bindings[t].qualnames.reverse()
     st.put(repo / V, st.Stamp(**{**s.__dict__, "stamped": st.now_iso()}))
     assert cli.main(["rebind"]) == 0 and "rebound 0 notes" in capsys.readouterr().out
+
+
+def test_rebind_names_an_alias_that_a_name_goes_to_in_the_same_file(repo, capsys):
+    props = "export interface Props {\n  load_config: string;\n}\n"
+    (repo / "src/c.ts").write_text(props)
+    _note(repo, "It starts with `load_config`.")
+    _commit(repo)
+    (repo / "src/c.ts").write_text(props + "const inner = { a: 1 };\nexport { inner as load_config };\n")
+    _past_the_gate(repo)
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0
+    assert "N.md: `load_config` (line 3): src/c.ts#inner, was src/c.ts#Props.load_config" in capsys.readouterr().out
 
 
 def test_a_word_that_a_note_waits_for_is_ambiguous_like_any_other(repo, capsys):

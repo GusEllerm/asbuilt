@@ -5,7 +5,6 @@ from __future__ import annotations
 import functools
 import hashlib
 import os
-import posixpath
 import sys
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable
@@ -252,6 +251,14 @@ def _names_code(m: mn.Mention) -> bool:
     return m.kind in (mn.PATH, mn.CAPS) or m.call or m.jsx or any(ch.isupper() or ch in "._" for ch in m.text)
 
 
+def _still_there(raw: str, files: dict[str, set[str]], idx: sy.SymbolIndex) -> list[tuple[str, str]]:
+    """The code that a mention by name was bound to and that is where it was: (file, full name). One that writes the
+    path says itself where that is."""
+    if any(m.kind == mn.PATH for m in mn.mentions(f"`{raw}`")):
+        return []
+    return [(f, q) for f in sorted(files) for q in sorted(files[f]) if q.rsplit(".", 1)[-1] in _last_names(raw) and idx.at(f, q)]
+
+
 def _last_names(raw: str) -> set[str]:
     """`flush` of `flush()`, `Store.flush` and `store.py#Store.flush`."""
     return {(m.symbol or m.text).rsplit(".", 1)[-1] for m in mn.mentions(f"`{raw}`")}
@@ -327,10 +334,10 @@ class _AsWritten:
     def _keeps(self, m: mn.Mention) -> sy.Resolution | None:
         if len(bound := self._bound(m)) == 1:
             return sy.exactly(m, self.idx, bound)
-        files = self.before.get(m.raw, {})
-        if not bound and len(files) == 1 and "" in files[f := next(iter(files))] and f in self.idx.all_files and sy._strip_ext(posixpath.basename(f)) == m.text:
-            return sy.Resolution(m, sy.RESOLVED, (sy.Symbol(f, "", sy.FILE),), "name:module" + sy.KEPT)
-        return None
+        # Else the name of a file, for all of it or for its default export, or an alias: what it can mean there, of what it was bound to.
+        files = {f: qs for f, qs in self.before.get(m.raw, {}).items() if f in self.idx.all_files}
+        own = sy.among(m, self.idx, files, self.hints) if not bound and len(files) == 1 else None
+        return replace(own, rule=own.rule + sy.KEPT) if own and own.status != sy.UNRESOLVED else None
 
     def __call__(self, r: sy.Resolution) -> sy.Resolution:
         if own := self.kept.get(id(r.mention)):
@@ -368,10 +375,11 @@ def _why_lost(repo: Path, raw: str, files: dict[str, set[str]], idx: sy.SymbolIn
         why = left_out(f) or ("git doesn't track it" if f not in idx.all_files else "can't be parsed here" if sy.is_code(f) and f not in idx.files else "")
         if why:
             return f": {why}" + (f" ({f})" if by_name else "")
-    there = {q for f in here for q in files[f] if by_name and q.rsplit(".", 1)[-1] in _last_names(raw) and idx.at(f, q)}
-    if there:
+    if there := _still_there(raw, files, idx):
         return NEWER if newer else ": such a short name says too little by itself. Write it with its class, as `Class.name`" \
-            if all("." in q for q in there) else f": the name alone no longer says that it is the one in {here[0]}. {_BY_NAME}"
+            if raw.isidentifier() and len(raw) < 8 and all("." in q for _, q in there) else f": the name alone no longer says that it is the one in {there[0][0]}. {_BY_NAME}"
+    if by_name and "/" not in raw and any("" in files[f] for f in here):
+        return f": a file's name alone no longer binds the file. Write its path, as `{here[0]}#*`"
     if by_name or not here:
         return GONE  # its file may be here, but the name in it isn't
     f = here[0]
@@ -454,7 +462,12 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     out.unresolved = sorted(unresolved.keys() - bound)
     told = {r.mention.raw for r in out.ambiguous}
     first = {m.raw: m.line for m in reversed(ms)}
-    out.lost = [(raw, first[raw], _why_lost(repo, raw, before[raw], idx, mode, raw in out.left)) for raw in sorted(before) if raw in first and raw not in bound | told]
+    for raw in sorted(raw for raw in before if raw in first and raw not in bound):
+        if raw not in told:
+            out.lost.append((raw, first[raw], _why_lost(repo, raw, before[raw], idx, mode, raw in out.left)))
+        elif rules and len(before[raw]) == 1 and (there := _still_there(raw, before[raw], idx)):  # an ack keeps it, and a commit lists the ambiguous ones
+            out.lost.append((raw, first[raw], ", because several files define that name now. If the note still means this one, write it so: "
+                             + ", ".join(f"`{f}#{q}`" for f, q in there)))
     there = {*out.left} | {raw for raw, _, why in out.lost if why != GONE}
     out.dangling = _dangling(ms, set(out.unresolved) - there, previous)
     return out
@@ -578,6 +591,7 @@ def _turned(before: st.Stamp | None, now: st.Stamp, p: Plan, idx: sy.SymbolIndex
         elif len(a) == len(b) == 1:
             path = next(iter(a))
             x, y = ({q for q in names[path] if q.rsplit(".", 1)[-1] in _last_names(raw)} for names in (a, b))
+            y = y or b[path] - {""}  # an alias, which a stamp has by the name of what it stands for
             if y and not x & y and any(idx.at(path, q) for q in x):
                 out.append((raw, first[raw], *(", ".join(f"{path}#{q}" for q in sorted(qs)) for qs in (x, y))))
     return out

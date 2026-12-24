@@ -2,7 +2,7 @@
 type: session
 status: active
 authority: log
-summary: "The last private project moved to asbuilt and the moved ones pushed (D32); the private service's move is prepared as a pull request for its owners. Then 0.5.1: fixes for what the eleven moves turned up, six independent reviews, and what they found."
+summary: "The last private project moved to asbuilt and the moved ones pushed (D32); the private service's move is prepared as a pull request for its owners. Then 0.5.1: fixes for what the eleven moves turned up, seven independent reviews, and what they found."
 created: 2026-12-23
 updated: 2026-12-23
 reviewed: 2026-12-23
@@ -39,9 +39,9 @@ The user (D32): move all projects to asbuilt and push them, without asking at ea
 
 ## How it was checked
 
-- **Six independent reviews, each of which stopped the release.** The first found three ways a note could pass or drop out wrongly. The second: the version rule again, and a hook that took half a minute on a commit of 3,000 files, which the first round's fixes had brought in. The third and fourth: more ways for `rebind` to move or drop ties that were right, some of them in 0.5.0 too, and the version rule a third time. The fifth: `rebind` moved a right tie within one file and told nobody. Patching the two rules kept failing, so both were replaced by simpler ones: a setting for versions, and a `rebind` that keeps. The sixth, of that simpler rule, found one slip in it: a constant was dropped in a `.tsx` file where the note also named a member of the same name. Every fix has a test that fails without it.
+- **Seven independent reviews, each of which stopped the release.** The first found three ways a note could pass or drop out wrongly. The second: the version rule again, and a hook that took half a minute on a commit of 3,000 files, which the first round's fixes had brought in. The third and fourth: more ways for `rebind` to move or drop ties that were right, some of them in 0.5.0 too, and the version rule a third time. The fifth: `rebind` moved a right tie within one file and told nobody. Patching the two rules kept failing, so both were replaced by simpler ones: a setting for versions, and a `rebind` that keeps. The sixth, of that simpler rule, found one slip in it: a constant was dropped in a `.tsx` file where the note also named a member of the same name. The seventh found one that 0.5.0 has too: a name like `flush()`, once several files define it, lost its tie and only a count went up. Now it is named, with what to write. Every fix has a test that fails without it.
 - **Ten real vaults.** 0.5.0 and 0.5.1 give every note the same verdict, and 0.5.1's `rebind` changes no tie in any of them. After the repair they have lost the ten stray words, and have back what had been moved unless several files have the word by now; 0.5.1 changes nothing after that either. Moved from livedocs afresh with 0.5.1, they get none of the ten stray words.
-- **Random histories.** 920 small repositories with random code, notes, moves, renames and acks: `rebind` kept every word that was bound to one place, said what else it moved, agreed with `coverage`, and left nothing for `verify`. The same check finds faults in the version before the last fixes.
+- **Random histories.** 1,200 small repositories with random code, notes, moves, renames and acks: `rebind` kept every word that was bound to one place, said what else it moved, agreed with `coverage`, and left nothing for `verify`. The same check finds faults in the version before the last fixes.
 - **The Dependabot case** that held up the website's deploy: 0.5.0 stops on four notes; 0.5.1 with the setting on none, and without it `check` says that only versions changed.
 - **livedocs 0.2.2 in a moved project** lets a stale commit through with exit 0 and no message, as the guide warns.
 
