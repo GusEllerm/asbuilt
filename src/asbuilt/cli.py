@@ -118,7 +118,7 @@ def cmd_ack(args: argparse.Namespace) -> int:
 def cmd_rebind(args: argparse.Namespace) -> int:
     from . import affected as af, stamp as stp, stamps as st, __version__
     try:
-        r = stp.rebind(Path(args.repo), args.vault, reason=args.reason or f"rebind: asbuilt {__version__} binding rules")
+        r = stp.rebind(Path(args.repo), args.vault, reason=args.reason or f"rebind: asbuilt {__version__} binding rules", by=args.by)
     except (stp.StampError, af.CannotVerify, st.Busy) as e:
         print(f"asbuilt rebind: {e}", file=sys.stderr)
         return 2
@@ -430,6 +430,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
               (f" ({len(benign)} of the changed only in ways that can't make the note wrong)" if benign else ""))
         for line in af.summary_lines(bad):
             print("  " + line)
+        if benign:
+            print(f"  only in such ways: {', '.join(r.note for r in benign[:12])}" + (f" and {len(benign) - 12} more" if len(benign) > 12 else ""))
         if skipped := af.unparsed(reports):
             print("  " + skipped)
         texts = af.uncovered(args.repo, args.vault, reports)

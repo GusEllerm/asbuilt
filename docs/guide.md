@@ -67,7 +67,7 @@ Only names in backticks count, and each binds what it names. Prose is never read
 | `` `MAX_AGE` `` | a constant |
 | `` `src/shop/sessions.py#load` `` | the `load` in that file |
 | `` `package.json#scripts.build` ``, `` `pyproject.toml#project.version` `` | one key of a JSON or TOML file |
-| `` `deploy/fly.yaml` ``, `` `scripts/release.sh` `` | the whole file |
+| `` `deploy/fly.yaml` ``, `` `scripts/release.sh` ``, `` `./Makefile` `` | the whole file; one at the root whose name doesn't show that it is a file needs the `./` (`Makefile`, `requirements.txt`, `README.md`) |
 | `` `package.json` `` | that the file exists, and nothing in it |
 | `` `package.json#*` ``, `` `src/server.ts#*` `` | the whole file, whatever its size |
 
@@ -328,8 +328,13 @@ git add -A && git commit
 
 Until you move it, a project works as it is: `.livedocs/` folders, `livedocs: snapshot` notes, hooks and scripts that call `livedocs`
 (the command is still there) and the old git settings are all still read. `init` moves the two folders, updates the text it
-wrote, and names any other file that points into `.livedocs/`, pins the old package or imports it. Move the project's CI in the same commit, because `livedocs`
-0.2 can't read a moved project.
+wrote, and names any other file that points into `.livedocs/`, pins the old package or imports it. Move the project's CI in
+the same commit, because `livedocs` 0.2 can't read a moved project.
+
+**Branches from before the move:** merge the moved branch into them before their next commit. If git reports a conflict in
+`.livedocs/stamps.jsonl`, deleted on one side and changed on the other, leave the file where it is and run `asbuilt init`: it
+puts the records of both sides together, where `git rm` would lose the branch's own. Then run `asbuilt ack`, which lists the
+notes that need a look, and commit.
 
 What changes for your notes:
 

@@ -395,6 +395,23 @@ def test_the_line_goes_where_a_hook_still_runs_it(project):
     assert any("before any other command" in l and "NOT ACTIVE" in l for l in _init(project).log)
 
 
+def test_a_clones_own_hook_that_hands_over_to_the_projects_is_active(project):
+    """Baesian in personal mode: its hook runs the one in the folder that `core.hooksPath` names apart from its own."""
+    _hook_file(project / ".git/theirs/pre-commit", """#!/bin/sh
+theirs hook pre-commit || exit $?
+repo_hooks="$(git config --type=path --get-all core.hooksPath 2>/dev/null | grep -vxF '.git/theirs' | tail -n 1)"
+exec "$repo_hooks"/pre-commit "$@"
+""")
+    git = ["git", "-C", str(project), "config"]
+    subprocess.run([*git, "core.hooksPath", ".git/theirs"], check=True)
+    assert "NOT ACTIVE" in "\n".join(_init(project).log)
+    subprocess.run([*git, "--unset", "core.hooksPath"], check=True)
+    for folder in (".githooks", ".git/theirs"):
+        subprocess.run([*git, "--add", "core.hooksPath", folder], check=True)
+    log = "\n".join(_init(project).log)
+    assert "its pre-commit hook runs the one in .githooks/, and that runs asbuilt" in log and "NOT ACTIVE" not in log
+
+
 def test_a_hook_that_runs_the_gate_from_gits_own_folder_is_active(project):
     _hook_file(project / ".git/hooks/pre-commit", f"#!/bin/sh\n{githook.HOOK_LINE}\nmake lint\n")
     log = "\n".join(_init(project).log)

@@ -290,6 +290,24 @@ def test_a_later_versions_stamp_field_is_ignored():
     assert st.Stamp.from_json(line.replace('"by":', '"new_field":1,"by":')).by == "me"
 
 
+def test_rebind_keeps_who_said_what_about_a_note(repo):
+    """An ack that wasn't committed yet had its reason in one place, and `rebind` wrote its own over it. Its `--by` was lost."""
+    config = lambda how: (repo / ".asbuilt/config.json").write_text(f'{{"vault": "docs/vault", "path_anchors": {how}}}')  # noqa: E731
+    says = lambda: (s := st.load(repo / V).latest("A.md")).by + ": " + s.reason  # noqa: E731
+    (repo / "src/pkg/big.ts").write_text("export const a = 1;\n")
+    (repo / V / "A.md").write_text("# A\n\nUses `foo()`, see `src/pkg/big.ts`.\n")
+    _commit(repo)
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    assert cli.main(["ack", "A.md", "--by", "me", "-m", "one more is fine"]) == 0
+    config('"default-export"')
+    assert cli.main(["rebind", "--by", "robot"]) == 0
+    assert says() == "me: one more is fine" and len(st.load(repo / V).latest("A.md").bindings) == 1
+    _commit(repo)
+    config("600")
+    assert cli.main(["rebind", "--by", "robot"]) == 0
+    assert says().startswith("robot: rebind: asbuilt ") and len(st.load(repo / V).latest("A.md").bindings) == 2
+
+
 def test_rebind_does_not_vouch_for_a_change_nobody_looked_at(repo, capsys):
     _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
     _git(repo, "add", "-A")

@@ -21,17 +21,21 @@ Fixes from moving eleven projects off livedocs.
 - A path that stops being checked because its file grew past 600 lines, or because the settings leave it out, is no longer
   called "gone".
 - `rebind` says what nothing checks any more, and why. Until now it dropped those without a word.
-- `verify` says why each note is `unknown`.
+- `verify` says why each note is `unknown`, and names the changed notes that nobody has to look at.
 - `compact` names the notes that are gone and whose stamps it drops, and refuses a sparse checkout, where notes that are only
   left out looked gone.
 - The instructions `init` writes to `AGENTS.md` said that a path to any module binds the whole file. A path to a Python file
   binds nothing by itself. Run `asbuilt init` once to correct them; it works on files with Windows line endings too.
+
+- `rebind --by` is recorded, and `rebind` keeps the reason of an ack that isn't committed yet. Both were lost.
 
 **Moving from livedocs**
 
 - `init` leaves the next tool's section in `AGENTS.md` as it is. 0.5.0 put a blank line at the top of a block that begins
   with a marker, such as Baesian's.
 - `init` also names files that build the old path in parts (`ROOT / ".livedocs"`) and Python files that import `livedocs`.
+- `init` no longer calls the gate inactive when a clone's own hook hands over to the one in `.githooks/`, as Baesian's does.
+- The guide says how to merge a move into a branch from before it.
 - After a pull or a merge that brings the move, the cache in the old folder follows by itself. The cache is never committed,
   also not on a branch from before the move.
 

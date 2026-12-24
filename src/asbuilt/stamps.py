@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
-from . import names
+from . import gitx, names
 from .mentions import frontmatter_end
 
 try:
@@ -231,6 +231,12 @@ class Stamps:
 
 def _version(line: bytes) -> int:
     return int(m[1]) if (m := _VERSION_FIELD.match(line)) else 1
+
+
+def committed(repo: str | Path, vault_rel: str) -> Stamps:
+    """The stamps as the last commit has them."""
+    text = next((b for d in (names.FOLDER, names.OLD_FOLDER) if (b := gitx.blob_bytes(repo, "HEAD", f"{vault_rel}/{d}/stamps.jsonl"))), b"")
+    return Stamps([l for l in text.split(b"\n") if l.strip()])
 
 
 def load(vault: str | Path, *, as_written: bool = False) -> Stamps:

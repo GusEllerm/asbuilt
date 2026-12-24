@@ -599,6 +599,7 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
         raise StampError("drift could not check the notes, so nothing says which of them are up to date")
     idx = sy.index(repo, "WORKTREE")
     out = Rebound([], [], [], 0, {}, [], {}, {}, [])
+    committed = st.committed(repo, vault_rel)
     for note in st.load(vault).notes():
         p = vault / note
         if not p.exists():
@@ -616,7 +617,10 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
         if reports[note].state in (ck.CHANGED, ck.BROKEN) and not ck.mechanically_benign(reports[note]):
             out.changed.append(note)
             continue
-        r = stamp(repo, vault_rel, note, by=by, verdict=st.ACK, reason=reason, idx=idx, only_if_changed=True, rules=True)
+        # An ack that isn't committed yet has its reason only in the stamp that this one takes the place of.
+        mine = latest.reason and all((s.stamped, s.by, s.reason) != (latest.stamped, latest.by, latest.reason) for s in committed.for_note(note))
+        r = stamp(repo, vault_rel, note, by=latest.by if mine else by, verdict=st.ACK, reason=latest.reason if mine else reason, idx=idx,
+                  only_if_changed=True, rules=True)
         if r.ambiguous:
             out.ambiguous[note] = len({x.mention.raw for x in r.ambiguous})
         if r.left:

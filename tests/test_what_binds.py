@@ -652,7 +652,8 @@ def test_other_versions_of_the_same_actions_ask_only_a_note_that_says_the_versio
     if asks:
         assert cli.main(["check", "N.md"]) == 1 and "ci.yml#" not in capsys.readouterr().out
     else:
-        assert "can't make the note wrong" in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "can't make the note wrong" in out and "only in such ways: N.md" in out
         assert cli.main(["ack"]) == 0
         assert _state(repo, "N.md").state == ck.FRESH
 
