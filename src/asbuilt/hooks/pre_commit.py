@@ -79,23 +79,25 @@ def _notes_in(paths: list[str], vault_rel: str) -> list[str]:
 
 def main() -> int:
     try:
+        from ..workspace import staged_config
         repo = repo_root(None)
-        vault_rel = vault_rel_for(repo)
+        cfg = staged_config(repo)  # what the commit has: an edit of the settings that isn't staged can't switch the gate off
+        vault_rel = vault_rel_for(repo, cfg)
         if not vault_rel:
             if (repo / "drift.lock").exists():
                 print("asbuilt: there is no .asbuilt/config.json, so this commit was not checked (run `asbuilt init`)")
             return 0
         names.take_cache(repo / vault_rel)
-        return _gate(repo, vault_rel)
+        return _gate(repo, vault_rel, cfg)
     except Exception as e:
         # Fail closed at commit time too, but say so plainly.
         print(f"asbuilt: pre-commit check could not run ({type(e).__name__}: {e}). Commit blocked; use --no-verify to override.")
         return 1
 
 
-def _gate(repo: Path, vault_rel: str) -> int:
+def _gate(repo: Path, vault_rel: str, cfg: Config) -> int:
     from .. import affected as af, gitx
-    from ..workspace import RecordStore, Workspace, staged_config
+    from ..workspace import RecordStore, Workspace
     if why := af.two_folders(repo / vault_rel, vault_rel):
         print(f"asbuilt: commit blocked: {why}. Then `git add -A` and commit again.")
         return 1
@@ -114,7 +116,7 @@ def _gate(repo: Path, vault_rel: str) -> int:
         return 0  # the commit has what the last one had
     # From here on another command could undo what this one goes by: an ack that is made while this runs waits, or the copy
     # back at the end would drop it, and whether there is anything to check depends on the records too.
-    records = RecordStore(Workspace(repo, repo, vault_rel, staged_config(repo)))
+    records = RecordStore(Workspace(repo, repo, vault_rel, cfg))
     with records.writing():
         return _look(records)
 

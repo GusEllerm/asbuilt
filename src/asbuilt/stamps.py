@@ -315,12 +315,15 @@ _finding = threading.Lock()
 def lock_path(vault: str | Path) -> Path:
     """The file that whoever writes the records of this vault holds. One for the whole checkout, because drift.lock is: in git's
     own folder, where no `git status` shows it, each worktree has another, and a move of `.asbuilt/` changes nothing. A copy of what is
-    staged has no such folder, and its lock is in the vault's cache. By its real path, because `/var` and `/private/var`, or a
+    staged has no such folder, and its lock is in the vault's cache: a `.git` further up belongs to somebody else (a home folder that
+    is a repository, with the temporary files in it). By its real path, because `/var` and `/private/var`, or a
     relative path and an absolute one, lead to the same file."""
     here, real = Path(os.path.abspath(vault)), Path(os.path.realpath(vault))
     for d in (here, *here.parents, real, *real.parents):  # a vault can be a link to a folder that is somewhere else
         if (d / ".git").exists():
             return Path(_git_dir(str(d)), "asbuilt-write.lock")
+        if d.name.startswith(names.COPY):
+            break
     return Path(os.path.realpath(names.cache(real)), "write.lock")
 
 

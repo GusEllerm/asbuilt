@@ -63,10 +63,10 @@ def _stamp_all(args: argparse.Namespace) -> int:
 
 
 def cmd_ack(args: argparse.Namespace) -> int:
-    from . import ack, affected as af, drift_io, stamp as stp, stamps as st
+    from . import ack, affected as af, drift_io, gitx, stamp as stp, stamps as st
     try:
         return ack.run(Path(args.repo), args.vault, ack.groups(args.steps or []), by=args.by)
-    except (ack.AckError, stp.StampError, st.Busy, af.CannotVerify, drift_io.DriftError) as e:
+    except (ack.AckError, stp.StampError, st.Busy, af.CannotVerify, drift_io.DriftError, gitx.GitError) as e:
         print(f"asbuilt ack: {e}", file=sys.stderr)
         return 2
 

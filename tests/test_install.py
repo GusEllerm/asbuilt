@@ -523,7 +523,7 @@ def alarm():
 
 @pytest.mark.unit
 @pytest.mark.parametrize("raises", [False, True])
-def test_a_deadline_leaves_the_alarm_as_it_was(alarm, raises):
+def test_a_deadline_leaves_the_alarm_as_it_was(alarm, raises, monkeypatch):
     rang = []
     theirs = lambda *_: rang.append(1)
     signal.signal(signal.SIGALRM, theirs)
@@ -536,6 +536,12 @@ def test_a_deadline_leaves_the_alarm_as_it_was(alarm, raises):
     except ValueError:
         assert raises
     assert signal.getsignal(signal.SIGALRM) is theirs and signal.alarm(0) > hooks.DEADLINE_S
+    signal.alarm(100)
+    now = iter((1000.0, 1010.5))
+    monkeypatch.setattr(hooks.time, "monotonic", lambda: next(now, 1010.5))
+    with hooks.deadline("Stop"):
+        pass
+    assert 85 <= signal.alarm(0) <= 90  # it isn't set back by the time that the hook took
     with hooks.deadline("Stop"):
         pass
     assert signal.alarm(0) == 0 and not rang

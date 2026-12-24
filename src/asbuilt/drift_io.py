@@ -97,9 +97,10 @@ def _recordable(*paths: str) -> None:
 
 
 @contextlib.contextmanager
-def _or_as_it_was(repo: str | Path) -> Iterator[None]:
+def or_as_it_was(repo: str | Path) -> Iterator[None]:
     """drift writes drift.lock over the old one. When it fails halfway or is killed, what it had written by then is all there
-    is: a name that it couldn't write left none of a vault's bindings. So the old file is put back."""
+    is: a name that it couldn't write left none of a vault's bindings. So the old file is put back. Also for several commands that
+    belong together. Whoever uses it has the lock."""
     p = Path(repo) / "drift.lock"
     was = p.read_bytes() if p.is_file() else None
     try:
@@ -116,15 +117,15 @@ def link(repo: str | Path, doc: str, target: str, *, git_repo: str | Path | None
     """Bind doc → target and return the sig. Always vouches, so re-links aren't refused;
     the note hash in our stamp carries the real "author verified this" semantics."""
     _recordable(doc, target)
-    with _or_as_it_was(repo):
+    with or_as_it_was(repo):
         p = _run(repo, "link", doc, target, "--doc-is-still-accurate", git_repo=git_repo)
         out = (p.stdout + p.stderr).strip()
-        m = _SIG.search(out)
+        said = _SIG.findall(out)  # it comes last, and a name can have such a text in it too
         # Match drift's own prefixes, not substrings: a symbol may be called _explain_provision_error.
         bad = any(l.startswith(("error:", "refused")) for l in out.splitlines())
-        if p.returncode != 0 or bad or not m:
+        if p.returncode != 0 or bad or not said:
             raise DriftError(out or f"drift link {target} failed")
-    return m.group(1)
+    return str(said[-1])
 
 
 _NONE_THERE = ("cannot compute fingerprint", "target not found")  # what drift says of a target that has none
@@ -165,7 +166,7 @@ def fingerprint(target: str, content: bytes, repo: str | Path | None = None) -> 
 
 
 def unlink(repo: str | Path, doc: str, target: str, *, git_repo: str | Path | None = None) -> None:
-    with _or_as_it_was(repo):
+    with or_as_it_was(repo):
         p = _run(repo, "unlink", doc, target, git_repo=git_repo)
         if p.returncode != 0:
             raise DriftError((p.stdout + p.stderr).strip())
@@ -214,7 +215,6 @@ def lock(repo: str | Path) -> dict[tuple[str, str], str]:
 def rename(repo: str | Path, old: str, new: str) -> None:
     """Put a note's bindings under its new name. drift has no command for that, and binding the note anew would vouch for the
     code as it is now. The rest of the file stays as it is, to the byte."""
-    _recordable(new)
     p = Path(repo) / "drift.lock"
     if not p.is_file():
         return
@@ -222,44 +222,64 @@ def rename(repo: str | Path, old: str, new: str) -> None:
     lines = p.read_bytes().split(b"\n")
     out = [now + l[len(was):] if l.rstrip(b"\r") == was else l for l in lines]
     if out != lines:
+        _recordable(new)
         writer.replace_file(p, b"\n".join(out))
 
 
 _KEY = re.compile(r'^(doc|target|sig) = ".*"$')
+_MARKER = re.compile(r"(<{7,}|\|{7,}|={7,}|>{7,})(?: |$)")
+_FOLLOWS = {"<": (0,), "|": (), "=": (1,), ">": (0, 1)}  # whose lines come after a marker; `|`: what both started from (diff3)
 
 
 def joined(repo: Path, text: str) -> str | None:
     """A drift.lock that can't be read after a merge, with the bindings of both sides; None if it can be read, or
-    isn't that. git puts only the lines that differ between its markers, so a binding of either side may
-    share its `doc` line with the other's. Where both have the same binding, the one the code fits stays."""
+    isn't that. git puts only the lines that differ between its markers, and any line of a binding may be one that both sides have:
+    two bindings of one note share their `doc`, two notes bound to the same code share `target` and `sig`. So the file is read
+    once as each side has it. Where both have the same binding, the one the code fits stays."""
     try:
         tomllib.loads(text)
         return None
     except tomllib.TOMLDecodeError:
         pass
-    found: dict[tuple[str, str], list[str]] = {}
-    now: dict[str, str] = {}
-    base = False  # git can also show what both sides started from (merge.conflictStyle = diff3)
+    sides: tuple[list[str], list[str]] = [], []
+    of, size = _FOLLOWS[">"], 0
     for line in text.split("\n"):  # not splitlines(): that also splits at U+2028, which a name can have
         line = line.rstrip("\r")
-        if line.startswith("|||||||"):
-            base = True
-        elif line.startswith("======="):
-            base = False
-        elif line.strip() == "[[bindings]]" and not base:
+        if (m := _MARKER.match(line)) and size in (0, len(m[1])):  # longer ones are in what both started from, if that had a conflict
+            of, size = _FOLLOWS[line[0]], 0 if line[0] == ">" else len(m[1])
+        else:
+            for i in of:
+                sides[i].append(line)
+    found: dict[tuple[str, str], list[str]] = {}
+    for lines in sides:
+        bindings = _bindings(lines)
+        if bindings is None:
+            return None
+        for doc, target, sig in bindings:
+            found.setdefault((doc, target), []).append(sig)
+    out = "version = 1\n"
+    for (doc, target), sigs in sorted(found.items()):  # as drift sorts them
+        p = repo / target.split("#", 1)[0]
+        fits = [s for s in sigs if len(set(sigs)) > 1 and p.is_file() and fingerprint(target, p.read_bytes(), repo) == s]
+        out += f"\n[[bindings]]\n{gitx.lock_block(doc, target, (fits or sigs)[0])}\n"
+    return out
+
+
+def _bindings(lines: list[str]) -> list[tuple[str, str, str]] | None:
+    """The bindings in these lines of a drift.lock, or None if they are of something else. A binding may have two `sig` lines:
+    somebody took out git's markers and no more."""
+    out: list[tuple[str, str, str]] = []
+    now: dict[str, str] = {}
+    for line in lines:
+        if line.strip() == "[[bindings]]":
             now = {}
-        elif (m := _KEY.match(line)) and not base:
+        elif m := _KEY.match(line):
             try:
                 now[m[1]] = tomllib.loads(line)[m[1]]  # the name itself, without TOML's `\"` and `\\`
             except tomllib.TOMLDecodeError:
                 return None
             if m[1] == "sig" and len(now) == 3:
-                found.setdefault((now["doc"], now["target"]), []).append(now["sig"])
-        elif line.strip() and not base and not line.startswith(("<<<<<<<", ">>>>>>>", "version", "#")):
+                out.append((now["doc"], now["target"], now["sig"]))
+        elif line.strip() and not line.startswith(("version", "#")):
             return None
-    out = "version = 1\n"
-    for (doc, target), sigs in found.items():
-        p = repo / target.split("#", 1)[0]
-        fits = [s for s in sigs if len(set(sigs)) > 1 and p.is_file() and fingerprint(target, p.read_bytes(), repo) == s]
-        out += f"\n[[bindings]]\n{gitx.lock_block(doc, target, (fits or sigs)[0])}\n"
     return out

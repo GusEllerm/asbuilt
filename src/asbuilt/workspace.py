@@ -14,7 +14,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
-from . import config, drift_io, gitx, names, staged, stamps as st
+from . import config, drift_io, gitx, names, staged, stamps as st, writer
 from .config import Config
 
 
@@ -59,7 +59,7 @@ class Workspace:
 def staged_config(repo: Path) -> Config:
     """The settings that a commit of what is staged would have, before there is a copy of it to read them from."""
     rel = (names.folder(repo).relative_to(repo) / "config.json").as_posix()
-    text = gitx.blob_bytes(repo, "", rel)
+    text = gitx.blob_bytes(repo, "", rel, checked_out=True)
     return config.load(repo) if text is None else config.read(config.parse(text, rel))
 
 
@@ -153,6 +153,13 @@ class RecordStore:
             finally:  # a write that failed may have written something
                 self._lock = self._stamps = None
 
+    @contextlib.contextmanager
+    def all_or_nothing(self) -> Iterator[None]:
+        """For the bindings of a note and its stamp, which comes last: if that isn't reached, drift.lock is put back. A note with
+        bindings and no stamp was taken for one that somebody had stamped."""
+        with self._changing(), drift_io.or_as_it_was(self.ws.files_root):
+            yield
+
     def link(self, note: str, target: str) -> str:
         with self._changing():
             return drift_io.link(self.ws.files_root, self.ws.doc(note), target, git_repo=self.ws.git_root)
@@ -203,14 +210,34 @@ class RecordStore:
             return staged.join(self.ws.files_root, self.ws.vault_rel)
 
     def take(self, other: Workspace) -> None:
-        """Have the records of another tree in place of these."""
+        """Have the records of another tree in place of these, and stage them. If git doesn't take them (`drift.lock` is ignored, or
+        another git command has the index), these stay: the bindings that git doesn't have are nowhere else."""
+        here, vault_rel = self.ws.files_root, self.ws.vault_rel
         with self._changing():
-            staged.copy_records(other.files_root, self.ws.files_root, self.ws.vault_rel)
+            had = {p: p.read_bytes() if p.is_file() else None for p in (here / r for r in staged.records(other.files_root, vault_rel))}
+            try:
+                staged.copy_records(other.files_root, here, vault_rel)
+                staged.stage_records(self.ws.git_root, vault_rel)
+            except BaseException as e:
+                for p, data in had.items():
+                    if data is None:
+                        p.unlink(missing_ok=True)
+                    else:
+                        writer.replace_file(p, data)
+                with contextlib.suppress(gitx.GitError):  # the first of the two may be staged already
+                    staged.stage_records(self.ws.git_root, vault_rel)
+                if isinstance(e, gitx.GitError):
+                    raise gitx.GitError(f"nothing was recorded, because git can't stage the records: {e}") from e
+                raise
 
     def stage(self) -> None:
         """`git add` them, so that the next commit has them."""
         with self.writing():
-            staged.stage_records(self.ws.git_root, self.ws.vault_rel)
+            try:
+                staged.stage_records(self.ws.git_root, self.ws.vault_rel)
+            except gitx.GitError as e:
+                add = staged.add_command(self.ws.git_root, self.ws.vault_rel)
+                raise gitx.GitError(f"the records are written, but git can't stage them: {e}\nWhen it can: {add}") from e
 
 
 class SnapshotSession:
@@ -246,11 +273,10 @@ class SnapshotSession:
         return self
 
     def commit_records(self) -> None:
-        """Bring the records back to the checkout, and stage them."""
+        """Bring the records back to the checkout, and stage them; both or neither."""
         if self._open is None:
             raise RuntimeError("this snapshot session is over")
         self._checkout.take(self.ws)
-        self._checkout.stage()
 
     def discard(self) -> None:
         """Drop the copy, and with it whatever wasn't brought back."""

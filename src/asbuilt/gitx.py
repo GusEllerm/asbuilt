@@ -158,9 +158,9 @@ def last_written(repo: str | Path, path: str) -> str:
     return at
 
 
-def blob_bytes(repo: str | Path, ref: str, path: str) -> bytes | None:
-    """`blob_at`, exactly as stored."""
-    p = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"{ref}:{path}"], capture_output=True, timeout=60)
+def blob_bytes(repo: str | Path, ref: str, path: str, *, checked_out: bool = False) -> bytes | None:
+    """`blob_at`, exactly as stored; or `checked_out`, as the file would be here, after filters like git-lfs and git-crypt."""
+    p = subprocess.run(["git", "-C", str(repo), "cat-file", "--filters" if checked_out else "blob", f"{ref}:{path}"], capture_output=True, timeout=60)
     return p.stdout if p.returncode == 0 else None
 
 

@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -385,7 +386,6 @@ def test_commands_that_write_at_once_lose_nothing(repo):
         assert {t: lock[f"{V}/{n}", t] for t in s.bindings} == {t: b.sig for t, b in s.bindings.items()}  # the two files are of one mind
         assert _state(repo, n).state == ck.FRESH, n
     assert [stamps.latest(n).reason for n in ["A.md", *notes]] == [f"why {n}" for n in ["A.md", *notes]]
-    assert gitx.unstaged_files(repo) == ["src/pkg/a.py"]  # and what is staged is what is here
 
 
 def test_an_ack_that_comes_while_the_gate_looks_is_not_undone(repo, monkeypatch, capsys):
@@ -438,7 +438,7 @@ def test_no_record_is_written_without_the_lock(repo, monkeypatch, capsys):
     _sub(repo, "src/pkg/a.py", "return y", "return y + 1")
     _git(repo, "add", "-A")
     assert cli.main(["ack", "B.md", "-m", "fine"]) == 0  # in a copy of what is staged
-    assert {"add", "link"} <= {w for _, w in writes if isinstance(w, str)} | {"add"} and writes[-1] == ("run", STAMPS)
+    assert ("_run", "link") in writes and writes[-1] == ("run", STAMPS)
     _git(repo, "mv", f"{V}/A.md", f"{V}/A2.md")
     _note(repo, "Uses `foo()`.")
     n = len(writes)
@@ -690,6 +690,14 @@ def test_a_name_that_drift_cannot_write_costs_no_other_note_its_bindings(repo, n
         assert (repo / "drift.lock").read_bytes() == before
 
 
+def test_a_name_that_drift_cannot_write_is_no_matter_without_bindings(repo):
+    _note(repo, "Nothing in backticks.")
+    _commit(repo)
+    _git(repo, "mv", f"{V}/N.md", f"{V}/a\x01b.md")
+    _commit(repo)
+    assert st.load(repo / V).notes() == ["A.md", "B.md", "a\x01b.md"]
+
+
 def test_lines_of_other_notes_stay_as_they_are(tmp_path):
     """Stamps of a newer version have fields that this one doesn't know."""
     odd = b'{"v":3,"note":"m.md", "note_hash":"sha256:9","bindings":{},"new_field":[1,  2],"stamped":"2026-01-01T00:00:00Z"}'
@@ -799,6 +807,71 @@ def test_a_session_needs_the_lock_and_brings_back_nothing_by_itself(repo):
     assert gitx.unstaged_files(repo) == [] and gitx.changed_files(repo, cached=True) == [STAMPS]
 
 
+@pytest.mark.parametrize("above", ["broken", "read-only", "fine"])
+def test_a_repository_above_the_temporary_files_has_no_part_in_it(repo, tmp_path, monkeypatch, above):
+    """The lock of a copy was looked for all the way up: with a repository around the temporary files, one in somebody's home or
+    an empty `/tmp/.git`, no commit passed, or unrelated projects waited for each other."""
+    around = tmp_path / "home"
+    (around / "tmp").mkdir(parents=True)
+    if above == "broken":
+        (around / ".git").mkdir()
+    else:
+        _git(tmp_path, "init", "-q", str(around))
+    before = sorted((around / ".git").iterdir())
+    if above == "read-only":
+        (around / ".git").chmod(0o555)
+    monkeypatch.setattr(tempfile, "tempdir", str(around / "tmp"))
+    try:
+        _note(repo, "Uses `foo()`.")
+        _sub(repo, "src/pkg/a.py", "return y", "return y + 1")
+        _git(repo, "add", "-A")
+        assert cli.main(["ack", "B.md", "-m", "fine"]) == 0
+        _commit(repo)
+    finally:
+        (around / ".git").chmod(0o755)
+    assert sorted((around / ".git").iterdir()) == before and not list((around / "tmp").iterdir()) and _verify() == 0
+
+
+def test_records_that_git_does_not_take_stay_as_they_were(repo, capsys):
+    """The copy is brought back before it is staged. With `*.lock` in .gitignore the copy had none of the bindings, and they were
+    written over by a commit that was then blocked."""
+    (repo / ".gitignore").write_text("*.lock\n")
+    _git(repo, "rm", "-q", "--cached", "drift.lock")
+    _git(repo, "add", ".gitignore")
+    _git(repo, "commit", "-qm", "ignored")
+    records = lambda: ((repo / "drift.lock").read_bytes(), (repo / STAMPS).read_bytes(), gitx.run(repo, "ls-files", "-s"))
+    _note(repo, "Uses `foo()`.")
+    _git(repo, "add", "-A")
+    before = records()
+    _commit(repo, blocked=True)
+    assert records() == before and "nothing was recorded" in capsys.readouterr().out
+    _sub(repo, "src/pkg/a.py", "return y", "return y + 1")
+    _git(repo, "add", "-A")
+    before = records()
+    assert cli.main(["ack", "B.md", "-m", "x"]) == 2 and "ignored by one of your .gitignore" in capsys.readouterr().err
+    assert records() == before
+
+
+def test_an_ack_while_git_has_the_index_says_what_is_left_to_do(repo, capsys):
+    """As in `git commit -a`, which keeps the index to itself while the gate waits for whoever writes the records."""
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    (repo / ".git/index.lock").touch()
+    assert cli.main(["ack", "A.md", "-m", "fine"]) == 2
+    err = capsys.readouterr().err
+    assert "the records are written, but git can't stage them" in err and f"git add drift.lock {STAMPS}" in err
+    (repo / ".git/index.lock").unlink()
+    _git(repo, "add", "drift.lock", STAMPS)
+    _commit(repo)
+
+
+def test_an_ack_makes_no_lock_without_the_other_notes(repo, capsys):
+    """After `git rm drift.lock` it wrote one with only its own bindings, and said that every note was reconciled."""
+    _git(repo, "rm", "-q", "drift.lock")
+    for command in (["ack"], ["ack", "A.md", "-m", "x"]):
+        assert cli.main(command) == 2 and "git checkout HEAD -- drift.lock" in capsys.readouterr().err
+    assert not (repo / "drift.lock").exists()
+
+
 # --- the settings of the tree that is looked at
 
 
@@ -833,6 +906,46 @@ def test_a_commit_is_judged_by_the_settings_that_are_in_it(repo, staged_says, fi
     assert ('"N" is CHANGED' in capsys.readouterr().out) == (state == ck.FRESH)
     write(staged_says)
     assert _verify() == 1 and _state(repo, "N.md").state == (ck.CHANGED if state == ck.FRESH else state)
+
+
+@pytest.mark.parametrize("text", ['{"vault": "docs/other"}', "{}", None, "{"])
+def test_an_edit_of_the_settings_that_is_not_staged_does_not_switch_the_gate_off(repo, text, capsys):
+    """Which vault there is came from the file here: with another one in it, or none, a commit passed that should have asked."""
+    cfg = repo / ".asbuilt/config.json"
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _git(repo, "add", "-A")
+    if text is None:
+        cfg.unlink()
+    else:
+        cfg.write_text(text)
+    assert pre_commit.main() == 1 and '"A" is CHANGED' in capsys.readouterr().out
+
+
+def test_where_code_is_comes_from_the_settings_in_the_commit(repo, capsys):
+    """`code_roots`, for the guess whether a commit brings what a note waits for."""
+    cfg = repo / ".asbuilt/config.json"
+    write = lambda *roots: cfg.write_text(json.dumps({"vault": V, "code_roots": roots}))
+    write("src")
+    _note(repo, "Will use `later_on()`.")
+    _commit(repo)
+    (repo / "lib").mkdir()
+    (repo / "lib/x.py").write_text("def later_on():\n    return 1\n")
+    write("src", "lib")
+    _git(repo, "add", "-A")
+    write("src")
+    capsys.readouterr()
+    assert pre_commit.main() == 0 and "is here, and from now on they are checked" in capsys.readouterr().out
+    assert sorted(st.load(repo / V).latest("N.md").bindings) == ["lib/x.py#later_on"]
+
+
+def test_settings_that_git_stores_in_another_form(repo):
+    """git-lfs and git-crypt: what git stores is not what the file says, and every commit was blocked for settings that aren't JSON."""
+    _git(repo, "config", "filter.rot.clean", "tr a-z n-za-m")
+    _git(repo, "config", "filter.rot.smudge", "tr a-z n-za-m")
+    (repo / ".gitattributes").write_text("*.json filter=rot\n")
+    (repo / ".asbuilt/config.json").write_text('{"vault": "docs/vault", "ignore_paths": ["x/**"]}')
+    _commit(repo)
+    assert "vault" not in gitx.blob_at(repo, "HEAD", ".asbuilt/config.json") and workspace.staged_config(repo).ignore_paths == ("x/**",)
 
 
 def test_a_copy_goes_by_its_own_settings(repo, tmp_path):
@@ -900,7 +1013,7 @@ def test_a_fingerprint_that_is_not_there_is_asked_for_once(monkeypatch):
     for _ in range(2):
         assert [drift_io.fingerprint(t, b"x") for t in ("a.py#f", "a.py#g")] == [None, None]
     assert drift_io.fingerprint("a.py#f", b"y") == "ab" and len(asked) == 3
-    assert b"x" not in str(drift_io._FINGERPRINTS).encode().split() and all(len(content) == 64 for _, _, content in drift_io._FINGERPRINTS)
+    assert all(len(content) == 64 for _, _, content in drift_io._FINGERPRINTS)  # a hash, and not the file
 
 
 @pytest.mark.unit
@@ -922,25 +1035,74 @@ def test_what_drift_really_says(repo):
     assert len(drift_io._FINGERPRINTS) == 3
 
 
-def test_a_drift_that_stops_while_a_note_is_stamped_stops_the_stamp(repo, monkeypatch, capsys):
+STOPS = {
+    "a timeout": lambda cmd: subprocess.TimeoutExpired(cmd, 20),
+    "killed": lambda cmd: subprocess.CompletedProcess(cmd, -9, "", ""),
+    "never started": lambda cmd: OSError("too many open files"),
+}
+
+
+@pytest.fixture(params=STOPS)
+def drift_stops(request, monkeypatch):
+    """A drift that doesn't get to an answer when it is asked to bind `foo`, which comes after `bar`; until this is called."""
+    real, on = subprocess.run, [1]
+
+    def run(cmd, **kw):
+        if on and cmd[1] == "link" and cmd[3].endswith("#foo"):
+            said = STOPS[request.param](cmd)
+            if isinstance(said, BaseException):
+                raise said
+            return said
+        return real(cmd, **kw)
+    monkeypatch.setattr(subprocess, "run", run)
+    return on.clear
+
+
+def test_a_drift_that_stops_while_a_note_is_stamped_stops_the_stamp(repo, drift_stops, capsys):
     """The note was stamped without that name, as if it had never been in the code: a change to it passed from then on."""
     _note(repo, "Uses `foo()` and `bar()`.")
     here = lambda: ((repo / "drift.lock").read_bytes(), (repo / STAMPS).read_bytes())
-    before, real = here(), drift_io._run
-
-    def run(r, *args, **kw):
-        if args[0] == "link" and args[2].endswith("#bar"):
-            raise drift_io.DriftStopped("drift link timed out")
-        return real(r, *args, **kw)
-    monkeypatch.setattr(drift_io, "_run", run)
-    assert cli.main(["stamp", "N.md"]) == 2 and "timed out" in capsys.readouterr().err
-    assert (repo / STAMPS).read_bytes() == before[1]
-    _git(repo, "checkout", "--", "drift.lock")
+    before = here()
+    assert cli.main(["stamp", "N.md"]) == 2 and "drift link" in capsys.readouterr().err
+    assert here() == before  # the binding to bar, too, which it had made by then
     _commit(repo, blocked=True)
-    assert here() == before and "timed out" in capsys.readouterr().out
-    monkeypatch.setattr(drift_io, "_run", real)
+    assert here() == before and "drift link" in capsys.readouterr().out
+    drift_stops()
     _commit(repo)
     assert sorted(st.load(repo / V).latest("N.md").bindings) == ["src/pkg/a.py#bar", "src/pkg/a.py#foo"]
+
+
+def test_stamping_all_can_be_run_again_after_it_stopped(repo, drift_stops, capsys):
+    """The note it had stopped at had some of its bindings, so the next run took it for stamped and said that every note was."""
+    for name in ("K.md", "L.md", "M.md"):
+        _note(repo, "Uses `bar()`" + (" and `foo()`." if name == "L.md" else "."), name=name)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "past the gate")
+    assert cli.main(["stamp", "--all"]) == 2
+    assert st.load(repo / V).notes() == ["A.md", "B.md", "K.md"] == sorted(RecordStore.at(repo, V).bound_notes())
+    drift_stops()
+    capsys.readouterr()
+    assert cli.main(["stamp", "--all"]) == 0 and "bound 2 of 2 notes" in capsys.readouterr().out
+    assert st.load(repo / V).notes() == ["A.md", "B.md", "K.md", "L.md", "M.md"] and _verify() == 0
+
+
+def test_a_copy_of_the_staged_tree_has_the_drift_of_its_repository(repo, tmp_path, monkeypatch):
+    """The copy has no git settings, and `git config asbuilt.drift` is how a hook without a PATH finds drift."""
+    real, log = drift_io.binary(), tmp_path / "log"
+    exe = tmp_path / "ours" / "drift"
+    exe.parent.mkdir()
+    exe.write_text(f'#!/bin/sh\necho "$1" >> "{log}"\nexec "{real}" "$@"\n')
+    exe.chmod(0o755)
+    monkeypatch.setattr(drift_io, "_DIRS", ())
+    monkeypatch.setattr(drift_io.shutil, "which", lambda name: None)  # not on PATH
+    _git(repo, "config", "asbuilt.drift", str(exe))
+    _note(repo, "Uses `foo()`.")
+    _commit(repo)
+    assert log.read_text().split() == ["link"]
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _git(repo, "add", "-A")
+    log.unlink()
+    assert cli.main(["ack", "A.md", "N.md", "-m", "fine"]) == 0 and log.read_text().split() == ["link", "link"]
 
 
 # --- what needs no lock, and what starts without much

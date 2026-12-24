@@ -68,6 +68,8 @@ def _run(records: RecordStore, asked: list[tuple[list[str], str]], by: str) -> i
     repo, vault_rel = ws.git_root, ws.vault_rel
     if joined := records.join():
         print(f"kept the records of both branches in {' and '.join(joined)}")
+    if not (repo / "drift.lock").exists() and not gitx.sparse(repo) and (why := af.records_missing(None, records.stamps, vault_rel)):
+        raise AckError(f"{why}: git checkout HEAD -- drift.lock")  # an ack would make one with nothing else in it
     named = [([stp.find_note(repo, vault_rel, n) for n in notes], why) for notes, why in asked]
     not_staged = set(gitx.unstaged_files(repo)) | set(gitx.paths(repo, "ls-files", "--others", "--exclude-standard", "--", vault_rel))
     if edited := [n for notes, _ in named for n in notes if ws.doc(n) in not_staged]:

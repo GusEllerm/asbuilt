@@ -653,6 +653,76 @@ def test_a_lock_conflict_that_shares_lines(repo, style):
     assert cli.main(["ack"]) == 0 and drift_io.lock(repo).keys() == before
 
 
+SIDES = {
+    # what git says → (doc, target) → sig, of both sides
+    "two notes bound to the same code": ("""
+<<<<<<< HEAD
+doc = "N2.md"
+=======
+doc = "N3.md"
+>>>>>>> side
+target = "a.py#f"
+sig = "11"
+""", {("N2.md", "a.py#f"): "11", ("N3.md", "a.py#f"): "11"}),
+    "a note more on one side": ("""doc = "N1.md"
+<<<<<<< HEAD
+target = "b.py#late"
+sig = "22"
+
+[[bindings]]
+doc = "N2.md"
+target = "b.py#late"
+sig = "22"
+||||||| 1234567
+<<<<<<<<< of what they started from
+target = "x"
+=========
+target = "y"
+>>>>>>>>> that
+=======
+target = "b.py#early"
+sig = "33"
+>>>>>>> side
+""", {("N1.md", "b.py#late"): "22", ("N2.md", "b.py#late"): "22", ("N1.md", "b.py#early"): "33"}),
+    "one binding, two sigs": ("""doc = "N1.md"
+target = "gone.py"
+<<<<<<< HEAD
+sig = "44"
+=======
+sig = "55"
+>>>>>>> side
+""", {("N1.md", "gone.py"): "44"}),
+    "only the markers taken out": ("""doc = "N1.md"
+target = "gone.py"
+sig = "44"
+sig = "55"
+""", {("N1.md", "gone.py"): "44"}),
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("what", SIDES)
+def test_a_binding_goes_to_the_note_it_had(tmp_path, what):
+    """git leaves out of a conflict what both sides have, before it and after it. Read as one list of lines, a side's binding went to the
+    other side's note, or was lost."""
+    text, bindings = SIDES[what]
+    first = {("A.md", "a.py"): "00"}
+    out = drift_io.joined(tmp_path, f'version = 1\n\n[[bindings]]\n{gitx.lock_block("A.md", "a.py", "00")}\n\n[[bindings]]\n{text}')
+    assert drift_io.parse_lock(out) == first | bindings and drift_io.joined(tmp_path, out) is None
+    assert drift_io.joined(tmp_path, text + "something = else\n") is None
+
+
+def test_two_branches_bind_another_note_to_the_same_code(repo):
+    for branch, name in (("side", "M3.md"), ("main", "M2.md")):
+        _git(repo, "checkout", "-q", *(["-b"] if branch == "side" else []), branch)
+        _note(repo, name, "Uses `foo()`.")
+        _commit(repo)
+    subprocess.run(["git", "merge", "-q", "side", "-m", "m"], capture_output=True)
+    assert "<<<<<<<" in (repo / "drift.lock").read_text()
+    assert cli.main(["ack"]) == 0
+    assert {d for d, _ in drift_io.lock(repo)} == {f"{V}/{n}" for n in ("A.md", "B.md", "M2.md", "M3.md")}
+
+
 @pytest.mark.parametrize("style", ["merge", "diff3"])
 def test_a_conflict_about_names_that_toml_writes_otherwise(repo, style, capsys):
     """The names were taken as TOML writes them: no file was found under them, so the code couldn't say which side fits, and each

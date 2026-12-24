@@ -163,7 +163,7 @@ def stamp(repo: str | Path, vault_rel: str, note: str, *, by: str, verdict: str 
         with records.writing():  # drift writes drift.lock in place: read while another command stamps, it can be half a file
             _refuse(_previous(records, note, current), current, verdict, reason)
         idx = idx or sy.index(ws.files_root, "WORKTREE")  # the slow part: before the lock, so that others get theirs
-    with records.writing():
+    with records.all_or_nothing():
         return _stamp(records, note, by, verdict, reason, file_anchors, idx, only_if_changed, rules)
 
 

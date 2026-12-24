@@ -165,6 +165,21 @@ def test_a_branch_is_asked_once(per_branch, capsys):
     assert _verify() == 0
 
 
+def test_when_to_ask_is_what_the_commit_says(per_branch, capsys):
+    """Not the file here, when that has an edit which isn't staged."""
+    cfg = per_branch / ".asbuilt/config.json"
+    _sub(per_branch, "src/pkg/a.py", "return x", "return x + 1")
+    _git(per_branch, "add", "-A")
+    branch, commit = cfg.read_text(), cfg.read_text().replace('"branch"', '"commit"')
+    assert branch != commit
+    for staged, here, rc in ((branch, commit, 0), (commit, branch, 1)):
+        cfg.write_text(staged)
+        _git(per_branch, "add", cfg.as_posix())
+        cfg.write_text(here)
+        assert pre_commit.main() == rc
+    capsys.readouterr()
+
+
 def test_a_branch_still_stamps_the_notes_it_edits(per_branch):
     _sub(per_branch, "src/pkg/a.py", "return x", "return x + 1")
     _sub(per_branch, f"{V}/A.md", "Uses", "Now uses")

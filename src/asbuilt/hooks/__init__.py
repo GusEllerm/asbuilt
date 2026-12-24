@@ -13,10 +13,14 @@ import os
 import signal
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from types import FrameType
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ..config import Config
 
 DEADLINE_S = 15
 UNKNOWN_CONTEXT = "asbuilt: freshness check failed to run ({why}). Treat any vault note you read as UNVERIFIED."
@@ -54,6 +58,7 @@ def deadline(event: str) -> Iterator[None]:
         finally:
             os._exit(0)
 
+    since = time.monotonic()
     before = signal.signal(signal.SIGALRM, _timeout)
     theirs = signal.alarm(DEADLINE_S)
     try:
@@ -62,7 +67,7 @@ def deadline(event: str) -> Iterator[None]:
         signal.alarm(0)  # left armed, it ends whatever process called the hook as a function: a test run
         signal.signal(signal.SIGALRM, signal.SIG_DFL if before is None else before)
         if theirs:  # there is one alarm, and whoever called had set it
-            signal.alarm(theirs)
+            signal.alarm(max(1, theirs - int(time.monotonic() - since)))
 
 
 def repo_root(cwd: str | None) -> Path:
@@ -71,10 +76,10 @@ def repo_root(cwd: str | None) -> Path:
     return Path(gitx.run(p, "rev-parse", "--show-toplevel").strip())
 
 
-def vault_rel_for(repo: Path) -> str | None:
-    """The vault path, from ASBUILT_VAULT or the repository's config.json."""
+def vault_rel_for(repo: Path, cfg: Config | None = None) -> str | None:
+    """The vault path, from ASBUILT_VAULT or the repository's config.json (`cfg`: from these settings)."""
     from .. import config, names
-    vault = names.env("VAULT") or config.load(repo).vault
+    vault = names.env("VAULT") or (cfg or config.load(repo)).vault
     return config.vault_path(repo, vault) if vault else None
 
 

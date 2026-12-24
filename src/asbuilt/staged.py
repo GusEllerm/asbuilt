@@ -55,7 +55,7 @@ def half_moved(repo: Path, vault_rel: str) -> bool:
 @contextlib.contextmanager
 def tree(repo: Path, vault_rel: str) -> Iterator[Path]:
     """A copy of the index, removed afterwards."""
-    tmp = Path(tempfile.mkdtemp(prefix="asbuilt-index-"))
+    tmp = Path(tempfile.mkdtemp(prefix=names.COPY))
     try:
         # A sparse checkout leaves files out here, not in the commit.
         whole = ["--ignore-skip-worktree-bits"] if gitx.sparse(repo) else []
