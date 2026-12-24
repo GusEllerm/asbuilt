@@ -22,7 +22,7 @@ The user (D32): move all projects to asbuilt and push them, without asking at ea
 - **The private project that was left out is moved** and pushed. That makes ten.
 - **The moved projects are pushed,** except two that have no remote. The pushes took along commits those branches had been holding back: gravity-works seven, from October, which its site now shows; two in memgate; one each in two others.
 - **CI after the pushes passes** in globustore, scheduler-dojo and gravity-works. In gravity-works the job with the checks is skipped on pushes to `main`, and the deploy doesn't wait for it. They were run by hand first.
-- **The private service** gets one pull request, because its owners merge there. Its owner had answered earlier: wait, and move once to the renamed tool.
+- **The private service** has one pull request, open since 23 December, because its owners merge there. Its owner had answered earlier: wait, and move once to the renamed tool. Three rounds of review there found that its own whole-vault check, written around livedocs, needed more care than the move: it now reads one `asbuilt verify --json`, which took a minute's work down to three seconds, and is tested against the real tool.
 - **`asbuilt init` had broken another tool's block.** It put a blank line below the marker that starts Baesian's section in `AGENTS.md`, and Baesian compares that section to the letter. Put right in three projects before the pushes, and fixed in 0.5.1.
 - **`rebind` gave plain words to unrelated code** (`kind`, `lines`, `status`). 0.5.0 bound ten that had been bound to nothing, and moved ten that had been bound, in six projects: the name of a field, in a sentence about its class, went to a function in a script written later. Five more had been moved by livedocs, in two projects. They are still bound there; see the next steps.
 
@@ -41,7 +41,7 @@ The user (D32): move all projects to asbuilt and push them, without asking at ea
 
 - **Six independent reviews, each of which stopped the release.** The first found three ways a note could pass or drop out wrongly. The second: the version rule again, and a hook that took half a minute on a commit of 3,000 files, which the first round's fixes had brought in. The third and fourth: more ways for `rebind` to move or drop ties that were right, some of them in 0.5.0 too, and the version rule a third time. The fifth: `rebind` moved a right tie within one file and told nobody. Patching the two rules kept failing, so both were replaced by simpler ones: a setting for versions, and a `rebind` that keeps. The sixth, of that simpler rule, found one slip in it: a constant was dropped in a `.tsx` file where the note also named a member of the same name. Every fix has a test that fails without it.
 - **Ten real vaults.** 0.5.0 and 0.5.1 give every note the same verdict, and 0.5.1's `rebind` changes no tie in any of them. After the repair they have lost the ten stray words, and have back what had been moved unless several files have the word by now; 0.5.1 changes nothing after that either. Moved from livedocs afresh with 0.5.1, they get none of the ten stray words.
-- **Random histories.** 520 small repositories with random code, notes, moves, renames and acks: `rebind` kept every word that was bound to one place, said what else it moved, agreed with `coverage`, and left nothing for `verify`. The same check finds faults in the version before the last fixes.
+- **Random histories.** 920 small repositories with random code, notes, moves, renames and acks: `rebind` kept every word that was bound to one place, said what else it moved, agreed with `coverage`, and left nothing for `verify`. The same check finds faults in the version before the last fixes.
 - **The Dependabot case** that held up the website's deploy: 0.5.0 stops on four notes; 0.5.1 with the setting on none, and without it `check` says that only versions changed.
 - **livedocs 0.2.2 in a moved project** lets a stale commit through with exit 0 and no message, as the guide warns.
 
@@ -49,7 +49,7 @@ The user (D32): move all projects to asbuilt and push them, without asking at ea
 
 1. Release 0.5.1 once the user says so: a version can't be published twice.
 2. Then in the projects: `asbuilt init` for the corrected `AGENTS.md`, the repair of the wrong ties, the version the website's CI pins, and `action_versions` there if the user wants it.
-3. The private service's pull request, which its owners merge.
+3. The private service's pull request, which its owners merge. Then its laptop's checkout has to switch, between two polls of the program that runs there.
 4. For 0.6, found while moving the private service:
    - a path written out in full to a file in `scripts/` binds nothing;
    - a bare word can bind several things of that name in one file;
