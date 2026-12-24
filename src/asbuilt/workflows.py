@@ -65,7 +65,7 @@ def _in_block_text(lines: list[str], i: int) -> bool:
 def _writes(text: str, versions: list[str], commits: list[str]) -> bool:
     if any(c[:7] in text.lower() for c in commits):
         return True
-    end = r"(?:[-+][\w.]+)?(?!\w|\.\d)"
+    end = r"(?:[-+][\w.]+)?(?![A-Za-z0-9]|\.\d)"
     majors = {re.match(r"\d+", v.lstrip("vV"))[0] for v in versions}
     # A commit without its version could be any.
     number = "|".join(rf"{m}(?:\.\d+)*" for m in sorted(majors)) or r"\d+(?:\.\d+)*"

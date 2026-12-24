@@ -233,9 +233,9 @@ With the [pre-commit](https://pre-commit.com) framework, the gate is:
 A path to a workflow binds the whole file, so a Dependabot pull request that only updates actions asks about each note that
 names one, and `verify` fails until somebody has looked. To let those through, set `"action_versions": "pass"` in
 `.asbuilt/config.json`. It covers a version for a version, and a commit for a commit, on the `uses:` lines of steps, when
-nothing else in the file changed. A note that writes one of the versions or commits out (`v5`), or names the file as
-`` `ci.yml#*` ``, still asks. A note that speaks of versions in other words ("one major behind") does not, so write the
-version if it matters.
+nothing else in the file changed, also in an `action.yml`. Still asked about is a note that names the file as
+`` `ci.yml#*` ``, or that writes out a version or a commit that changed: with its `v` (`v5`, `v5.1`), or the exact number
+(`5.1.0`). A note that says it in other words ("one major behind", "checkout 5") is not, so write `v5` where it matters.
 
 ## Settings
 

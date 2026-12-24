@@ -107,7 +107,7 @@ class StampResult:
     news: list[sy.Resolution] = field(default_factory=list)  # those of them the note's last stamp didn't have
     lost: list[tuple[str, int, str]] = field(default_factory=list)  # (mention, line, why) bound until now, and still in the note
     turned: list[tuple[str, int, str, str]] = field(default_factory=list)  # (mention, line, the files it meant, the ones it means now)
-    left: list[str] = field(default_factory=list)  # words that are names of code written after the note: not bound by `rebind`
+    left: dict[str, list[str]] = field(default_factory=dict)  # words that are names of code written after the note: not bound by `rebind`
 
 
 def find_note(repo: str | Path, vault_rel: str, arg: str) -> str:
@@ -224,7 +224,7 @@ class Plan:
     unresolved: list[str]
     ambiguous: list[sy.Resolution]  # names in several files that would bind if one of them were meant
     lost: list[tuple[str, int, str]]  # mentions that were bound, are still in the note, and bind nothing now; and why
-    left: list[str]  # words that would bind, but only to code that was written after the note
+    left: dict[str, list[str]]  # words that would bind, but only to code that was written after the note → what to write for that code
     dangling: list[str]
     carried: dict[str, st.Binding]  # target → what it was: its file doesn't parse now
     moved_to: set[str]  # files that code the note is bound to moved to, unchanged
@@ -249,58 +249,97 @@ def _names_code(m: mn.Mention) -> bool:
     return m.kind in (mn.PATH, mn.CAPS) or m.call or m.jsx or any(ch.isupper() or ch in "._" for ch in m.text)
 
 
-def came_later(git_repo: Path, doc: str, text: str, rs: Iterable[sy.Resolution]) -> dict[str, list[str]]:
-    """The plain words (`check`, `kind`) among `rs` that became the name of the code they resolve to only after the
-    note was last written, with the files that had the word as a name then and still do. The note isn't about that
-    code, however few files define the word: until 0.5.1 `rebind` bound field names of a data format to variables in
-    unrelated scripts, and took `flush` from `Store` when some other module got a `flush`. Code that was moved or
-    renamed since isn't new: a file had the word then, and doesn't now. Without the history to look in, nothing says
-    so, nor while an edit of the note isn't committed: that is written now."""
-    # A file's own name (`server`), or an alias that comes from it, is not a word in the code.
-    rs = [r for r in rs if r.candidates and not _names_code(r.mention) and all(c.name == r.mention.text for c in r.candidates)]
-    if not rs:
-        return {}
-    words = {r.mention.text for r in rs}
-    had: dict[str, list[str]] = defaultdict(list)
+def when_written(git_repo: Path, doc: str, text: str, words: set[str]) -> dict[str, dict[str, set[str]]] | None:
+    """Word → the files that had it as a name when the note was last written → its names there in full (`Store.flush`).
+    None if nothing says so: without the history to look in, or while an edit of the note isn't committed. That is
+    written now."""
+    out: dict[str, dict[str, set[str]]] = {w: defaultdict(set) for w in words}
     try:
         head = gitx.blob_at(git_repo, "HEAD", doc)
         if head is None or st.note_hash(head) != st.note_hash(text):
-            return {}
+            return None
         written = gitx.run(git_repo, "rev-list", "-1", "HEAD", "--", doc).strip()
         hits = [h for h in gitx.grep(git_repo, "-w", "-F", *(x for w in sorted(words) for x in ("-e", w)), written) if _hashable(h.split(":", 1)[1])]
         for h, src in gitx.blobs(git_repo, hits).items():
-            for w in words & _defined(h.split(":", 1)[1], src):
-                had[w].append(h.split(":", 1)[1])
+            path = h.split(":", 1)[1]
+            for q in _quals(path, src):
+                if (w := q.rsplit(".", 1)[-1]) in words:
+                    out[w][path].add(q)
     except gitx.GitError:
-        return {}
-
-    def has(path: str, word: str) -> bool:
-        p = git_repo / path
-        return p.is_file() and word in _defined(path, p.read_text(encoding="utf-8", errors="replace"))
-
-    return {r.mention.raw: had[w] for r in rs if (w := r.mention.text) and not
-            any(p in {c.path for c in r.candidates} or not has(p, w) for p in had[w])}
+        return None
+    return out
 
 
-_DEFINED: dict[tuple[str, str], set[str]] = {}
+_QUALS: dict[tuple[str, str], set[str]] = {}
 
 
-def _defined(path: str, src: str | None) -> set[str]:
-    """`arrivals.defined`, once for each version of a file: the notes of a vault share most of their history."""
+def _quals(path: str, src: str | None) -> set[str]:
+    """`arrivals.quals`, once for each version of a file: the notes of a vault share most of their history."""
     from . import arrivals
     key = path, hashlib.sha256((src or "").encode("utf-8", "replace")).hexdigest()
-    if key not in _DEFINED:
-        _DEFINED[key] = arrivals.defined(path, src)
-    return _DEFINED[key]
+    if key not in _QUALS:
+        _QUALS[key] = arrivals.quals(path, src)
+    return _QUALS[key]
+
+
+class _AsWritten:
+    """What a plain word (`check`, `flush`) in an unedited note can mean, for `rebind`: code that was written after the
+    note is not what it is about, however few files define the word. A word that is bound to one place keeps that, unless
+    only code written later is there. Until 0.5.1 `rebind` went by the rules alone: it bound field names of a data
+    format to variables in unrelated scripts, and took `flush` from `Store` when another module got a `flush`.
+
+    Where some code that had the name when the note was written has gone, it may be what is elsewhere now, so nothing
+    there counts as written later."""
+
+    def __init__(self, git_repo: Path, doc: str, text: str, idx: sy.SymbolIndex, before: dict[str, dict[str, set[str]]], rs: list[sy.Resolution]):
+        # A file's own name (`server`), or an alias that comes from it, is not a word in the code.
+        self.words = {id(r.mention) for r in rs if r.candidates and not _names_code(r.mention) and all(c.name == r.mention.text for c in r.candidates)}
+        self.repo, self.idx, self.before, self.hints = git_repo, idx, before, sy.module_hints(doc, text)
+        words = {r.mention.text for r in rs if id(r.mention) in self.words}
+        self.then = when_written(git_repo, doc, text, words) if words else None
+        self.newer: dict[int, sy.Resolution] = {}  # mention (by id) → what it would mean with the code that was written later
+        self.unbound: set[str] = set()  # mentions that lose the one place they were bound to
+        self._there = functools.cache(self._now)
+
+    def _now(self, path: str) -> set[str]:
+        p = self.repo / path
+        return _quals(path, p.read_text(encoding="utf-8", errors="replace")) if p.is_file() else set()
+
+    def _still(self, names: dict[str, set[str]]) -> dict[str, set[str]]:
+        return {f: here for f, qs in names.items() if (here := qs & self._there(f))}
+
+    def __call__(self, r: sy.Resolution) -> sy.Resolution:
+        if id(r.mention) not in self.words:
+            return r
+        then = (self.then or {}).get(r.mention.text, {})
+        still = self._still(then)
+        moved = self.then is None or still != then
+        # What a stamp has for a file is what all of the note's mentions mean there.
+        bound = self._still({f: {q for q in qs if q.rsplit(".", 1)[-1] == r.mention.text} for f, qs in self.before.get(r.mention.raw, {}).items()
+                             if f in self.idx.all_files})
+        if len(bound) == 1:
+            if moved or any(qs & still.get(f, set()) for f, qs in bound.items()):
+                return sy.exactly(r.mention, self.idx, bound)
+            self.unbound.add(r.mention.raw)
+        if moved or all(c.qualname in still.get(c.path, ()) for c in r.candidates):
+            return r
+        files = lambda x: len({c.path for c in x.candidates})  # noqa: E731
+        old = sy.among(r.mention, self.idx, still, self.hints)
+        if r.mention.raw not in self.before:  # nobody said that it is about code: that newer code has the name too is no reason to think so
+            if old.candidates and files(r) > 1:
+                return r  # as ambiguous as it was
+            if files(old) == 1:
+                old = replace(old, status=sy.UNRESOLVED, candidates=())
+        self.newer[id(r.mention)] = r
+        return old
 
 
 GONE = ", because the code it named is gone. Correct the note if it still says so"
-NEWER = (", because the only code with that name was written after the note. If the note does mean it, `asbuilt coverage` says what "
-         "to write")
+NEWER = ", because it was code written after the note that they were bound to. `asbuilt coverage` says what to write if a note means that code"
 _BY_NAME = "Name the code the sentence is about, as `path/to/file#name`"
 
 
-def _why_lost(repo: Path, raw: str, files: Collection[str], idx: sy.SymbolIndex, mode) -> str:
+def _why_lost(repo: Path, raw: str, files: dict[str, set[str]], idx: sy.SymbolIndex, mode) -> str:
     """The end of "nothing checks `raw` any more": why a mention that was bound to code in `files` binds nothing now,
     and what to do about it."""
     left_out = sy.left_out(repo)
@@ -310,6 +349,8 @@ def _why_lost(repo: Path, raw: str, files: Collection[str], idx: sy.SymbolIndex,
         why = left_out(f) or ("git doesn't track it" if f not in idx.all_files else "can't be parsed here" if sy.is_code(f) and f not in idx.files else "")
         if why:
             return f": {why}" + (f" ({f})" if by_name else "")
+    if by_name and any(idx.at(f, q) for f in here for q in files[f] if q.rsplit(".", 1)[-1] == raw):
+        return ": such a short name says too little by itself. Write it with its class, as `Class.name`"
     if by_name or not here:
         return GONE  # its file may be here, but the name in it isn't
     f = here[0]
@@ -346,24 +387,22 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     whole = {(raw, t) for t, b in bindings.items() if "#" not in t and "" in b.qualnames
              for raw, _ in previous.mentions.get(t, [])} if ack else set()
 
-    out = Plan(defaultdict(list), defaultdict(list), [], [], [], [], [], {}, moved_to)
+    out = Plan(defaultdict(list), defaultdict(list), [], [], [], {}, [], {}, moved_to)
     unresolved: dict[str, mn.Mention] = {}
     was_text = None if ack or rules or previous is None else gitx.blob_at(git_repo, "HEAD", doc)
     could_bind = lambda r: bindable(r, file_anchors, mode=mode, idx=idx, vault_rel=vault_rel)  # noqa: E731
     rs = sy.resolve_note(doc, text, idx, ms, before, keep=sys.maxsize if ack else 0 if rules else 1, was_text=was_text)
-    newer = came_later(git_repo, doc, text, filter(could_bind, rs)) if rules and previous is not None else {}
-    now = {id(r.mention): r for r in rs}
-    if meant := {raw: files for raw, files in newer.items() if raw in before and files}:
-        # What such a word is bound to is what it means without the newer code, which 0.5.0 gave some of them to.
-        rs = sy.resolve_note(doc, text, idx, ms, before, within=meant)
+    as_written = _AsWritten(git_repo, doc, text, idx, before, [r for r in rs if could_bind(r)]) if rules and previous is not None else None
+    if as_written:
+        rs = sy.resolve_note(doc, text, idx, ms, before, weigh=as_written)
     for r in rs:
         raw = r.mention.raw
-        if raw in newer and (raw not in meant or not could_bind(r)):
+        if as_written and (later := as_written.newer.get(id(r.mention))) and not could_bind(r):
             if raw not in awaited:
                 unresolved[raw] = r.mention
-                out.left.append(raw)
+                out.left[raw] = sorted({f"{c.path}#{c.qualname}" for c in later.candidates})
                 continue
-            r = now[id(r.mention)]  # "until `flush` is there": now it is
+            r = later  # "until `flush` is there": now it is
         if r.status == sy.UNRESOLVED:
             unresolved[raw] = r.mention
         elif ack and raw not in before and not _names_code(r.mention) and not (raw in awaited and ck.expired(r)):
@@ -395,9 +434,10 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     bound = out.bound
     out.unresolved = sorted(unresolved.keys() - bound)
     out.dangling = _dangling(ms, set(out.unresolved) - {*out.left}, previous)
-    told = {r.mention.raw for r in out.ambiguous}
+    newer = {*out.left} | (as_written.unbound if as_written else set())
+    told = {r.mention.raw for r in out.ambiguous} - newer
     first = {m.raw: m.line for m in reversed(ms)}
-    out.lost = [(raw, first[raw], NEWER if raw in out.left else _why_lost(repo, raw, before[raw], idx, mode)) for raw in sorted(before) if raw in first and raw not in bound | told]
+    out.lost = [(raw, first[raw], NEWER if raw in newer else _why_lost(repo, raw, before[raw], idx, mode)) for raw in sorted(before) if raw in first and raw not in bound | told]
     return out
 
 
@@ -650,7 +690,7 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
         if r.ambiguous:
             out.ambiguous[note] = len({x.mention.raw for x in r.ambiguous})
         if r.left:
-            out.left[note] = len(set(r.left))
+            out.left[note] = len(r.left)
         if r.unchanged:
             out = out._replace(unchanged=out.unchanged + 1)
         else:

@@ -30,15 +30,16 @@ The user (D32): move all projects to asbuilt and push them, without asking at ea
 
 `CHANGELOG.md`, new in this release, says what changed for users. What it doesn't say:
 
-- **`rebind` resolves a plain word as if code written after the note weren't there** (`came_later()` in `src/asbuilt/stamp.py`). Code counts as newer if it didn't have the word as a name when the note was last committed. If a file that had it then doesn't now, the code may only have moved, so it doesn't count as newer. A word that was bound goes back to what it means without the newer code, or is named as dropped; a word that wasn't bound stays so. That keeps right ties, and undoes what 0.5.0 did, also where it had moved a tie away.
+- **`rebind` keeps a plain word where it is** (`_AsWritten` in `src/asbuilt/stamp.py`). 0.5.0 worked every word out anew, by the rules alone, so any newer code with the same name could take it. Now a word that is bound to one place stays there. The exception is code that, by its full name (`Store.flush`), wasn't there when the note was last committed, while everything that had the name then still is: that code came later, and the word goes back to what it can mean without it, or is named as unbound. Where something that had the name has gone, it may have moved, so the word stays. A word that isn't bound is bound only to code that was there, and stays as it is where newer code has the name too.
 - **Two of the words it drops had been acked with the code in place:** names of upgrades that became methods after the note was written. `rebind` names them.
+- **One known wrong tie stays:** in scheduler-dojo's `Concepts/Kata.md`, 0.5.0 moved `remember` and `recall` to unrelated code that is older than the note's last edit, so nothing in the text shows it. To be put right by hand.
 - **Other versions of an action pass only where the project says so** (`"action_versions": "pass"`, an agent's decision, in the [[Decision Log]]). Three tries at reading from a note's words whether it speaks of versions each let ordinary sentences through ("two majors behind", "Node 20"), and asked needlessly about git's `checkout`. The setting keeps one exact exception: a note that writes out a version that changed is still asked about.
 - **A drop needs its real reason.** "The code it named is gone" was said of files that were there, and `rebind` said nothing at all. On gravity-works that was over 300 mentions, most of them paths to test files that 0.2 had bound.
 
 ## How it was checked
 
-- **Three independent reviews, each of which stopped the release.** The first found three ways a note could pass or drop out wrongly. The second: the version rule again, and a hook that took half a minute on a commit of 3,000 files, which the first round's fixes had brought in. The third: `rebind` dropped ties that were right, and the version rule a third time. The fixes for the third changed both designs instead of patching them. Every fix has a test that fails without it.
-- **Ten real vaults.** 0.5.0 and 0.5.1 give every note the same verdict. Rebound as they are now, they lose the ten stray words, get back what had been moved unless several files have the word by now, and nothing else changes; a second `rebind` changes nothing.
+- **Four independent reviews, each of which stopped the release.** The first found three ways a note could pass or drop out wrongly. The second: the version rule again, and a hook that took half a minute on a commit of 3,000 files, which the first round's fixes had brought in. The third and fourth: more ways for `rebind` to move or drop ties that were right, some of them in 0.5.0 too, and the version rule a third time. Patching the two rules kept failing, so both designs were changed: a setting for versions, and a `rebind` that keeps. Every fix has a test that fails without it.
+- **Ten real vaults.** 0.5.0 and 0.5.1 give every note the same verdict. Rebound as they are now, they lose the ten stray words, and get back what had been moved unless several files have the word by now. Nothing else changes, each word that is unbound is named, and a second `rebind` changes nothing.
 - **The Dependabot case** that held up the website's deploy: 0.5.0 stops on four notes; 0.5.1 with the setting on none, and without it `check` says that only versions changed.
 - **livedocs 0.2.2 in a moved project** lets a stale commit through with exit 0 and no message, as the guide warns.
 
@@ -52,4 +53,6 @@ The user (D32): move all projects to asbuilt and push them, without asking at ea
    - a bare word can bind several things of that name in one file;
    - nothing says that a merge lost bindings from `drift.lock`, and a merge commit can pass the gate with a note still changed, which only `verify` catches;
    - `init`, run from a project's own environment, still prefers the `asbuilt` on PATH, and messages say `asbuilt` whichever copy ran;
-   - `--by` says `human` unless told otherwise, also when an agent acks.
+   - `--by` says `human` unless told otherwise, also when an agent acks;
+   - `Scheduler.place` can bind to another class's `place` when `Scheduler` has none;
+   - `coverage` says that `rebind` binds a data file that drift can't read because it is too large.

@@ -177,14 +177,16 @@ def cmd_signatures(args: argparse.Namespace) -> int:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    from . import check as ck, render, staged, stamp as stp
+    from . import check as ck, gitx, render, staged, stamp as stp
     try:
         args.note = stp.find_note(args.repo, args.vault, args.note)
     except stp.StampError as e:
         print(f"asbuilt check: {e}", file=sys.stderr)
         return 2
     with staged.complete(Path(args.repo), args.vault) as root:
-        rep = ck.check(root, args.vault, args.note, git_repo=args.repo)
+        # As `verify` does: an edit that is committed gets no other stamp, so what changed since the last one counts.
+        editing = not gitx.has_head(args.repo) or f"{args.vault}/{args.note}" in gitx.changed_files(args.repo)
+        rep = ck.check(root, args.vault, args.note, git_repo=args.repo, compare_edited=not editing)
     if args.json:
         print(json.dumps(rep.to_dict(), indent=1))
     else:

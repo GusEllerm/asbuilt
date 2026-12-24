@@ -62,11 +62,11 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
         stamped = latest is not None and latest.note_hash == st.note_hash(text)
         anchored = sum(1 for m in ms if m.raw in (before if stamped else would))
         unresolved = [r for r in res if r.status == sy.UNRESOLVED]
-        waiting, left = would - before.keys() if stamped else set(), {}
-        if stamped:
-            loose = [r for r in res if r.mention.raw not in before and stp.bindable(r, mode=mode, idx=idx, vault_rel=vault_rel)]
-            later = stp.came_later(Path(git_repo or repo), f"{vault_rel}/{note}", text, loose)
-            left = {r.mention.raw: sorted({f"{c.path}#{c.qualname}" for c in r.candidates}) for r in loose if r.mention.raw in later}
+        # What `rebind` would do about it, so that it is asked.
+        plan = stp.plan(repo, f"{vault_rel}/{note}", text, idx, latest, vault_rel=vault_rel, rules=True,
+                        git_repo=Path(git_repo or repo)) if stamped else None
+        waiting = plan.bound - before.keys() if plan else set()
+        left = {raw: where for raw, where in plan.left.items() if raw not in before} if plan else {}
         dangling = sorted({r.mention.raw for r in unresolved if stp._code_like(r.mention)})
         pending: dict[str, list[str]] = {}
         if idx_u is not None and unresolved:
@@ -79,7 +79,7 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
                                                        ack=stamped).ambiguous, limit=100)[1:]
         out.append(NoteCoverage(note, len(ms), anchored, dangling, len(unresolved) - len(dangling),
                                 stamped, len(latest.bindings) if latest else 0, [l.strip() for l in ambiguous],
-                                sorted(waiting - left.keys()), left, pending))
+                                sorted(waiting), left, pending))
     return out
 
 

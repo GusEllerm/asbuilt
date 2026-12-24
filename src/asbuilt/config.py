@@ -30,6 +30,7 @@ def parse(text: str, path: str | Path) -> dict:
         raise ConfigError(f"{path} is not valid JSON ({e})") from e
     if not isinstance(cfg, dict):
         raise ConfigError(f"{path} has to be a JSON object, {{…}}")
+    passes_action_versions(cfg)  # a value it can't have is said at once, not when some workflow changes
     return cfg
 
 

@@ -135,12 +135,15 @@ def _benign(root: Path, repo: Path, vault_rel: str, idx) -> int:
     if late:
         print("bound and staged, because the code these notes already named is here now. Read whether they describe it as it was built: "
               + arrivals.line(late))
-    if never := stp.unstamped(repo, vault_rel):
+    if never := stp.unchecked(repo, vault_rel):
         print(stp.never_stamped(never))
+    if unmerged := gitx.paths(repo, "diff", "--name-only", "--diff-filter=U", "--", vault_rel):
+        print(f"not looked at, because {'its' if len(unmerged) == 1 else 'their'} merge conflict isn't settled: {', '.join(unmerged)}. "
+              "Settle it, `git add`, and run this again")
     if not left:
-        if not never:
+        if not never and not unmerged:
             print("every note is reconciled with the code")
-        return 0
+        return 1 if unmerged else 0
     print(f"{len(left)} note{'s need' if len(left) > 1 else ' needs'} you (`asbuilt check <note>` shows what changed):")
     for line in af.summary_lines(left):
         print("  " + line)

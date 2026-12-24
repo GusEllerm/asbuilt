@@ -96,6 +96,33 @@ def test_a_note_that_was_never_stamped_is_not_called_reconciled(repo, capsys):
     assert "1 note was committed without the gate" in out and "`asbuilt stamp --all`" in out and "every note" not in out
 
 
+def test_check_names_what_changed_for_a_note_edited_past_the_gate(repo, capsys):
+    """`ack` lists the note, and says that `check` shows what changed: it showed only that the note was edited."""
+    _sub(repo, "src/pkg/a.py", "return y", "return y + 1")
+    with (repo / V / "B.md").open("a") as f:
+        f.write("\nMore.\n")
+    assert cli.main(["check", "B.md"]) == 1 and "edited" in capsys.readouterr().out  # the commit is going to ask
+    _git(repo, "commit", "-qam", "past the gate", "--no-verify")
+    assert cli.main(["ack"]) == 1 and "B.md" in capsys.readouterr().out
+    assert cli.main(["check", "B.md"]) == 1
+    out = capsys.readouterr().out
+    assert "is CHANGED" in out and "src/pkg/a.py" in out
+
+
+def test_ack_says_which_notes_still_have_a_merge_conflict(repo, capsys):
+    _git(repo, "checkout", "-qb", "side")
+    for branch, line in (("side", "One."), ("main", "Two.")):
+        _git(repo, "checkout", "-q", branch)
+        with (repo / V / "A.md").open("a") as f:
+            f.write(f"\n{line}\n")
+        _git(repo, "commit", "-qam", line, "--no-verify")
+    subprocess.run(["git", "-C", str(repo), "merge", "-q", "side"], capture_output=True)
+    capsys.readouterr()
+    assert cli.main(["ack"]) == 1
+    out = capsys.readouterr().out
+    assert f"its merge conflict isn't settled: {V}/A.md" in out and "every note" not in out
+
+
 # --- once per branch
 
 @pytest.fixture

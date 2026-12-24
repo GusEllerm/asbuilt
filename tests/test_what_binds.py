@@ -533,6 +533,17 @@ def test_rebind_leaves_a_word_that_other_code_had_and_has(repo):
     assert cli.main(["rebind"]) == 0 and _targets(repo) == set()
 
 
+class _RulesAlone:
+    """`rebind` as 0.5.0 had it."""
+    newer, unbound = {}, set()
+
+    def __init__(self, *a):
+        pass
+
+    def __call__(self, r):
+        return r
+
+
 def test_rebind_takes_back_a_word_that_0_5_0_bound(repo, capsys):
     _note(repo, "An event has a `kind`, and `foo()` reads it.")
     _commit(repo)
@@ -540,7 +551,7 @@ def test_rebind_takes_back_a_word_that_0_5_0_bound(repo, capsys):
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "past the gate")
     with pytest.MonkeyPatch.context() as m:
-        m.setattr(stp, "came_later", lambda *a: {})
+        m.setattr(stp, "_AsWritten", _RulesAlone)
         assert cli.main(["rebind"]) == 0
     assert _targets(repo) == {"src/pkg/a.py#foo", "src/pkg/tool.py"}
     _git(repo, "commit", "-qam", "rebound by 0.5.0")
@@ -549,7 +560,7 @@ def test_rebind_takes_back_a_word_that_0_5_0_bound(repo, capsys):
     assert _targets(repo) == {"src/pkg/a.py#foo"}
     out = capsys.readouterr().out
     assert "1 word in 1 note is also the name of code" in out and "is gone" not in out
-    assert "Nothing checks these any more, because the only code with that name was written after the note" in out and "  N.md: `kind` (line 3)" in out
+    assert "Nothing checks these any more, because it was code written after the note that they were bound to" in out and "  N.md: `kind` (line 3)" in out
     assert st.load(repo / "docs/vault").latest("N.md").dangling == []  # the word is code's name still
     assert cli.main(["rebind"]) == 0
     assert "rebound 0 notes" in capsys.readouterr().out
@@ -570,7 +581,7 @@ def test_newer_code_does_not_take_a_word_from_the_code_it_is_about(repo, by_0_5_
     _git(repo, "commit", "-qm", "past the gate")
     if by_0_5_0:
         with pytest.MonkeyPatch.context() as m:
-            m.setattr(stp, "came_later", lambda *a: {})
+            m.setattr(stp, "_AsWritten", _RulesAlone)
             assert cli.main(["rebind"]) == 0
         assert "src/pkg/log.py#flush" in _targets(repo)
         _git(repo, "commit", "-qam", "rebound by 0.5.0")
@@ -581,6 +592,116 @@ def test_newer_code_does_not_take_a_word_from_the_code_it_is_about(repo, by_0_5_
     _sub(repo, "src/pkg/tool.py", "return 1", "return 2")
     _git(repo, "commit", "-qam", "past the gate")
     assert _verify() == 1
+
+
+def test_a_newer_function_in_the_same_file_does_not_take_a_word_either(repo):
+    (repo / "src/pkg/tool.py").write_text(STORE)
+    _note(repo, "The `Store` keeps rows; `flush` writes them all.")
+    _commit(repo)
+    (repo / "src/pkg/tool.py").write_text(STORE + "\n\ndef flush():\n    return 0\n")
+    _git(repo, "commit", "-qam", "past the gate")
+    assert cli.main(["rebind"]) == 0
+    _git(repo, "commit", "-qam", "rebound", "--allow-empty")
+    _sub(repo, "src/pkg/tool.py", "return 1", "return 2")
+    _git(repo, "commit", "-qam", "past the gate")
+    assert _verify() == 1
+
+
+def test_rebind_keeps_a_tie_that_a_later_edit_of_the_note_kept(repo):
+    """The other `flush` is older than the last edit, which says nothing: the note still means what it was bound to."""
+    (repo / "src/pkg/tool.py").write_text(STORE)
+    _note(repo, "The `Store` keeps rows; `flush` writes them all.")
+    _commit(repo)
+    (repo / "src/pkg/log.py").write_text("def flush():\n    return 0\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "past the gate")
+    _note(repo, "The `Store` keeps rows; `flush` writes them all. Nothing else does.")
+    _commit(repo)
+    was = _targets(repo)
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == was and not any("log.py" in t for t in was)
+
+
+@pytest.mark.parametrize("others", [0, 1])
+def test_rebind_keeps_a_word_whose_code_moved_away_from_a_method_of_that_name(repo, others, capsys):
+    """Found in review: `load` moved out, `Config.load` stayed, and the tie went to the method, or to nothing."""
+    method = "class {}:\n    def load(self):\n        return 0\n"
+    (repo / "src/pkg/conf.py").write_text("def load(p):\n    return p\n\n\n" + method.format("Config"))
+    if others:
+        (repo / "src/pkg/cache.py").write_text(method.format("Cache"))
+    _note(repo, "The file is read by `load`.")
+    _commit(repo)
+    assert _targets(repo) == {"src/pkg/conf.py#load"}
+    (repo / "src/pkg/conf.py").write_text(method.format("Config"))
+    (repo / "src/pkg/loader.py").write_text("def load(p):\n    return p\n")
+    _git(repo, "add", "-A")
+    assert cli.main(["ack", "N.md", "-m", "moved"]) == 0
+    _git(repo, "commit", "-qm", "moved")
+    assert _targets(repo) == {"src/pkg/loader.py#load"}
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/loader.py#load"}
+    assert "rebound 0 notes" in capsys.readouterr().out
+
+
+def test_a_word_that_0_5_0_took_from_several_is_named_and_stays_so(repo, capsys):
+    """Found in review: it was only counted, and the next `rebind` recorded something else."""
+    (repo / "src/pkg/tool.py").write_text(STORE)
+    (repo / "src/pkg/buf.py").write_text(STORE.replace("Store", "Buf"))
+    _note(repo, "`Store` and `Buf` keep rows; `flush` writes them all.")
+    _commit(repo)
+    (repo / "src/pkg/log.py").write_text("def flush():\n    return 0\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "past the gate")
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(stp, "_AsWritten", _RulesAlone)
+        assert cli.main(["rebind"]) == 0
+    assert "src/pkg/log.py#flush" in _targets(repo)
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0 and "src/pkg/log.py#flush" not in _targets(repo)
+    out = capsys.readouterr().out
+    assert "written after the note that they were bound to" in out and "N.md: `flush` (line 3)" in out
+    assert cli.main(["rebind"]) == 0
+    assert "rebound 0 notes" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("newer", ["def kata():\n    return 0\n", "class Dojo:\n    def kata(self):\n        return 0\n"])
+def test_newer_code_does_not_make_an_unbound_word_mean_the_older(repo, newer):
+    """`kata`, a command's name, was the name of a method somewhere, and nothing was bound to it."""
+    (repo / "src/pkg/tool.py").write_text("class Menu:\n    def kata(self):\n        return 1\n")
+    _note(repo, "Run it as `kata`.")
+    _commit(repo)
+    _unbind(repo, "kata", "src/pkg/tool.py#Menu")
+    (repo / "src/pkg/dojo.py").write_text(newer)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "past the gate")
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == set()
+
+
+def test_a_word_in_a_file_the_settings_leave_out_says_nothing(repo):
+    """It is still there, so it isn't what the later code was before it moved."""
+    (repo / "vendor").mkdir()
+    (repo / "vendor/lib.py").write_text("def kind():\n    return 1\n")
+    (repo / ".asbuilt/config.json").write_text('{"vault": "docs/vault", "code_roots": ["src"]}')
+    _note(repo, "An event has a `kind`.")
+    _commit(repo)
+    (repo / "src/pkg/tool.py").write_text("kind = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "past the gate")
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == set()
+
+
+def test_coverage_says_rebind_binds_what_rebind_binds(repo, capsys):
+    _note(repo, "An event has a `kind`, a `size` and a `flush`.")
+    (repo / "src/pkg/a1.py").write_text("def size():\n    return 1\n")
+    (repo / "src/pkg/a2.py").write_text("def size():\n    return 1\n")
+    _commit(repo)
+    (repo / "src/pkg/a2.py").unlink()  # so one `size` is left, which the note may have meant
+    (repo / "src/pkg/tool.py").write_text("kind = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "past the gate")
+    row = next(r for r in coverage.coverage(repo, V) if r.note == "N.md")
+    assert row.waiting == ["size"] and list(row.later) == ["kind"]
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/a1.py#size"}
+    assert next(r for r in coverage.coverage(repo, V) if r.note == "N.md").waiting == []
 
 
 def test_rebind_follows_a_word_whose_code_moved_together_with_the_code_roots(repo):
@@ -720,6 +841,7 @@ BUMPED = WORKFLOW.replace("@v4", "@v5").replace("36300bab3f61b84e19f32b6bd26b789
     ("checks out with v4", BUMPED, True),
     ("has V4 of checkout", BUMPED, True),
     ("uses `checkout@v4`", BUMPED, True),
+    ("is on _v4_", BUMPED, True),
     ("has to stay below v5 of checkout", BUMPED, True),
     ("pins setup-uv at v10.4", BUMPED, True),
     ("pins setup-uv at 36300bab3f61", BUMPED, True),
@@ -797,6 +919,20 @@ def test_what_looks_like_an_actions_version_and_is_not_one_asks(repo, was, now, 
     ci.write_text(was.replace("@v1", now))
     _git(repo, "commit", "-qam", "past the gate")
     assert _verify() == 1
+
+
+def test_the_gate_goes_by_the_settings_that_are_committed(repo, capsys):
+    ci = repo / ".github/workflows/ci.yml"
+    ci.parent.mkdir(parents=True)
+    ci.write_text(WORKFLOW)
+    _note(repo, "See `.github/workflows/ci.yml`.")
+    _commit(repo)
+    ci.write_text(BUMPED)
+    _git(repo, "add", "-A")
+    _versions_pass(repo)  # not staged
+    assert pre_commit.main() == 1
+    _git(repo, "add", "-A")
+    assert pre_commit.main() == 0
 
 
 # --- what `verify` and `compact` say about the notes they can say nothing about

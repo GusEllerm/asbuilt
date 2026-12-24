@@ -138,7 +138,7 @@ def _leads_here(text: str) -> bool:
     return runs_gate(text) or re.search(r"^[^#\n]*(\.githooks/|\b(asbuilt|livedocs)-gate\b)", text, re.M) is not None
 
 
-_HANDS_OVER = re.compile(r"^[^#\n]*\bgit\b[^#\n]* config\b[^#\n]* --get(?:-all)?\b[^#\n]*\bcore\.hooksPath\b", re.M)
+_HANDS_OVER = re.compile(r"^[^#\n]*\bgit\b[^#\n]* config\b[^#\n]* (?:--get(?:-all)?|get)\b[^#\n]*\bcore\.hooksPath\b", re.M)
 
 
 def _activate(repo: Path, w: Writer) -> None:

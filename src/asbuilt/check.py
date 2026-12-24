@@ -480,9 +480,9 @@ def _findings_for(repo: Path, doc: str, target: str, binding: st.Binding, text: 
         now_src = (repo / path).read_text(encoding="utf-8", errors="replace")
     lines = _note_lines(text, stamp.mentions.get(target, []))
     # `ci.yml#*` asks for every change: no version is a harmless one there.
-    says = text if config.passes_action_versions(config.load(git_repo)) and not any(raw.endswith("#*") for raw, _ in stamp.mentions.get(target, [])) else None
+    says = text if config.passes_action_versions(config.load(repo)) and not any(raw.endswith("#*") for raw, _ in stamp.mentions.get(target, [])) else None
     quals = binding.qualnames or ([target.split("#", 1)[1]] if "#" in target else [])
-    if "#" not in target and _by_key(path, stamp.mentions.get(target, []), config.load(git_repo)):
+    if "#" not in target and _by_key(path, stamp.mentions.get(target, []), config.load(repo)):
         quals = [q for q in quals if q]
     sx = lambda src, q: astdiff.symbol_source(src or "", q, path=path)
     out: list[Finding] = []

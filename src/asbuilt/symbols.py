@@ -563,6 +563,16 @@ def resolve(m: Mention, idx: SymbolIndex, hints: list[str] = ()) -> Resolution:
     return _finish(m, cands, hints, rule)
 
 
+def among(m: Mention, idx: SymbolIndex, names: dict[str, set[str]], hints: list[str]) -> Resolution:
+    """What a mention means if there were only these names, in these files."""
+    return resolve(m, _FilesView(idx, names), hints)  # type: ignore[arg-type]
+
+
+def exactly(m: Mention, idx: SymbolIndex, names: dict[str, set[str]]) -> Resolution:
+    """The mention, meaning these names in these files, whatever the rules would make of it."""
+    return _finish(m, [c for f, qs in names.items() for q in sorted(qs) if (c := idx.at(f, q))], [], "name" + KEPT)
+
+
 def _finish(m: Mention, cands: list[Symbol], hints: list[str], rule: str) -> Resolution:
     if not cands:
         return Resolution(m, UNRESOLVED, (), rule + ":none")
@@ -650,17 +660,13 @@ def note_language(idx: SymbolIndex, hints: list[str], first_pass: list[Resolutio
 
 def resolve_note(note_path: str, note_text: str, idx: SymbolIndex, ms: list[Mention],
                  before: dict[str, dict[str, set[str]]] | None = None, *, keep: int = 0, was_text: str | None = None,
-                 within: dict[str, list[str]] | None = None) -> list[Resolution]:
+                 weigh: Callable[[Resolution], Resolution] = lambda r: r) -> list[Resolution]:
     """`before`: what each mention meant when the note was last stamped (`Stamp.meant()`). `keep`: a mention
     still means that, as long as the code is there, if it was in at most so many files. `was_text`: the note
-    before the edit that is being stamped; what the edit says about where a name is comes first. `within`:
-    mentions that can only mean something in these files."""
+    before the edit that is being stamped; what the edit says about where a name is comes first. `weigh`:
+    what a mention means, from what the rules make of it by itself."""
     before = _respelled(ms, before or {})
-    rs = _resolve_note(note_path, note_text, idx, ms)
-    if within:
-        hints = module_hints(note_path, note_text)
-        rs = [resolve(r.mention, _FilesView(idx, dict.fromkeys(within[r.mention.raw])), hints)  # type: ignore[arg-type]
-              if r.mention.raw in within else r for r in rs]
+    rs = [weigh(r) for r in _resolve_note(note_path, note_text, idx, ms)]
     if keep:
         hints = module_hints(note_path, note_text)
         pointed = _pointed(note_path, note_text, was_text, idx, ms) if was_text is not None else {}
