@@ -1557,7 +1557,15 @@ def test_nor_to_a_namesake_that_the_note_names_too(repo, path, code, text, gone,
      ("function Inner() { return 1; }\nexport const settings = { status: 1,", "function Header() { return 1; }\nexport const settings = {"),
      "`Header`, `settings.status`",
      ["`Header` (line 3) means `Header` in src/Header.tsx from here on; it was bound to `Inner`."]),
-], ids=["a class", "a class in tsx", "a method", "a default export"])
+    # the note also names what it was by its own name, and something else that is still there
+    ("src/Header.tsx", "export default function Inner() { return 1; }\nexport const settings = { status: 1, size: 2 };\n",
+     ("Inner", "Main"), "`Header` is `Inner`; `settings.size`",
+     ["`Header` (line 3) means `Main` in src/Header.tsx from here on; it was bound to `Inner`."]),
+    # the note names a namesake in full
+    ("src/c.mjs", "export class Cache { load() { return 1; } }\nexport const opts = { load: 1 };\n",
+     ("export class Cache { load() { return 1; } }", "export function load() { return 1; }"), "`load()` reads `opts.load`",
+     ["`load()` (line 3) means `load` in src/c.mjs from here on; it was bound to `Cache.load`."]),
+], ids=["a class", "a class in tsx", "a method", "a default export", "a default export that the note names", "a namesake"])
 def test_what_is_said_of_a_name_that_means_other_code_in_its_file(repo, path, code, new, text, says, capsys):
     (repo / path).write_text(code)
     _note(repo, text + ".")
@@ -1604,3 +1612,82 @@ def test_coverage_does_not_call_a_bound_name_dangling(repo, capsys):
     assert cli.main(["coverage", "--json"]) == 0
     note = next(n for n in json.loads(capsys.readouterr().out) if n["note"] == "Looks.md")
     assert note["dangling"] == ["page_title"]
+
+
+def test_what_it_was_bound_to_leaves_out_what_the_note_no_longer_names(repo, capsys):
+    (repo / "src/Header.tsx").write_text("export default function Inner() { return 1; }\nexport const settings = { status: 1 };\n")
+    _note(repo, "`Header`, `settings.status`; `foo()`.")
+    _commit(repo)
+    _sub(repo, "src/Header.tsx", "Inner", "Main")
+    _note(repo, "`Header`; `foo()`.")
+    capsys.readouterr()
+    _commit(repo)
+    assert "`Header` (line 3) means `Main` in src/Header.tsx from here on; it was bound to `Inner`." in capsys.readouterr().out
+
+
+SERVER = "export const port = 1;\nexport function start() {\n  function server() { return 5; }\n  return server();\n}\n"
+KIND = "export interface Props { kind: number }\nexport const other = 1;\n"
+
+
+@pytest.mark.parametrize("cfg, path, code, text, change", [
+    ({"path_anchors": "file"}, "src/server.mjs", SERVER, "The `server` module has `start.server`; `foo()`.", ("port = 1", "port = 2")),
+    ({"file_anchors": True}, "src/kind.tsx", KIND, "The `kind` module has `Props.kind`; `foo()`.", ("other = 1", "other = 2")),
+])
+@pytest.mark.parametrize("how", ["comment", "ack", "edit", "rebind"])
+def test_a_bound_file_stays_bound_when_the_note_also_names_its_namesake_in_it(repo, cfg, path, code, text, change, how):
+    (repo / ".asbuilt").mkdir(exist_ok=True)
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": V, **cfg}))
+    (repo / path).write_text(code)
+    _note(repo, text)
+    _commit(repo)
+    whole = lambda: "" in next(b.qualnames for t, b in st.load(repo / V).latest("N.md").bindings.items() if t.startswith(path))  # noqa: E731
+    assert whole()
+    if how == "comment":
+        (repo / path).write_text("// c\n" + code)
+    elif how == "ack":
+        _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+        assert all(cli.main(["ack", n, "-m", "fine"]) == 0 for n in ("A.md", "N.md"))
+    elif how == "edit":
+        _note(repo, text + " Still.")
+    else:
+        assert cli.main(["rebind"]) == 0
+        _git(repo, "commit", "--allow-empty", "-qm", "x")
+    if how != "rebind":
+        _commit(repo)
+    assert whole()
+    _sub(repo, path, *change)
+    _commit(repo, blocked=True)
+
+
+def test_an_ack_keeps_the_file_whose_default_export_moved_away(repo, capsys):
+    """Another file of that name isn't what the word meant."""
+    (repo / ".asbuilt").mkdir(exist_ok=True)
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": V, "path_anchors": "file"}))
+    (repo / "src/kind.mjs").write_text("export default function Main() { return 1; }\nexport const other = 1;\n")
+    _note(repo, "The `kind` is one; `foo()`.")
+    _commit(repo)
+    (repo / "src/kind.py").write_text("x = 1\n")
+    _commit(repo)
+    (repo / "src/kind.mjs").write_text("export const other = 1;\n")
+    (repo / "src/x.ts").write_text("export function Main() { return 1; }\n")
+    _git(repo, "add", "-A")
+    assert pre_commit.main() == 1
+    capsys.readouterr()
+    assert cli.main(["ack", "N.md", "-m", "fine"]) == 0
+    assert "`kind` (line 3) means `src/kind.mjs` as a whole from here on; it was bound to `Main`." in capsys.readouterr().out
+    _git(repo, "commit", "-qm", "x")
+    _sub(repo, "src/kind.mjs", "other = 1", "other = 2")
+    _commit(repo, blocked=True)
+
+
+def test_a_renamed_default_export_does_not_pass_its_tie_to_a_field_that_the_note_names(repo, capsys):
+    (repo / "src/reset.tsx").write_text("export interface Props { reset: number }\nexport default function doReset() { return 1; }\n")
+    _note(repo, "The `reset` is not `Props.reset`; `doReset()`.")
+    _commit(repo)
+    _sub(repo, "src/reset.tsx", "doReset", "clear")
+    _git(repo, "add", "-A")
+    assert pre_commit.main() == 1
+    capsys.readouterr()
+    assert cli.main(["ack", "N.md", "-m", "fine"]) == 0
+    out = capsys.readouterr().out
+    assert "`reset` (line 3) means `clear` in src/reset.tsx from here on; it was bound to `doReset`." in out

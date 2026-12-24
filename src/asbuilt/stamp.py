@@ -386,7 +386,7 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     unresolved: dict[str, mn.Mention] = {}
     was_text = None if ack or rules or previous is None else gitx.blob_at(git_repo, "HEAD", doc)
     could_bind = lambda r: bindable(r, file_anchors, mode=mode, idx=idx, vault_rel=vault_rel)  # noqa: E731
-    files = ack or file_anchors or mode == "file"  # an ack keeps the file that a setting bound, also when it is off by now
+    files = file_anchors or mode == "file"
     rs = sy.resolve_note(doc, text, idx, ms, before, keep=sys.maxsize if ack else 1, files=files, was_text=was_text)
     as_written = _AsWritten(git_repo, doc, text, idx, [r for r in rs if not _names_code(r.mention) and could_bind(r)
                                                        and r.mention.raw not in {*before, *awaited}]) if rules and previous is not None else None
@@ -559,16 +559,18 @@ def _turned_inside(was: dict[str, dict[str, set[str]]], means: dict[tuple[str, s
     last = lambda name: name.rsplit(".", 1)[-1]  # noqa: E731
     of_class = lambda f, q: "." in q and not idx.at(f, q.rsplit(".", 1)[0])  # noqa: E731
     said = lambda names: ", ".join(f"`{q}`" if q else "the whole file" for q in sorted(names))  # noqa: E731
-    spelled = {last(m.symbol or m.text) for m in first.values()}
+    words = {raw: m.symbol or m.text for raw in was for m in mn.mentions(f"`{raw}`") if m.symbol or m.kind != mn.PATH}
     out = []
     for (raw, f), now in sorted(means.items()):
         old = was.get(raw, {}).get(f, set())
         if not old or old & now:
             continue
-        # What other mentions name in the file may be among them.
-        old = {q for q in old if last(q) == last(first[raw].text)} or {q for q in old if q and last(q) not in spelled} or old
-        if not (all(of_class(f, q) for q in old) and all("." in q for q in now)):
-            out.append((raw, first[raw].line, said(old), f"{said(now)} in {f}"))
+        # What other mentions spell out in the file may be among them. If that leaves nothing, it was one of those that are gone.
+        own = {q for q in old if q and not any(("." + q).endswith("." + w) for other, w in words.items() if other != raw)}
+        own = {q for q in own if last(q) == last(first[raw].text)} or own or {q for q in old if q and not idx.at(f, q)} or old
+        if not (all(of_class(f, q) for q in own) and all("." in q for q in now)):
+            fit = len(own) == 1 or all(last(q) == last(first[raw].text) for q in own)
+            out.append((raw, first[raw].line, said(own) if fit else "other code there", f"{said(now)} in {f}" if now != {""} else f"`{f}` as a whole"))
     return out
 
 

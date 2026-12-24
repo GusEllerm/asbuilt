@@ -659,10 +659,10 @@ def resolve_note(note_path: str, note_text: str, idx: SymbolIndex, ms: list[Ment
                  before: dict[str, dict[str, set[str]]] | None = None, *, keep: int = 0, files: bool = False, was_text: str | None = None,
                  weigh: Callable[[Resolution], Resolution] | None = None) -> list[Resolution]:
     """`before`: what each mention meant when the note was last stamped (`Stamp.meant()`). `keep`: a mention
-    still means that, as long as the code is there, if it was in at most so many files. `files`: whether the bare name
-    of a file binds it. `was_text`: the note
-    before the edit that is being stamped; what the edit says about where a name is comes first. `weigh`:
-    what a mention means that was bound to nothing, from what the rules make of it."""
+    still means that, as long as the code is there, if it was in at most so many files (an ack sets no limit, and keeps
+    a bound file whatever `files` says). `files`: whether the bare name of a file binds it. `was_text`: the note before
+    the edit that is being stamped; what the edit says about where a name is comes first. `weigh`: what a mention means
+    that was bound to nothing, from what the rules make of it."""
     before = _respelled(ms, before or {})
     rs = _resolve_note(note_path, note_text, idx, ms)
     if weigh:
@@ -670,7 +670,8 @@ def resolve_note(note_path: str, note_text: str, idx: SymbolIndex, ms: list[Ment
     if keep:
         hints = module_hints(note_path, note_text)
         pointed = _pointed(note_path, note_text, was_text, idx, ms) if was_text is not None else {}
-        rs = [_kept(r, idx, before.get(r.mention.raw, {}), hints, keep, files, *pointed.get(id(r.mention), ((), ()))) for r in rs]
+        spelled = {m.symbol or m.text for raw in before for m in mentions(f"`{raw}`") if m.symbol or m.kind == DOTTED}
+        rs = [_kept(r, idx, before.get(r.mention.raw, {}), spelled, hints, keep, files, *pointed.get(id(r.mention), ((), ()))) for r in rs]
     return _settle(rs, before)
 
 
@@ -716,24 +717,28 @@ def _pointed(note_path: str, text: str, was: str, idx: SymbolIndex, ms: list[Men
     return {id(m): (named.get(of(m), set()) | titled, new.get(of(m), set()) | titled) for m in ms}
 
 
-def _kept(r: Resolution, idx: SymbolIndex, meant: dict[str, set[str]], hints: list[str], keep: int, whole: bool,
+def _kept(r: Resolution, idx: SymbolIndex, meant: dict[str, set[str]], spelled: set[str], hints: list[str], keep: int, whole: bool,
           named: Collection[str] = (), new: Collection[str] = ()) -> Resolution:
     """What the mention meant: the same names, else whatever it can mean in the same files. `load()` may have
     been a method: a function of that name that appears next to it, or anywhere else, is not what it meant."""
     here = {f: names for f, names in meant.items() if f in idx.all_files}
     within = lambda files, known: resolve(r.mention, _FilesView(idx, files), hints, known=known)  # type: ignore[arg-type]  # noqa: E731
-    # A name that only the file itself has by now (`checkout()` was the default export of checkout.ts) isn't kept so.
-    none = lambda own: own.status == UNRESOLVED or own.rule.startswith(MODULE) and not (whole and any("" in names for names in here.values()))  # noqa: E731
+    # A name that only the file itself has by now (`checkout()` was the default export of checkout.ts) isn't kept so, unless
+    # the file was bound (an ack keeps it whatever the settings are now), or is what the settings bind.
+    filed = any("" in names for names in here.values())
+    none = lambda own, any_name: (own.status == UNRESOLVED or own.rule.startswith(MODULE)  # noqa: E731
+                                  and not (filed and (whole or keep > 1) or whole and any_name))
     if new and here and r.mention.kind != PATH and not named & here.keys():
         own = within(dict.fromkeys(new), False)
-        if not none(own) and len({c.path for c in own.candidates}) == 1:
+        if not none(own, False) and len({c.path for c in own.candidates}) == 1:
             return Resolution(r.mention, own.status, own.candidates, own.rule + ":named" + KEPT)
-    # A stamp may hold all that the note names in a file together. So with `reset` itself gone, that `Props.reset` is among
-    # them doesn't say that this mention meant it.
-    known = all(any(idx.at(f, q) for f in here) for names in here.values() for q in names if q.rsplit(".", 1)[-1] == r.mention.text)
+    # A stamp may hold all that the note names in a file together, so `Props.reset` among them can be there for a mention that
+    # spells it out. Only if nothing else can have been meant by `reset`, and all of it is still there, is that what it means.
+    fits = {q for names in here.values() for q in names if q.rsplit(".", 1)[-1] == r.mention.text and not any(("." + q).endswith("." + s) for s in spelled)}
+    known = bool(fits) and not filed and all(any(idx.at(f, q) for f in here) for q in fits)
     for files in (here, dict.fromkeys(here)) if here else ():
         own = within(files, known and files is here)
-        if none(own) or len({c.path for c in own.candidates}) > keep:
+        if none(own, files is not here) or len({c.path for c in own.candidates}) > keep:
             continue
         if files is not here and r.status != UNRESOLVED and not {c.path for c in r.candidates} & here.keys():
             # `run()` was a function, and the only `run` left here is a method: the function is elsewhere now.
