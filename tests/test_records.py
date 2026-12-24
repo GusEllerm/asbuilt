@@ -184,7 +184,7 @@ def test_names_git_would_quote(repo):
 def test_one_vault_however_it_is_spelled(repo, spelling):
     spelling = str(repo / "docs/vault") if spelling == "ABS" else spelling
     assert cli.main(["init", "--vault", spelling, "--no-claude"]) == 0
-    assert config.load(repo)["vault"] == "docs/vault"
+    assert config.load(repo).vault == "docs/vault"
     (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": spelling}))
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "init", "--no-verify")

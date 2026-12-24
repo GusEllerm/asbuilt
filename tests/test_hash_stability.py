@@ -5,6 +5,7 @@ import ast
 import pytest
 
 from asbuilt import astdiff
+from asbuilt.langs import python
 
 pytestmark = pytest.mark.unit
 
@@ -84,8 +85,8 @@ def test_stamps_made_on_python_3_15_by_earlier_versions_still_match():
 def test_our_dump_prints_what_this_pythons_ast_dump_prints():
     import sys
     py = {14: 13}.get(sys.version_info[1], sys.version_info[1])
-    for tree in (ast.parse(SOURCE), ast.parse(open(astdiff.__file__).read()), ast.parse(open(__file__).read())):
-        assert astdiff._dump_0_1(tree, py) == ast.dump(tree)
+    for tree in (ast.parse(SOURCE), ast.parse(open(python.__file__).read()), ast.parse(open(__file__).read())):
+        assert python._dump_0_1(tree, py) == ast.dump(tree)
 
 
 # Hashes livedocs 0.1's function made on Python 3.12, 3.13 and 3.15: a stamp holds one of them, and the
@@ -114,9 +115,9 @@ def test_a_lazy_import_is_a_change():
 
 
 def test_parsed_files_are_shared_and_never_modified():
-    before = ast.dump(astdiff._tree(SOURCE))
+    before = ast.dump(python._tree(SOURCE))
     changed = SOURCE.replace("x: int = 3", "x: int = 4")
     assert astdiff.classify(SOURCE, changed, "f").kind == astdiff.BODY
     assert astdiff.classify(SOURCE, SOURCE.replace("Doc.", "Docs."), "f").kind == astdiff.COMMENT_ONLY
-    astdiff._py_member_hash(SOURCE, "f", "0.1 on 3.13")
-    assert ast.dump(astdiff._tree(SOURCE)) == before
+    python._member_hash(SOURCE, "f", "0.1 on 3.13")
+    assert ast.dump(python._tree(SOURCE)) == before

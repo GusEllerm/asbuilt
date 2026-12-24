@@ -82,6 +82,21 @@ def test_python_what_counts():
     assert c.was == "def render(self, width: int=80) -> str" and c.now == "def render(self, width: int=100) -> str"
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("path, src", [("src/api.ts", TS), ("pkg/models.py", PY)])
+def test_a_file_with_a_byte_order_mark_has_the_same_api(path, src):
+    """Editors on Windows write one. In Python it hid the whole file."""
+    assert sg.api(path, "\ufeff" + src) == sg.api(path, src) != {}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("path, src", [
+    ("a.py", "def f(:"), ("a.ts", "export function f( {"), ("a.json", '{"a": 1}'), ("a.md", "# A"), ("a.py", None),
+], ids=["python", "typescript", "config", "text", "no file"])
+def test_a_file_that_has_no_api_to_read(path, src):
+    assert sg.api(path, src) == {}
+
+
 def _git(repo, *a):
     return subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout
 
@@ -109,3 +124,49 @@ def test_staged_and_per_commit_over_git(tmp_path, capsys, monkeypatch):
     assert [c.qualname for c in sg.changes(repo, rev="HEAD")] == ["fileCard"]
     assert all(c.kind == "added" for c in sg.changes(repo, rev="HEAD~1"))  # a root commit: against the empty tree
     assert cli.main(["signatures", "--rev", "no-such-rev"]) == 2  # errors are the only nonzero exit
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("error", [RecursionError, MemoryError])
+def test_what_python_gives_up_on_is_not_a_file_without_an_api(monkeypatch, error):
+    """Which of the two it is, and how deep is too deep, differs between versions."""
+    def give_up(*_):
+        raise error
+    with monkeypatch.context() as mp:
+        mp.setattr("asbuilt.langs.python.ast.parse", give_up)
+        with pytest.raises(error):
+            sg.api("a.py", "def f(): ...")
+
+
+@pytest.fixture
+def git_repo(tmp_path, monkeypatch):
+    _git(tmp_path, "init", "-q", "-b", "main"); _git(tmp_path, "config", "user.email", "t@t"); _git(tmp_path, "config", "user.name", "t")
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+@pytest.mark.parametrize("before", [False, True], ids=["now", "already"])
+def test_a_file_that_is_nested_too_deeply_is_an_error(git_repo, before, capsys):
+    """To list nothing would say that its API is as it was."""
+    deep = "TABLE = " + "-" * 60_000 + "1\n"  # every Python gives up on it
+    (git_repo / "api.py").write_text("def pay(a): return a\n" + (deep if before else ""))
+    _git(git_repo, "add", "-A"); _git(git_repo, "commit", "-qm", "x")
+    (git_repo / "api.py").write_text("def pay(a, b): return a\n" + deep)
+    _git(git_repo, "add", "-A")
+    assert cli.main(["signatures", "--json"]) == 2
+    said = capsys.readouterr()
+    assert said.out == "" and said.err.startswith("asbuilt signatures: ")
+
+
+@pytest.mark.parametrize("cfg, listed", [
+    ({}, {"src/a.py", "lib/b.ts"}), ({"code_roots": ["src"]}, {"src/a.py"}), ({"code_roots": ["lib/"]}, {"lib/b.ts"}),
+    ({"ignore_paths": ["lib/**"]}, {"src/a.py"}),
+])
+def test_only_what_the_settings_call_code_is_listed(git_repo, cfg, listed):
+    (git_repo / ".asbuilt").mkdir()
+    (git_repo / ".asbuilt/config.json").write_text(json.dumps(cfg))
+    for path, src in {"src/a.py": "def f(): ...\n", "lib/b.ts": "export function g() {}\n", "scripts/c.py": "def h(): ...\n"}.items():
+        (git_repo / path).parent.mkdir()
+        (git_repo / path).write_text(src)
+    _git(git_repo, "add", "-A")
+    assert {c.path for c in sg.changes(git_repo)} == listed

@@ -275,17 +275,17 @@ def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] =
     move_old_folders(repo, vault_rel, w)
     p = repo / names.FOLDER / "config.json"
     text = w.read(p)
-    cfg = config.parse(text or "{}", w.rel(p))
-    was = cfg.get("vault") or vault_rel
-    if Path(was) != Path(vault_rel):
-        w.say(f"change the vault from {was} to {vault_rel}" + (f": nothing checks the notes in {was} any more" if any((repo / was).rglob("*.md")) else ""))
+    cfg = config.parse((text or "{}").encode("utf-8", "surrogateescape"), w.rel(p))  # as bytes: nothing else reads it with a wrong one
+    was = cfg.get("vault")
     cfg["vault"] = vault_rel
     if gate:
         cfg["gate"] = gate
+    said = config.read(cfg)  # after that: `init --gate branch` is a way to put a wrong one right
+    if was and isinstance(was, str) and Path(was) != Path(vault_rel):
+        w.say(f"change the vault from {was} to {vault_rel}" + (f": nothing checks the notes in {was} any more" if any((repo / was).rglob("*.md")) else ""))
     # P25: dated records bind nothing. Add vault-relative globs here (or `asbuilt: snapshot` in a
     # note's frontmatter); e.g. ["Reference/Review *", "Sessions/*"].
-    globs = cfg.get("snapshot_globs", [])
-    cfg["snapshot_globs"] = sorted({*globs, *snapshot_globs}) if snapshot_globs else globs
+    cfg["snapshot_globs"] = sorted({*said.snapshot_globs, *snapshot_globs}) if snapshot_globs else list(said.snapshot_globs)
     w.write(p, _dump(cfg, text))
     # The vault's cache (a lock) is per-machine noise; keep it out of git
     # so agents never see it as an unexplained modified file (a 1b finding).
@@ -403,12 +403,13 @@ def check_drift() -> str | None:
 def check_languages(repo: Path) -> str | None:
     """A warning if the repository has TypeScript/JavaScript/Astro but the parser can't load: without it
     those notes would silently bind nothing (the failure the 0.1.2 code-discovery fix was about)."""
-    from . import gitx, ts
+    from . import gitx, langs
+    from .langs import typescript
     try:
         files = gitx.paths(repo, "ls-files")
     except gitx.GitError:
         return None
-    if any(ts.is_ts(f) for f in files) and not ts.available():
+    if any(langs.backend_for(f) is typescript.BACKEND for f in files) and not typescript.available():
         return ("warning: this repository has TypeScript/JavaScript/Astro files but the tree-sitter parser "
                 "could not load; reinstall asbuilt (its tree-sitter and tree-sitter-typescript dependencies)")
     return None

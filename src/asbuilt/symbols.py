@@ -1,5 +1,4 @@
-"""Symbol index at a git ref (Python, TypeScript/JavaScript, Astro, JSON config keys), and
-mention → symbol resolution.
+"""Symbol index at a git ref, of what the backends in `langs` find in each file, and mention → symbol resolution.
 
 Resolution rules (Implementation Plan §4.2):
   1. path mentions → the file (and symbol if `path#Sym`); a TS/JS/Astro module path → its default export
@@ -11,32 +10,23 @@ Resolution rules (Implementation Plan §4.2):
      stamped, if it is one of them
   7. still in several files → ambiguous: binds nothing, and the commit says how to qualify it (P43)
   8. nothing → unresolved
-drift anchors top-level symbols in .py, .ts and .js only, so `drift_target` is `path#<top_level_name>`
-there and the whole file elsewhere; the qualname is kept for narrowing (member hashes) later.
+A candidate's `drift_target` is `path#<top_level_name>` where drift can anchor the symbol, and the whole file
+elsewhere; the qualname is kept for narrowing (member hashes) later.
 """
 
 from __future__ import annotations
 
-import ast
-import posixpath
 import re
 import subprocess
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
-from . import config, configkeys, gitx, names, ts
+from . import config, gitx, langs, names
+from .langs import ATTRIBUTE, CLASS, COMPONENT, CONSTANT, FILE, FUNCTION, KEY, LOCAL, METHOD, Symbol
 from .mentions import CAPS, DOTTED, PATH, Mention, mentions
-
-FUNCTION, CLASS, METHOD, ATTRIBUTE, CONSTANT, FILE = "function", "class", "method", "attribute", "constant", "file"
-INTERFACE, TYPE, ENUM, NAMESPACE, KEY, COMPONENT, LOCAL = ts.INTERFACE, ts.TYPE, ts.ENUM, ts.NAMESPACE, ts.KEY, ts.COMPONENT, ts.LOCAL
-CODE_EXTS = (".py",) + ts.EXTS  # files whose path mention names a module, not a config file
-
-
-def is_code(path: str) -> bool:
-    return path.endswith(CODE_EXTS)
-
 
 # Files a path mention never binds: media, fonts, archives and lockfiles (no claim about the code lives
 # in an image's bytes or a lockfile's churn). Notes inside the vault never bind either (a note naming
@@ -54,68 +44,16 @@ def binds_by_path(path: str) -> bool:
     return not (path.lower().endswith(_NEVER_BINDS) or name in _LOCKFILES)
 
 
-def _strip_ext(p: str) -> str:
-    for e in CODE_EXTS:
-        if p.endswith(e):
-            return p[: -len(e)]
-    return p
-
-
-@dataclass(frozen=True)
-class Symbol:
-    path: str  # repo-relative, e.g. src/hpc_bridge/facility/remote.py
-    qualname: str  # SshTarget.preauth_command; "" for a whole file
-    kind: str
-    lineno: int = 0
-    end_lineno: int = 0
-    decorators: tuple[str, ...] = ()
-
-    @property
-    def name(self) -> str:
-        return self.qualname.rsplit(".", 1)[-1]
-
-    @property
-    def top_level_name(self) -> str:
-        return self.qualname.split(".", 1)[0]
-
-    @property
-    def module(self) -> str:
-        """Module path without any leading `…/src/` and the extension: facility/remote.
-        Code may live at src/, benchmark/src/, packages/x/src/ — the src segment is not the root.
-        A TS `index` module is its folder: components/index.ts → components."""
-        p = self.path
-        m = re.search(r"(?:^|/)src/", p)
-        if m:
-            p = p[m.end():]
-        if p.endswith(".py"):
-            return re.sub(r"\.py$", "", p)
-        p = _strip_ext(p)
-        return p[: -len("/index")] if p.endswith("/index") and ts.is_ts(self.path) else p
-
-    @property
-    def drift_target(self) -> str:
-        # drift binds top-level functions/classes; Python constants can't be fingerprinted by it, so a
-        # constant binds the whole file and asbuilt hashes the assignment itself (P24). The same holds
-        # for everything drift can't fingerprint: TSX/JSX/MJS/Astro, a TS `default`, JSON keys.
-        if self.kind == FILE:
-            return self.path
-        if self.path.endswith(".py"):
-            return self.path if self.kind == CONSTANT else f"{self.path}#{self.top_level_name}"
-        if self.path.endswith(ts.DRIFT_SYMBOL_EXTS) and self.top_level_name != "default":
-            return f"{self.path}#{self.top_level_name}"
-        return self.path
-
-
 @dataclass
 class SymbolIndex:
     ref: str
     symbols: list[Symbol] = field(default_factory=list)
-    files: set[str] = field(default_factory=set)  # indexed .py files under the roots
+    files: set[str] = field(default_factory=set)  # indexed code files under the roots
     all_files: set[str] = field(default_factory=set)  # every tracked file (for path mentions like pyproject.toml)
-    defaults: dict[str, str] = field(default_factory=dict)  # TS/Astro file → qualname of its default export
-    lines: dict[str, int] = field(default_factory=dict)  # TS/Astro file → line count (whole-file path anchors)
-    path_aliases: list = field(default_factory=list)  # tsconfig `paths`: [(pattern, [targets])]
-    ts_files: int = 0
+    defaults: dict[str, str] = field(default_factory=dict)  # file → qualname of its default export
+    lines: dict[str, int] = field(default_factory=dict)  # file → line count, where notes also bind whole files
+    linking: list[langs.ModuleLinkingBackend] = field(default_factory=list)  # the languages here whose modules go by other names too
+    path_aliases: list[tuple[str, list[str]]] = field(default_factory=list)  # tsconfig `paths`: [(pattern, [targets])]
     unavailable: set[str] = field(default_factory=set)  # languages present but not parseable here
     read: Callable[[str], str | None] = lambda path: None  # a file's text at `ref`
     _by_qualname: dict[str, list[Symbol]] = field(default_factory=lambda: defaultdict(list))
@@ -124,7 +62,7 @@ class SymbolIndex:
 
     def add(self, s: Symbol) -> None:
         self.symbols.append(s)
-        if is_code(s.path):  # config keys are symbols, but their files are not "the code"
+        if langs.is_code(s.path):  # config keys are symbols, but their files are not "the code"
             self.files.add(s.path)
         self._by_qualname[s.qualname].append(s)
         self._by_name[s.name].append(s)
@@ -151,15 +89,13 @@ class SymbolIndex:
             suffix = suffix[suffix.index("/") + 1:]
         suffix = suffix.lstrip("/")
         hits = self._suffix_hits(suffix, whole, within)
-        if not hits and self.ts_files:
-            for alt in self._ts_forms(suffix):  # @/components/Header, src/world/world, src/components
-                hits = self._suffix_hits(alt, whole, within)
-                if hits:
-                    break
+        if not hits:  # @/components/Header, src/world/world, src/components
+            forms = (f for b in self.linking for f in b.path_forms(suffix, self.path_aliases))
+            hits = next((found for f in forms if (found := self._suffix_hits(f, whole, within))), [])
         return hits
 
     def _suffix_hits(self, suffix: str, whole: bool, within: Collection[str] | None) -> list[str]:
-        code = is_code(suffix)
+        code = langs.is_code(suffix)
         pool = self.files if code else (self.all_files or self.files)
         if whole and suffix in pool:  # `package.json` is the root's, not every package's
             return [suffix]
@@ -172,16 +108,6 @@ class SymbolIndex:
             hits = src or hits
         return hits
 
-    def _ts_forms(self, suffix: str) -> list[str]:
-        bases = [suffix] + ts.alias_targets(suffix, self.path_aliases)
-        out: list[str] = []
-        for b in bases:
-            if b != suffix:
-                out.append(b)
-            if not posixpath.splitext(b)[1]:
-                out += [b + e for e in ts.EXTS] + [f"{b}/index{e}" for e in ts.EXTS]
-        return out
-
 
 # --- building the index ------------------------------------------------------
 
@@ -192,66 +118,10 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout
 
 
-def _symbols_in_source(path: str, source: str) -> list[Symbol]:
-    """Python symbols (TS and JSON go through their own modules in `index`)."""
-    try:
-        tree = ast.parse(source.removeprefix("\ufeff"))
-    except (SyntaxError, ValueError, RecursionError, MemoryError):  # the last two: nested beyond what Python parses
-        return []
-    out: list[Symbol] = []
-
-    def deco(n: ast.AST) -> tuple[str, ...]:
-        return tuple(ast.unparse(d) for d in getattr(n, "decorator_list", ()))
-
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            out.append(Symbol(path, node.name, FUNCTION, node.lineno, node.end_lineno or 0, deco(node)))
-        elif isinstance(node, ast.ClassDef):
-            out.append(Symbol(path, node.name, CLASS, node.lineno, node.end_lineno or 0, deco(node)))
-            for sub in node.body:
-                if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    out.append(
-                        Symbol(path, f"{node.name}.{sub.name}", METHOD, sub.lineno, sub.end_lineno or 0, deco(sub))
-                    )
-                elif isinstance(sub, (ast.Assign, ast.AnnAssign)):  # dataclass fields, class attrs
-                    targets = sub.targets if isinstance(sub, ast.Assign) else [sub.target]
-                    for t in targets:
-                        if isinstance(t, ast.Name):
-                            out.append(Symbol(path, f"{node.name}.{t.id}", ATTRIBUTE, sub.lineno, sub.end_lineno or 0))
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for t in targets:
-                if isinstance(t, ast.Name):
-                    out.append(Symbol(path, t.id, CONSTANT, node.lineno, node.end_lineno or 0))
-    return out
-
-
-# Directories whose Python is not "the code": tests, environments, build output, vendored copies.
-EXCLUDED_SEGMENTS = frozenset({
-    "tests", "test", "testing", ".venv", "venv", "env", "node_modules", "build", "dist", "site-packages",
-    ".git", ".tox", ".nox", "__pycache__", ".eggs", "examples", "docs", "doc", "scripts",
-})
-
-
-# Further folders and file names that are not "the code" in a JS/TS project. Kept apart from the shared
-# set so Python repositories index exactly what they did before.
-TS_EXCLUDED_SEGMENTS = frozenset({
-    "__tests__", "__mocks__", "e2e", "coverage", "public", "vendor", "playwright-report", "test-results",
-    "storybook-static", "out", "tmp", "temp", "scratch", "tools",
-})
-# test files, stories, and scratch probes (`tmp-find-eq2.mjs` at a repo root defines names like `build`)
-_TS_TEST_FILE = re.compile(r"(\.(test|spec|stories|e2e)\.[cm]?[jt]sx?$)|^(tmp|temp|scratch)[-_.]")
-
-
 def is_excluded(path: str) -> bool:
-    parts = path.split("/")
-    name = parts[-1]
-    if any(p in EXCLUDED_SEGMENTS or p.startswith(".") for p in parts[:-1]):
-        return True
-    if ts.is_ts(path) or configkeys.is_config(path):
-        if any(p in TS_EXCLUDED_SEGMENTS for p in parts[:-1]) or _TS_TEST_FILE.search(name):
-            return True
-    return name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py" or name == "setup.py"
+    """Whether a file isn't "the code": a test, an example, build output, a vendored copy."""
+    b = langs.backend_for(path)
+    return b.is_excluded(path) if b else langs.excluded(path)
 
 
 def left_out(repo: str | Path) -> Callable[[str], str | None]:
@@ -261,9 +131,9 @@ def left_out(repo: str | Path) -> Callable[[str], str | None]:
     def why(path: str) -> str | None:
         if config.ignored(repo, path, cfg):
             return f"left out by `ignore_paths` in {names.FOLDER}/config.json"
-        if roots and is_code(path):
+        if roots and langs.is_code(path):
             return None if any(path.startswith(r) for r in roots) else f"outside the `code_roots` in {names.FOLDER}/config.json"
-        if (is_code(path) or configkeys.is_config(path)) and is_excluded(path):
+        if (b := langs.backend_for(path)) and b.should_index(path) and b.is_excluded(path):
             return "tests, `scripts/`, `docs/` and build output are not read as code"
         return None
 
@@ -272,18 +142,15 @@ def left_out(repo: str | Path) -> Callable[[str], str | None]:
 
 def code_roots(repo: str | Path) -> tuple[str, ...] | None:
     """Explicit code roots from .asbuilt/config.json (`code_roots`), else None = discover."""
-    roots = config.load(repo).get("code_roots")
-    if roots:
-        return tuple(r.rstrip("/") + "/" for r in roots)
-    return None
+    return tuple(r.rstrip("/") + "/" for r in config.load(repo).code_roots) or None
 
 
 def index(repo: str | Path, ref: str = "HEAD", roots: tuple[str, ...] | None = None, *,
           untracked: bool = False) -> SymbolIndex:
-    """Index the project's Python at `ref` (or the working tree if ref is "WORKTREE").
+    """Index the project's code and configuration at `ref` (or the working tree if ref is "WORKTREE").
 
     Which files count as code: `roots` if given, else `code_roots` from config, else every tracked
-    *.py outside tests, environments, build output and docs — wherever it lives (src/, benchmark/src/,
+    module outside tests, environments, build output and docs — wherever it lives (src/, benchmark/src/,
     a flat package at the root). A note should never be silently unbound because of the layout."""
     repo = Path(repo)
     idx = SymbolIndex(ref=ref)
@@ -297,14 +164,13 @@ def index(repo: str | Path, ref: str = "HEAD", roots: tuple[str, ...] | None = N
     else:
         all_files = set(gitx.paths(repo, "ls-tree", "-r", "--name-only", ref))
     cfg = config.load(repo)
-    if cfg.get("ignore_paths"):
+    if cfg.ignore_paths:
         all_files = {f for f in all_files if not config.ignored(repo, f, cfg)}
     idx.all_files = all_files
     if roots:
         candidates = [f for f in all_files if any(f.startswith(r) for r in roots)]
     else:
         candidates = [f for f in all_files if not is_excluded(f)]
-    listing = "\n".join(sorted(candidates))
 
     def read(path: str) -> str | None:
         if ref == "WORKTREE":
@@ -315,50 +181,43 @@ def index(repo: str | Path, ref: str = "HEAD", roots: tuple[str, ...] | None = N
         return _git(repo, "show", f"{ref}:{path}")
 
     idx.read = read
-    ts_files: dict[str, ts.FileSymbols] = {}
-    for path in listing.split("\n"):
-        if path.endswith(".py"):
-            source = read(path)
-            if source is None:
-                continue
-            idx.files.add(path)
-            for s in _symbols_in_source(path, source):
-                idx.add(s)
-        elif ts.is_ts(path):
-            if "typescript" in idx.unavailable:
-                continue
-            source = read(path)
-            if source is None:
-                continue
-            try:
-                fs = ts.file_symbols(path, source)
-            except ts.Unavailable:
-                idx.unavailable.add("typescript")
-                continue
-            idx.files.add(path)
-            idx.lines[path] = source.count("\n") + 1
-            ts_files[path] = fs
-            for q, kind, a, b, decos in fs.symbols:
-                idx.add(Symbol(path, q, kind, a, b, decos))
+    linked: dict[str, langs.ExtractedFile] = {}
     # Config files live at the root whatever the code roots are (wrangler.jsonc, tsconfig.json).
-    for path in sorted(f for f in all_files if configkeys.is_config(f) and not is_excluded(f)):
-        source = read(path)
-        if source is None:
+    settings = [f for f in all_files if (b := langs.backend_for(f)) and not b.is_code and not b.is_excluded(f)]
+    for path in (*sorted(filter(langs.is_code, candidates)), *sorted(settings)):
+        b = langs.backend_for(path)
+        if b is None or not b.should_index(path) or b.name in idx.unavailable or (source := read(path)) is None:
             continue
-        for q, line in configkeys.keys(path, source):
-            idx.add(Symbol(path, q, KEY, line, line))
-    idx.ts_files = len(ts_files)
-    if ts_files:
-        idx.path_aliases = ts.path_aliases(read)
-        _link_ts(idx, ts_files)
+        try:
+            found = b.extract_file(path, source)
+        except langs.Unavailable:
+            idx.unavailable.add(b.name)
+            continue
+        if b.is_code:
+            idx.files.add(path)
+        if langs.whole_file(path):
+            idx.lines[path] = source.count("\n") + 1
+        if linking := langs.linking(path):
+            linked[path] = found
+            if linking not in idx.linking:
+                idx.linking.append(linking)
+        for s in found.symbols:
+            idx.add(s)
+    idx.path_aliases = [a for linking in idx.linking for a in linking.path_aliases(read)]
+    _link(idx, linked)
     return idx
 
 
-def _link_ts(idx: SymbolIndex, files: dict[str, ts.FileSymbols]) -> None:
-    """Second names for TS symbols: `export { a as b }`, default exports (by `default` and by the file's
-    name, which is what `import Header from './Header'` calls it), and renaming re-exports through barrels
-    (`export { default as Header } from './Header'`). Same-name re-exports need nothing: a mention
+def _link(idx: SymbolIndex, files: dict[str, langs.ExtractedFile]) -> None:
+    """Second names for symbols of modules that import each other: `export { a as b }`, default exports (by `default`
+    and by the file's name, which is what `import Header from './Header'` calls it), and renaming re-exports through
+    barrels (`export { default as Header } from './Header'`). Same-name re-exports need nothing: a mention
     resolves to the definition, never to the barrel."""
+
+    def imported(path: str, spec: str) -> str | None:
+        b = langs.linking(path)
+        return b.resolve_specifier(path, spec, idx.files, idx.path_aliases) if b else None
+
     for path, fs in files.items():
         for alias, local in fs.aliases.items():
             s = idx.at(path, local)
@@ -371,7 +230,7 @@ def _link_ts(idx: SymbolIndex, files: dict[str, ts.FileSymbols]) -> None:
             continue
         if q != "default":
             idx.add_alias("default", s)
-        stem = ts.default_alias(path)
+        stem = b.default_alias(path) if (b := langs.linking(path)) else None
         if stem and stem != q and not idx.at(path, stem):
             idx.add_alias(stem, s)
 
@@ -389,13 +248,13 @@ def _link_ts(idx: SymbolIndex, files: dict[str, ts.FileSymbols]) -> None:
             return s
         for alias, spec, orig in fs.reexports:
             if alias == name:
-                target = ts.resolve_specifier(path, spec, idx.files, idx.path_aliases)
+                target = imported(path, spec)
                 return exported(target, orig, depth + 1) if target else None
         return None
 
     for path, fs in files.items():
         for alias, spec, orig in fs.reexports:
-            target = ts.resolve_specifier(path, spec, idx.files, idx.path_aliases)
+            target = imported(path, spec)
             s = exported(target, orig) if target else None
             if s and alias != "default":
                 idx.add_alias(alias, s)
@@ -418,7 +277,7 @@ def module_hints(note_path: str, note_text: str) -> list[str]:
     if m:
         h1 = m.group(1)
         for span in re.findall(r"`([^`]+)`", h1):
-            if span.endswith(CODE_EXTS):
+            if langs.is_code(span):
                 hints.append(span)
         head = re.split(r"\s+[—–-]\s+|\s+\(|:", h1)[0].strip()
         if re.fullmatch(r"[A-Za-z0-9_./-]+", head):
@@ -432,7 +291,7 @@ def module_hints(note_path: str, note_text: str) -> list[str]:
 
 
 def _stem_to_module(stem: str) -> str:
-    if stem.endswith(ts.EXTS):  # `# src/components/Header.tsx`: already a file
+    if langs.linking(stem):  # `# src/components/Header.tsx`: already a file
         return stem
     stem = re.sub(r"\.py$", "", stem)
     # facility-remote → facility/remote ; login_flow_manager stays
@@ -459,13 +318,13 @@ class Resolution:
 
 
 def _hint_matches(path: str, h: str) -> bool:
-    if not ts.is_ts(path):
+    if not langs.linking(path):
         return path == h or path.endswith("/" + h)
-    # A TS/Astro module note names a file in any extension, or a folder: `# Modules/world` covers src/world/*.
-    base = h[: -len(".py")] if h.endswith(".py") else h
-    if base.endswith(CODE_EXTS):
+    # A note about a TS/Astro module names a file in any extension, or a folder: `# Modules/world` covers src/world/*.
+    base = h.removesuffix(".py")
+    if langs.is_code(base):
         return path == base or path.endswith("/" + base)
-    stem = "/" + _strip_ext(path)
+    stem = "/" + langs.strip_ext(path)
     return stem.endswith("/" + base) or stem.endswith(f"/{base}/index") or f"/{base}/" in "/" + path
 
 
@@ -481,8 +340,8 @@ def _named_in(idx: SymbolIndex, files: list[str], name: str) -> list[Symbol]:
     cands = [s for f in files for s in idx.by_qualname(name) if s.path == f]
     # Else a key of a JSON file that isn't indexed as configuration, or that isn't an identifier. In a file that
     # doesn't parse here, nothing says that the key is missing.
-    return cands or [Symbol(f, name, KEY) for f in files if configkeys.keyed(f)
-                     and (configkeys.member_hash(idx.read(f), name, f) or not configkeys.parses(idx.read(f), f))]
+    return cands or [Symbol(f, name, KEY) for f in files if (b := langs.keyed(f))
+                     and (b.has_key(f, source := idx.read(f), name) or not b.parses(f, source))]
 
 
 def resolve(m: Mention, idx: SymbolIndex, hints: Sequence[str] = (), *, known: bool = False) -> Resolution:
@@ -517,7 +376,7 @@ def resolve(m: Mention, idx: SymbolIndex, hints: Sequence[str] = (), *, known: b
         head, tail = m.text.rsplit(".", 1)
         cands = idx.by_qualname(m.text)  # Class.method
         rule = "dotted:qualname"
-        if not cands and idx.ts_files:  # an exported alias as the head: `config.title`, export { cfg as config }
+        if not cands and idx.linking:  # an exported alias as the head: `config.title`, export { cfg as config }
             first, rest = m.text.split(".", 1)
             cands = [t for s in idx.by_qualname(first) if s.qualname != first
                      for t in [idx.at(s.path, f"{s.qualname}.{rest}")] if t is not None]
@@ -538,7 +397,7 @@ def resolve(m: Mention, idx: SymbolIndex, hints: Sequence[str] = (), *, known: b
     cands = [c for c in idx.by_qualname(m.text) if c.kind != KEY]
     rule = "name:top-level"
     if m.jsx:  # <ProjectCard /> names a component: a TS/Astro top-level symbol, nothing else
-        cands = [c for c in cands if ts.is_ts(c.path) and c.kind in (FUNCTION, CLASS, CONSTANT, COMPONENT)]
+        cands = [c for c in cands if langs.linking(c.path) and c.kind in (FUNCTION, CLASS, CONSTANT, COMPONENT)]
         return _finish(m, cands, hints, "jsx:component")
     if not cands:
         cands = [s for s in idx.by_name(m.text) if s.kind in (METHOD, ATTRIBUTE)]
@@ -556,11 +415,8 @@ def resolve(m: Mention, idx: SymbolIndex, hints: Sequence[str] = (), *, known: b
         cands = own if known or own is not pool else []
         rule = "name:local-or-key:own-module" if cands else rule
     if not cands:  # a bare module name: `server`, `login` → the whole file
-        files = idx.files_matching(m.text + ".py")
-        for e in (ts.EXTS if idx.ts_files and not files else ()):
-            files = idx.files_matching(m.text + e)
-            if files:
-                break
+        extensions = (".py", *(e for b in idx.linking for e in b.extensions))
+        files = next((found for e in extensions if (found := idx.files_matching(m.text + e))), [])
         cands = [Symbol(f, "", FILE) for f in files]
         rule = MODULE if cands else rule
     return _finish(m, cands, hints, rule)
@@ -587,7 +443,7 @@ def _finish(m: Mention, cands: list[Symbol], hints: list[str], rule: str) -> Res
 
 
 def _lang_of(path: str) -> str:
-    return "py" if path.endswith(".py") else "ts" if ts.is_ts(path) else "other"
+    return b.name if (b := langs.backend_for(path)) and b.is_code else "other"
 
 
 class _LangView:
@@ -598,7 +454,7 @@ class _LangView:
     def __init__(self, idx: SymbolIndex, lang: str):
         self._idx, self._lang = idx, lang
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> Any:
         return getattr(self._idx, name)
 
     def _keep(self, cands: list[Symbol]) -> list[Symbol]:
@@ -617,7 +473,7 @@ class _FilesView:
     def __init__(self, idx: SymbolIndex, files: dict[str, set[str] | None]):
         self._idx, self._files = idx, files
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> Any:
         return getattr(self._idx, name)
 
     def _keep(self, cands: list[Symbol]) -> list[Symbol]:
@@ -637,14 +493,13 @@ def note_language(idx: SymbolIndex, hints: list[str], first_pass: list[Resolutio
     """Which language a note is about, in a repository that has more than one: the language of the
     module it is named after, else of at least three quarters (and at least three) of its unambiguous
     mentions. None means no preference."""
-    langs_present = {_lang_of(f) for f in idx.files} - {"other"}
-    if len(langs_present) < 2:
+    if len({_lang_of(f) for f in idx.files} - {"other"}) < 2:
         return None
     for h in hints:
-        langs = {_lang_of(f) for f in idx.files if _hint_matches(f, h)} - {"other"}
-        if len(langs) == 1:
-            return langs.pop()
-        if langs:
+        about = {_lang_of(f) for f in idx.files if _hint_matches(f, h)} - {"other"}
+        if len(about) == 1:
+            return about.pop()
+        if about:
             break
     counts = Counter(_lang_of(r.candidates[0].path) for r in first_pass
                      if r.status == RESOLVED and len({_lang_of(c.path) for c in r.candidates}) == 1)
@@ -699,7 +554,7 @@ def _pointed(note_path: str, text: str, was: str, idx: SymbolIndex, ms: list[Men
     old_hints = module_hints(note_path, was)
     hints = [h for h in module_hints(note_path, text)[:-1] if h not in old_hints]
     titled = {f for h in hints for f in idx.files if _hint_matches(f, h)}
-    files = lambda m: set(idx.files_matching(m.text)) if m.kind == PATH and not m.symbol else set()
+    files: Callable[[Mention], set[str]] = lambda m: set(idx.files_matching(m.text)) if m.kind == PATH and not m.symbol else set()
     old = {m.text for m in mentions(was)}
     if not titled and all(m.text in old or not files(m) for m in ms if m.kind == PATH):
         return {}
@@ -707,7 +562,7 @@ def _pointed(note_path: str, text: str, was: str, idx: SymbolIndex, ms: list[Men
     for line in text.split("\n"):
         block += bool(_BLOCK.match(line))
         blocks.append(block)
-    of = lambda m: blocks[min(m.line, len(blocks)) - 1]
+    of: Callable[[Mention], int] = lambda m: blocks[min(m.line, len(blocks)) - 1]
     named: dict[int, set[str]] = {}
     new: dict[int, set[str]] = {}
     for m in ms:
@@ -723,12 +578,12 @@ def _kept(r: Resolution, idx: SymbolIndex, meant: dict[str, set[str]], spelled: 
     """What the mention meant: the same names, else whatever it can mean in the same files. `load()` may have
     been a method: a function of that name that appears next to it, or anywhere else, is not what it meant."""
     here = {f: names for f, names in meant.items() if f in idx.all_files}
-    within = lambda files, known: resolve(r.mention, _FilesView(idx, files), hints, known=known)  # type: ignore[arg-type]
+    within: Callable[[dict[str, Any], bool], Resolution] = lambda files, known: resolve(r.mention, _FilesView(idx, files), hints, known=known)  # type: ignore[arg-type]
     # A name that only the file itself has by now (`checkout()` was the default export of checkout.ts) isn't kept so, unless
     # the file was bound (an ack keeps it whatever the settings are now), or is what the settings bind.
     filed = any("" in names for names in here.values())
-    none = lambda own, any_name: (own.status == UNRESOLVED or own.rule.startswith(MODULE)
-                                  and not (filed and (whole or keep > 1) or whole and any_name))
+    none: Callable[[Resolution, bool], bool] = lambda own, any_name: (
+        own.status == UNRESOLVED or own.rule.startswith(MODULE) and not (filed and (whole or keep > 1) or whole and any_name))
     if new and here and r.mention.kind != PATH and not named & here.keys():
         own = within(dict.fromkeys(new), False)
         if not none(own, False) and len({c.path for c in own.candidates}) == 1:
@@ -758,9 +613,9 @@ def _settle(rs: list[Resolution], before: dict[str, dict[str, set[str]]]) -> lis
     out = []
     for r in rs:
         if r.status in (SUPERSET, CONSTANT_ONLY) and len({c.path for c in r.candidates}) > 1 and not r.rule.endswith(KEPT):
-            raw = r.mention.raw
-            for means in (lambda c: c.path in before.get(raw, ()), lambda c: r.mention.kind != PATH and c.path in named):  # noqa: B023  (each is used at once)
-                own = tuple(c for c in r.candidates if means(c))
+            known: tuple[Collection[str], ...] = (before.get(r.mention.raw, ()), named if r.mention.kind != PATH else ())
+            for files in known:
+                own = tuple(c for c in r.candidates if c.path in files)
                 if len({c.path for c in own}) == 1:
                     status = r.status if r.status == CONSTANT_ONLY else RESOLVED if len({c.drift_target for c in own}) == 1 else SUPERSET
                     r = Resolution(r.mention, status, own, r.rule + ":one-file")

@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config, drift_io, mentions as mn, names, stamp as stp, stamps as st, symbols as sy
+from . import config, drift_io, langs, mentions as mn, names, stamp as stp, stamps as st, symbols as sy
 
 
 @dataclass
@@ -89,7 +89,7 @@ def _has_untracked_code(repo: Path) -> bool:
         files = gitx.paths(repo, "ls-files", "--others", "--exclude-standard")
     except gitx.GitError:
         return False
-    return any(sy.is_code(f) or f.endswith((".json", ".jsonc")) for f in files)
+    return any(langs.backend_for(f) for f in files)
 
 
 def report(rows: list[NoteCoverage], as_json: bool = False) -> str:

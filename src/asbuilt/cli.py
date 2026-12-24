@@ -170,7 +170,7 @@ def _resolve(args: argparse.Namespace) -> None:
     from . import config
     args.repo = args.repo or _repo_default()
     if not args.vault:
-        args.vault = config.load(args.repo).get("vault")
+        args.vault = config.load(args.repo, gate=getattr(args, "gate", None)).vault
         if not args.vault:
             raise SystemExit("asbuilt: which folder holds the notes? Nothing here says yet: `asbuilt init --vault <path>` sets it")
     args.vault = config.vault_path(args.repo, args.vault)
@@ -414,7 +414,7 @@ def cmd_install(args: argparse.Namespace) -> int:
     if never := stp.unchecked(repo, args.vault):
         print(stp.never_stamped(never) + ". Then commit.")
     from . import config
-    if config.load(repo).get("gate") == "branch":
+    if config.load(repo).gate == "branch":
         print("\"gate\": \"branch\" lets commits on a branch through with notes left to reconcile, so CI has to stop the merge: "
               "run `asbuilt verify` in a job on pull requests, and make it required.")
     print("done. CI: run `asbuilt verify` in a job to catch --no-verify commits, merges and rebases.")

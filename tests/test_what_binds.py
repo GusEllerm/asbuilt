@@ -8,7 +8,8 @@ import time
 
 import pytest
 
-from asbuilt import arrivals, astdiff, check as ck, cli, configkeys, coverage, drift_io, gitx, stamp as stp, stamps as st, symbols as sy, workflows
+from asbuilt import arrivals, astdiff, check as ck, cli, coverage, drift_io, gitx, langs, stamp as stp, stamps as st, workflows
+from asbuilt.langs import configkeys, python
 from asbuilt.hooks import pre_commit
 from _helpers import V, _commit, _git, _note, _state, _sub, _targets, _verify
 
@@ -83,8 +84,8 @@ def test_the_rule_holds_for_stamps_made_before_it(config):
 def test_toml_keys():
     src = '[project]\nname = "x"\n\n[tool.uv]\ndev = true\n'
     assert ("tool.uv.dev", 5) in configkeys.keys("pyproject.toml", src)
-    assert configkeys.member_hash(src, "tool.uv", "a.toml") != configkeys.member_hash(src.replace("true", "false"), "tool.uv", "a.toml")
-    assert not configkeys.parses("[a", "a.toml")
+    assert astdiff.member_hash(src, "tool.uv", path="a.toml") != astdiff.member_hash(src.replace("true", "false"), "tool.uv", path="a.toml")
+    assert not astdiff.parses("[a", path="a.toml")
 
 
 # --- names in several files
@@ -313,8 +314,8 @@ def test_a_key_in_a_file_that_never_parsed_is_still_asked_about(config):
     ('{"max": 3, "rows": [' + ",".join(["1"] * 700_000) + "]}", "max", '{"max": 4, "rows": []}'),  # over 1 MB
 ], ids=["bom", "dotted", "commas", "big"])
 def test_values_are_read_as_they_are(text, key, differs):
-    h = configkeys.member_hash(text, key, "x.json")
-    assert h and h != configkeys.member_hash(differs, key, "x.json")
+    h = astdiff.member_hash(text, key, path="x.json")
+    assert h and h != astdiff.member_hash(differs, key, path="x.json")
 
 
 @pytest.mark.unit
@@ -332,8 +333,8 @@ def test_a_line_of_brackets_is_read_at_once(path, text, keys):
 
 @pytest.mark.unit
 def test_text_nested_too_deep_to_parse_defines_nothing():
-    assert not configkeys.parses("[" * 100_000, "x.json") and not astdiff.parses("x = " + "-" * 60_000 + "1")
-    assert sy._symbols_in_source("x.py", "x = " + "-" * 60_000 + "1") == [] == configkeys.keys("x.json", "[" * 100_000)
+    assert not astdiff.parses("[" * 100_000, path="x.json") and not astdiff.parses("x = " + "-" * 60_000 + "1")
+    assert python.BACKEND.extract_file("x.py", "x = " + "-" * 60_000 + "1").symbols == () and configkeys.keys("x.json", "[" * 100_000) == []
 
 
 @pytest.mark.parametrize("cfg", [{"file_anchors": True}, {"path_anchors": "file"}])
@@ -365,7 +366,7 @@ def test_every_definition_of_a_name_counts(repo, mention, code, a, b):
     _commit(repo)
     _sub(repo, "src/pkg/c.py", a, b + "  # changed")
     _commit(repo, blocked=True)
-    first, q, now = "py2:" + astdiff._py_member_hash(code, mention.removesuffix("()")), mention.removesuffix("()"), code.replace(a, b)
+    first, q, now = "py2:" + python._member_hash(code, mention.removesuffix("()")), mention.removesuffix("()"), code.replace(a, b)
     assert astdiff.member_matches(first, now, q, first=True) and not astdiff.member_matches(first, now, q)  # a stamp from before 0.5
 
 
@@ -449,7 +450,7 @@ def test_finding_arrivals_starts_few_processes_and_parses_only_what_may_matter(r
     _git(repo, "add", "-A")
     runs, parsed, real = [], [], subprocess.run
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: runs.append(a[0]) or real(*a, **k))
-    monkeypatch.setattr(sy, "_symbols_in_source", lambda path, source: parsed.append(path) or [])
+    monkeypatch.setattr(python.BACKEND, "extract_file", lambda path, source: parsed.append(path) or langs.ExtractedFile())
     staged = [f"src/pkg/m{i}.py" for i in range(30)] + [f"img{i}.png" for i in range(30)]
     assert arrivals.notes(repo, V, staged, st.load(repo / V), drift_io.lock(repo)) == {} and parsed == [] and len(runs) <= 4
 

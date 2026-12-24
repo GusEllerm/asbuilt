@@ -8,7 +8,10 @@ import os
 import re
 import sys
 import unicodedata
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from . import names
 from .mentions import frontmatter_end
@@ -18,20 +21,110 @@ class ConfigError(ValueError):
     pass
 
 
-def load(repo: str | Path) -> dict:
+PATH_ANCHOR_MAX_LINES = 600  # the user's choice (D18) from TS Run 1's threshold curve
+
+
+@dataclass(frozen=True)
+class MemoryConfig:
+    """`"memory"`: where this vault keeps what a session starts from, as paths in the vault. None: found by its
+    usual name. Nothing reads these yet: `brief` and `new-vault` still go by the names alone."""
+
+    home: str | None = None
+    decision_log: str | None = None
+    sessions_dir: str | None = None
+    templates_dir: str | None = None
+    home_max_words: int = 2000  # a longer home note gets a warning; 0: never
+
+
+@dataclass(frozen=True)
+class Config:
+    """What config.json says. A key that is null is as one that is left out. Keys that aren't here are let be: a
+    newer version may have written them."""
+
+    vault: str | None = None  # from the repository root
+    snapshot_globs: tuple[str, ...] = ()  # notes that are dated records (see `is_snapshot`)
+    gate: str = "commit"  # or "branch": commits on a side branch are asked about once, before the merge
+    action_versions: str = "ask"  # or "pass": a GitHub workflow may use other versions of the same actions without a question
+    code_roots: tuple[str, ...] = ()  # none: found
+    ignore_paths: tuple[str, ...] = ()  # out of scope (see `ignored`)
+    path_anchors: str | int = PATH_ANCHOR_MAX_LINES  # see `whole_files`
+    file_anchors: bool = False  # 0.1's way to say `"path_anchors": "file"`
+    memory: MemoryConfig = MemoryConfig()
+
+    @property
+    def whole_files(self) -> str | int:
+        """Which modules a path in a note binds whole: "file" (each one: 0.1's rule), "default-export" (none: only the
+        default export binds), or TS/JS/Astro modules of at most so many lines."""
+        return "file" if self.file_anchors else self.path_anchors
+
+
+def load(repo: str | Path, **instead: str | None) -> Config:
+    """`instead`: settings that `init` is about to write, so that what they replace may be wrong."""
     p = names.folder(repo) / "config.json"
-    return parse(p.read_text(encoding="utf-8"), p) if p.exists() else {}
+    return read({**parse(p.read_bytes(), p), **{k: v for k, v in instead.items() if v}}) if p.exists() else Config()
 
 
-def parse(text: str, path: str | Path) -> dict:
+def parse(text: str | bytes, path: str | Path) -> dict[str, Any]:
+    """A settings file as it is written: `init` changes a key or two in it and keeps the rest."""
     try:
-        cfg = json.loads(text)
-    except json.JSONDecodeError as e:  # read as empty, it would switch the gate off without a word
+        cfg = json.loads(text if isinstance(text, str) else text.decode("utf-8"))
+    except RecursionError as e:
+        raise ConfigError(f"{path} is nested too deeply to read") from e
+    except ValueError as e:  # read as empty, it would switch the gate off without a word
         raise ConfigError(f"{path} is not valid JSON ({e})") from e
     if not isinstance(cfg, dict):
         raise ConfigError(f"{path} has to be a JSON object, {{…}}")
-    passes_action_versions(cfg)  # a value it can't have is said at once, not when some workflow changes
     return cfg
+
+
+def read(raw: dict[str, Any]) -> Config:
+    """The settings that config.json holds. A value that one can't have is said at once, not when something needs it:
+    a string where a list belongs was read letter by letter, and `"*"` among those left every note unchecked."""
+    memory = _get(raw, "memory", {}, lambda v: isinstance(v, dict), "an object, {…}")
+
+    def path(key: str) -> str | None:
+        p: str | None = _get(memory, key, None, _inside, "a path in the vault", "memory.")
+        return p
+
+    return Config(
+        vault=_get(raw, "vault", None, lambda v: isinstance(v, str), "a path") or None,
+        snapshot_globs=_strings(raw, "snapshot_globs"),
+        gate=_one_of(raw, "gate", "commit", "branch"),
+        action_versions=_one_of(raw, "action_versions", "ask", "pass"),
+        code_roots=_strings(raw, "code_roots"),
+        ignore_paths=_strings(raw, "ignore_paths"),
+        path_anchors=_get(raw, "path_anchors", PATH_ANCHOR_MAX_LINES, lambda v: v in ("file", "default-export") or _count(v),
+                          '"file", "default-export" or a number of lines'),
+        file_anchors=_get(raw, "file_anchors", False, lambda v: isinstance(v, bool), "true or false"),
+        memory=MemoryConfig(path("home"), path("decision_log"), path("sessions_dir"), path("templates_dir"),
+                            _get(memory, "home_max_words", 2000, _count, "a number of words, or 0", "memory.")),
+    )
+
+
+def _get(raw: dict[str, Any], key: str, default: Any, valid: Callable[[Any], bool], what: str, within: str = "") -> Any:
+    v = raw.get(key)
+    if v is None:
+        return default
+    if not valid(v):
+        raise ConfigError(f'"{within}{key}" in config.json is {what}, not {v!r}')
+    return v
+
+
+def _one_of(raw: dict[str, Any], key: str, default: str, other: str) -> str:
+    v: str = _get(raw, key, default, lambda v: v in (default, other), f'"{default}" or "{other}"')
+    return v
+
+
+def _strings(raw: dict[str, Any], key: str) -> tuple[str, ...]:
+    return tuple(_get(raw, key, (), lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "a list of strings"))
+
+
+def _count(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def _inside(v: Any) -> bool:
+    return isinstance(v, str) and bool(v) and not v.startswith(("/", "~")) and ".." not in v.split("/")
 
 
 def vault_path(repo: str | Path, vault: str) -> str:
@@ -64,21 +157,12 @@ def _on_disk(root: str, parts: tuple[str, ...]) -> str:
     return Path(*out).as_posix()
 
 
-def ignored(repo: str | Path, path: str, cfg: dict | None = None) -> bool:
-    """Whether a repo-relative path is out of asbuilt' scope by `ignore_paths` (globs, e.g. "content/**"):
+def ignored(repo: str | Path, path: str, cfg: Config | None = None) -> bool:
+    """Whether a repo-relative path is out of asbuilt's scope by `ignore_paths` (globs, e.g. "content/**"):
     it never resolves as a code mention, never binds, and a commit touching only such paths passes the gate
     without running anything (the Obsidian Git plugin committing site content)."""
     cfg = load(repo) if cfg is None else cfg
-    return any(fnmatch.fnmatch(path, g) or path.startswith(g.rstrip("*").rstrip("/") + "/")
-               for g in cfg.get("ignore_paths", ()) if g)
-
-
-def passes_action_versions(cfg: dict) -> bool:
-    """`"action_versions": "pass"`: a GitHub workflow may use other versions of the same actions without a question."""
-    v = cfg.get("action_versions", "ask")
-    if v not in ("ask", "pass"):
-        raise ConfigError(f'"action_versions" in config.json is "ask" or "pass", not {v!r}')
-    return v == "pass"
+    return any(fnmatch.fnmatch(path, g) or path.startswith(g.rstrip("*").rstrip("/") + "/") for g in cfg.ignore_paths if g)
 
 
 _FLAG = re.compile(r"^(?:asbuilt|livedocs):\s*snapshot\s*$", re.M)
@@ -88,7 +172,7 @@ def is_snapshot(repo: str | Path, note: str, text: str | None = None) -> bool:
     """Snapshot notes (P25) are dated records — reviews, reports, logs — that describe the code as it
     was, not as it is. They bind nothing and never block. Declared per note (`asbuilt: snapshot` in
     the frontmatter) or in bulk (`snapshot_globs` in config, matched against the vault-relative path)."""
-    for g in load(repo).get("snapshot_globs", []):
+    for g in load(repo).snapshot_globs:
         if fnmatch.fnmatch(note, g):
             return True
     if text:
