@@ -24,7 +24,7 @@ def cmd_survey(args: argparse.Namespace) -> int:
     else:
         idx = sy.index(repo, args.ref)
     notes = sorted(p for p in vault.rglob("*.md") if not names.in_hidden(p.relative_to(vault)))
-    total = Counter()
+    total: Counter[str] = Counter()
     rows = []
     for p in notes:
         text = p.read_text(encoding="utf-8")
@@ -53,7 +53,7 @@ def cmd_survey(args: argparse.Namespace) -> int:
 
 
 def cmd_stamp(args: argparse.Namespace) -> int:
-    from . import drift_io, stamp as stp, stamps as st
+    from . import stamp as stp, stamps as st
     verdict = st.ACK if args.ack else None
     if args.all != (args.note is None):
         print("asbuilt stamp: name a note, or `--all` for every note that has no stamp yet", file=sys.stderr)
@@ -395,7 +395,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
 
 
 def cmd_affected(args: argparse.Namespace) -> int:
-    from . import affected as af, render
+    from . import affected as af
     reports = af.affected(Path(args.repo), args.vault, cached=args.cached)
     if args.json:
         print(json.dumps([r.to_dict() for r in reports], indent=1))
@@ -418,8 +418,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
     bad = [r for r in reports if r.state in (ck.CHANGED, ck.BROKEN) and r not in benign]
     if args.json:
         late = af.unbound(Path(args.repo), args.vault, reports)
-        never = [ck.Report(n, ck.UNKNOWN, ["never-stamped"]) for n in stp.unchecked(args.repo, args.vault)]
-        print(json.dumps([r.to_dict() | {"waiting": late.get(r.note, [])} for r in [*reports, *never]], indent=1))
+        unstamped = [ck.Report(n, ck.UNKNOWN, ["never-stamped"]) for n in stp.unchecked(args.repo, args.vault)]
+        print(json.dumps([r.to_dict() | {"waiting": late.get(r.note, [])} for r in [*reports, *unstamped]], indent=1))
     else:
         counts = Counter(r.state for r in reports)
         print(f"asbuilt verify: {len(reports)} stamped note{'s' if len(reports) != 1 else ''}" + (" — " if counts else "") +

@@ -51,7 +51,7 @@ def _stamp_staged_notes(repo: Path, snap: Path, vault_rel: str, staged: list[str
         if any(s.note_hash == text_hash and s.snapshot == record for s in all_stamps.for_note(note)):
             known.append(note)
             continue
-        was = next((n for n, texts in gone.items() if text_hash in texts and all_stamps.latest(n).snapshot == record), None)
+        was = next((n for n, texts in gone.items() if text_hash in texts and (last := all_stamps.latest(n)) and last.snapshot == record), None)
         if was and not all_stamps.for_note(note):
             stp.renamed(snap, vault_rel, was, note)
             del gone[was]
@@ -180,7 +180,7 @@ def _waited(repo: Path, snap: Path, vault_rel: str, changed: list[str]) -> list[
 
 
 def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: dict[str, list[str]], later: bool) -> int:
-    from .. import ack, affected as af, arrivals, brief, check as ck, render, stamp as stp, stamps as st, symbols as sy
+    from .. import ack, affected as af, arrivals, brief, check as ck, render, stamp as stp, symbols as sy
     from ..staged import copy_records, stage_records
     index = functools.cache(lambda: sy.index(snap, "WORKTREE"))  # of the staged tree, for every stamp here
     settled = _waited(repo, snap, vault_rel, changed)

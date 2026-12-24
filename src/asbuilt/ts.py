@@ -25,6 +25,7 @@ import functools
 import hashlib
 import posixpath
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 TS_EXTS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
@@ -112,7 +113,7 @@ def module(path: str, source: str | None) -> Module | None:
 @functools.lru_cache(maxsize=256)
 def _module(grammar: str, astro: bool, source: str) -> Module:
     source = source.removeprefix("\ufeff")  # a byte-order mark is not code
-    template = None
+    template = ""
     if astro:
         fm, template, tline = split_astro(source)
         code = fm
@@ -633,9 +634,9 @@ def find(path: str, source: str | None, qualname: str) -> Decl | None:
 
 def symbol_source(path: str, source: str | None, qualname: str) -> str | None:
     d = find(path, source, qualname)
-    if d is None:
-        return None
     m = module(path, source)
+    if d is None or m is None:
+        return None
     if d.kind == COMPONENT:  # the whole component: was/now and "unchanged" must see the template too
         return m.full
     return m.source[d.span[0]:d.span[1]].decode("utf-8", "replace")
@@ -702,7 +703,7 @@ def default_alias(path: str) -> str | None:
     return stem if _IDENT.match(stem) else None
 
 
-def resolve_specifier(from_path: str, spec: str, files: set[str], path_aliases: list[tuple[str, list[str]]] = ()) -> str | None:
+def resolve_specifier(from_path: str, spec: str, files: set[str], path_aliases: Sequence[tuple[str, list[str]]] = ()) -> str | None:
     """A module specifier → a tracked file: relative paths, tsconfig `paths` aliases, extensionless and
     `index` forms, and the ESM-in-TS convention of importing `./x.js` for `./x.ts`."""
     if spec.startswith("."):
@@ -794,18 +795,23 @@ def path_aliases(read) -> list[tuple[str, list[str]]]:
         if txt is None:
             continue
         seen: set[str] = set()
-        cfg_path, merged_paths, base_url = root_cfg, None, None
+        cfg_path: str | None = root_cfg
+        merged_paths: tuple[dict, str] | None = None
+        base_url: str | None = None
         while cfg_path and cfg_path not in seen:
             seen.add(cfg_path)
             try:
                 data = jsonc_loads(txt)
-            except ValueError:
+            except (ValueError, RecursionError):
                 break
-            opts = {k: v for k, v in (data.get("compilerOptions") or {}).items() if v is not None}
+            if not isinstance(data, dict):
+                break
+            opts = data.get("compilerOptions")
+            opts = opts if isinstance(opts, dict) else {}
             here = posixpath.dirname(cfg_path)
-            if base_url is None and "baseUrl" in opts:
+            if base_url is None and isinstance(opts.get("baseUrl"), str):
                 base_url = posixpath.normpath(posixpath.join(here, opts["baseUrl"]))
-            if merged_paths is None and "paths" in opts:
+            if merged_paths is None and isinstance(opts.get("paths"), dict):
                 merged_paths = (opts["paths"], here)
             ext = data.get("extends")
             cfg_path = None

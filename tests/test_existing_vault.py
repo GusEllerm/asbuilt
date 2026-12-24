@@ -7,8 +7,7 @@ import shutil
 
 import pytest
 
-from asbuilt import check as ck, cli, gitx, stamp as stp, stamps as st
-from asbuilt.hooks import pre_commit
+from asbuilt import cli, gitx, stamp as stp, stamps as st
 from test_records import V, _commit, _git, _sub, repo  # noqa: F401  (a fixture)
 
 pytestmark = pytest.mark.skipif(shutil.which("drift") is None, reason="drift is not installed")

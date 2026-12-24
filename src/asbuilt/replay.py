@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import check as ck, drift_io, gitx, mentions as mn, stamp as stp, stamps as st, symbols as sy
+from . import check as ck, drift_io, gitx, mentions as mn, names, stamp as stp, stamps as st, symbols as sy
 
 LOCK = "drift.lock"
 
@@ -124,7 +124,8 @@ def run(repo: str | Path, vault_rel: str, start: str, end: str, out_dir: str | P
     rows_f = (out_dir / "rows.jsonl").open("w")
     gate_f = (out_dir / "gate.jsonl").open("w") if gate else None
     summ = Summary()
-    carried_lock = carried_stamps = None  # bytes carried between commits
+    carried_lock: bytes | None = None  # carried between commits
+    carried_stamps: bytes | None = None
     stamped_notes: set[str] = set()
 
     for seq, c in enumerate(commits):
@@ -210,8 +211,9 @@ def run(repo: str | Path, vault_rel: str, start: str, end: str, out_dir: str | P
                     log(f"[{short}] {note}: {e}")
 
         # 4b. the simulated gate: reconcile what this commit flagged
-        if gate:
-            auto, hand = [], []
+        if gate_f:
+            auto: list[str] = []
+            hand: list[str] = []
             for note, rep in sorted(flagged.items()):
                 if note in edited or note in gone or not (vault / note).exists():
                     continue

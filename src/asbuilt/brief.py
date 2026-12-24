@@ -235,7 +235,7 @@ def _own_date(item: str) -> tuple[str, str]:
     m = _DATE.search(text) if item.startswith("#") else _CELL_DATE.search(text) if item.startswith("|") else _ROW_DATE.match(text)
     if not m:
         return "", text
-    day = _DATE.search(text, m.start())
+    day = _DATE.search(text, m.start()) or m  # the other two patterns are this one, with what may stand before it
     before, after = text[:day.start()].strip(" *_~—–:,-(["), text[day.end():].lstrip(" *_~—–:,-)]")
     if after.count("**") % 2:
         after = "**" + after  # the date was in the bold part
@@ -282,7 +282,7 @@ def _is_folder_note(n: Note) -> bool:
 
 
 def _stale(r: ck.Report | None) -> bool:
-    return bool(r) and r.state in (ck.CHANGED, ck.BROKEN) and not ck.mechanically_benign(r)
+    return r is not None and r.state in (ck.CHANGED, ck.BROKEN) and not ck.mechanically_benign(r)
 
 
 def _load(vault: Path) -> dict[str, Note]:
@@ -356,7 +356,8 @@ class Brief:
 
     def elsewhere(self) -> list[str]:
         """The branches with recent work that isn't here."""
-        out, seen = [], set()
+        out: list[str] = []
+        seen: set[str] = set()
         tree = self.git("rev-parse", "HEAD^{tree}")
         for ref in self.git("for-each-ref", "--no-merged", "HEAD", "--sort=-committerdate", "--count=12",
                             "--format=%(refname:short)%09%(committerdate:unix)%09%(objectname)%09%(symref)", "refs/heads", "refs/remotes"):
@@ -506,7 +507,11 @@ class Brief:
             return
         self.reports = {r.note: r for r in reports}
         bad = [r for r in reports if _stale(r)]
-        good, found, edited, dated, rest = [], [], [], [], []
+        good: list[str] = []
+        found: list[str] = []
+        edited: list[str] = []
+        dated: list[str] = []
+        rest: list[str] = []
         for n in self.notes.values():
             r = self.reports.get(n.rel)
             if self._dated(n):
@@ -534,11 +539,11 @@ class Brief:
         if unparsed:
             lines.append(f"- N{unparsed[1:]}")
         said = st.load(self.vault)
-        often = sorted(((n, r.note) for r in reports if r.state != ck.SNAPSHOT and r.note in self.notes
-                        and (n := st.acked(said.for_note(r.note), st.note_hash(self.notes[r.note].text))) >= MANY_ACKS), reverse=True)
+        often = sorted(((times, r.note) for r in reports if r.state != ck.SNAPSHOT and r.note in self.notes
+                        and (times := st.acked(said.for_note(r.note), st.note_hash(self.notes[r.note].text))) >= MANY_ACKS), reverse=True)
         if often:
             lines.append(f"- Acked {MANY_ACKS} times or more since anyone edited them, so read their general claims with care: "
-                         + ", ".join(f"{note} ({n})" for n, note in often[:6]))
+                         + ", ".join(f"{note} ({times})" for times, note in often[:6]))
         if dated:
             lines.append(f"- {_n(len(dated), 'dated record')} of what was true then.")
         if rest:
@@ -547,21 +552,21 @@ class Brief:
 
     def _line(self, note: Note, why: str = "") -> str:
         r = self.reports.get(note.rel)
-        flag = f" **{r.state.upper()}**" if _stale(r) else ""
+        flag = f" **{r.state.upper()}**" if r and _stale(r) else ""
         size = f"~{note.tokens:,} tokens" + (": read the part you need" if note.tokens > 8000 else "")
         return f"- `{self.path(note)}` ({size}){flag}" + (f" [{why}]" if why else "") + (f": {cut(note.summary, 170)}" if note.summary else "")
 
     def linked(self, text: str) -> list[Note]:
         """The notes a text links to, in order: `[[Note]]`, `[[Folder/Note|shown]]`, `[shown](Note.md)`."""
-        by_name = {}
+        by_name: dict[str, Note] = {}
         for n in self.notes.values():
             by_name.setdefault(n.title.lower(), n)
             by_name[n.rel.removesuffix(".md").lower()] = n
         out = []
         for m in re.finditer(r"\[\[([^\]|#\\]+)[^\]]*\]\]|\]\(([^)#\s]+?)(?:\.md)?(?:#[^)]*)?\)", text):
-            n = by_name.get((m[1] or m[2]).strip().replace("%20", " ").removeprefix("./").lower())
-            if n and n not in out:
-                out.append(n)
+            to = by_name.get((m[1] or m[2]).strip().replace("%20", " ").removeprefix("./").lower())
+            if to and to not in out:
+                out.append(to)
         return out
 
     def _dated(self, n: Note) -> bool:
@@ -587,7 +592,7 @@ class Brief:
                      [self._line(n) for n in self.matching()] or ["- No note's title, summary, headings or bindings match."])
             return
         def offered(n: Note | None) -> bool:
-            return bool(n) and n is not self.home and not DECISIONS.fullmatch(n.title) and not _is_folder_note(n)
+            return n is not None and n is not self.home and not DECISIONS.fullmatch(n.title) and not _is_folder_note(n)
         s = find(self.home.text, READING) if self.home else None
         first = [n for n in self.linked("\n".join(s.lines)) if offered(n)][:5] if s else []
         lines = self.running() + [self._line(n) for n in first]
@@ -597,7 +602,7 @@ class Brief:
         for doc, target in self.bindings:
             if (path := target.split("#", 1)[0]) in lately:
                 hits.setdefault(doc, set()).add(path)
-        busy = [n for rel in sorted(hits, key=lambda r: (-len(hits[r]), r)) if offered(n := self.notes.get(rel)) and n not in first and not self._dated(n)]
+        busy = [n for rel in sorted(hits, key=lambda r: (-len(hits[r]), r)) if (n := self.notes.get(rel)) and offered(n) and n not in first and not self._dated(n)]
         lines += [self._line(n, f"{len(hits[n.rel])} of its files changed in the last 15 commits") for n in busy[:8 - len(first)]]
         self.say("Read next, as far as the task needs", lines)
 

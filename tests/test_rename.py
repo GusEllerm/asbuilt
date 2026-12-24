@@ -395,7 +395,7 @@ def test_the_cache_follows_a_move_that_arrived_by_a_merge(old_repo, monkeypatch,
     `git add -A` staged it."""
     monkeypatch.chdir(old_repo)
     _commit(old_repo, "old")
-    log = lambda folder: old_repo / "vault" / folder / "cache" / "precommit.jsonl"  # noqa: E731
+    log = lambda folder: old_repo / "vault" / folder / "cache" / "precommit.jsonl"
     log(".livedocs").parent.mkdir()
     log(".livedocs").write_text("1\n")
     _git(old_repo, "checkout", "-qb", "move")

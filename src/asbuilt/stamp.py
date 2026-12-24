@@ -7,7 +7,6 @@ import hashlib
 import os
 import sys
 from collections import defaultdict
-from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple
@@ -173,9 +172,9 @@ def compact(repo: str | Path, vault_rel: str) -> tuple[int, int]:
 def _says_the_same(a: st.Stamp, b: st.Stamp, *, to_the_letter: bool = False) -> bool:
     """`to_the_letter`: a hash of an older scheme doesn't say the same, though the code is what it was."""
     tag = (lambda h: h) if to_the_letter else astdiff.current_tag
-    hashes = lambda b: replace(b, members={q: tag(h) for q, h in b.members.items()}, qualnames=sorted(b.qualnames))  # noqa: E731
-    said_in = lambda s: {t: {tuple(x) for x in raws} for t, raws in s.mentions.items()}  # noqa: E731
-    says = lambda s: (s.note_hash, {t: hashes(b) for t, b in s.bindings.items()}, said_in(s), s.unresolved, s.ambiguous, s.dangling)  # noqa: E731
+    hashes = lambda b: replace(b, members={q: tag(h) for q, h in b.members.items()}, qualnames=sorted(b.qualnames))
+    said_in = lambda s: {t: {tuple(x) for x in raws} for t, raws in s.mentions.items()}
+    says = lambda s: (s.note_hash, {t: hashes(b) for t, b in s.bindings.items()}, said_in(s), s.unresolved, s.ambiguous, s.dangling)
     return says(a) == says(b)
 
 
@@ -310,7 +309,7 @@ class _AsWritten:
         # Code that has the word as an alias goes by another name itself.
         if still != then or all((c.qualname if c.name == word else word) in still.get(c.path, ()) for c in r.candidates):
             return r
-        files = lambda x: {c.path for c in x.candidates}  # noqa: E731
+        files = lambda x: {c.path for c in x.candidates}
         old = sy.among(r.mention, self.idx, {f: qs if any(self.idx.at(f, q) for q in qs) else None for f, qs in still.items()}, self.hints)
         if old.candidates and len(files(r)) > 1:
             return r  # as ambiguous as it was
@@ -367,7 +366,7 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     ms = mn.mentions(text)
     awaited = mn.awaited(text)
     before = previous.meant() if previous else {}
-    bindings = previous.bindings if previous else {}
+    bindings, mentioned = (previous.bindings, previous.mentions) if previous else ({}, {})
     broken = functools.cache(lambda path: _hashable(path) and (src := idx.read(path)) is not None and not astdiff.parses(src, path=path))
     moved_to: dict[str, set[str]] = defaultdict(set)
     for t, b in bindings.items():
@@ -375,17 +374,17 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
         gone = {q for q in b.members if not broken(path) and not idx.at(path, q) and not astdiff.member_hash(idx.read(path), q, path=path)}
         dests = {dest for top, dest in (ck.moves(git_repo, doc, t, b, lambda: idx).items() if gone else ())
                  if dest and any(q == top or q.startswith(top + ".") for q in gone)}
-        for raw, _line in previous.mentions.get(t, []) if dests else ():
+        for raw, _line in mentioned.get(t, []) if dests else ():
             moved_to[raw] |= dests
             before[raw].update({dest: set(b.qualnames) for dest in dests})
     whole = {(raw, t) for t, b in bindings.items() if "#" not in t and "" in b.qualnames
-             for raw, _ in previous.mentions.get(t, [])} if ack else set()
+             for raw, _ in mentioned.get(t, [])} if ack else set()
 
     out = Plan(defaultdict(list), defaultdict(list), [], [], [], {}, [], {}, moved_to, [])
     means: dict[tuple[str, str], set[str]] = defaultdict(set)  # (mention of a name, file) → what it is there
     unresolved: dict[str, mn.Mention] = {}
     was_text = None if ack or rules or previous is None else gitx.blob_at(git_repo, "HEAD", doc)
-    could_bind = lambda r: bindable(r, file_anchors, mode=mode, idx=idx, vault_rel=vault_rel)  # noqa: E731
+    could_bind = lambda r: bindable(r, file_anchors, mode=mode, idx=idx, vault_rel=vault_rel)
     files = file_anchors or mode == "file"
     rs = sy.resolve_note(doc, text, idx, ms, before, keep=sys.maxsize if ack else 1, files=files, was_text=was_text)
     as_written = _AsWritten(git_repo, doc, text, idx, [r for r in rs if not _names_code(r.mention) and could_bind(r)
@@ -399,7 +398,7 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
             out.left[raw] = sorted({f"{c.path}#{c.qualname}" for c in later.candidates})
         elif r.status == sy.UNRESOLVED:
             unresolved[raw] = r.mention
-        elif ack and raw not in before and not _names_code(r.mention) and not (raw in awaited and ck.expired(r)):
+        elif ack and previous and raw not in before and not _names_code(r.mention) and not (raw in awaited and ck.expired(r)):
             # A word, and code that came later has it: it waits as before, if it did.
             if raw in previous.unresolved:
                 unresolved[raw] = r.mention
@@ -422,7 +421,7 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
                     means[raw, c.path].add(q)
     for t, b in bindings.items():
         # A file that doesn't parse defines nothing: what was bound to it stays, as it was when it did.
-        mine = [[m.raw, m.line] for m in ms if m.raw in unresolved and any(m.raw == r for r, _ in previous.mentions.get(t, []))]
+        mine = [[m.raw, m.line] for m in ms if m.raw in unresolved and any(m.raw == r for r, _ in mentioned.get(t, []))]
         if (mine or t in out.quals) and broken(t.split("#", 1)[0]):
             out.quals[t] += [q for q in b.qualnames if mine and q not in out.quals[t]]
             out.raws[t] += mine
@@ -469,7 +468,7 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
 
     # A dated record binds nothing, so acking a note that was one binds it for the first time.
     ack = verdict == st.ACK and not rules and not (previous and previous.snapshot)
-    p = plan(repo, doc, text, idx, previous, vault_rel=vault_rel, file_anchors=file_anchors, ack=ack, rules=rules, git_repo=git_repo)
+    p = plan(repo, doc, text, idx or sy.index(repo, "WORKTREE"), previous, vault_rel=vault_rel, file_anchors=file_anchors, ack=ack, rules=rules, git_repo=git_repo)
     quals, raws = p.quals, p.raws
     sigs: dict[str, str] = {}
     failed: list[str] = []
@@ -556,9 +555,9 @@ def _turned_inside(was: dict[str, dict[str, set[str]]], means: dict[tuple[str, s
                    idx: sy.SymbolIndex) -> list[tuple[str, int, str, str]]:
     """Mentions that mean other code in the same file than they did. Members of a class that only has another name now
     are not said: that is what the note was asked about."""
-    last = lambda name: name.rsplit(".", 1)[-1]  # noqa: E731
-    of_class = lambda f, q: "." in q and not idx.at(f, q.rsplit(".", 1)[0])  # noqa: E731
-    said = lambda names: ", ".join(f"`{q}`" if q else "the whole file" for q in sorted(names))  # noqa: E731
+    last = lambda name: name.rsplit(".", 1)[-1]
+    of_class = lambda f, q: "." in q and not idx.at(f, q.rsplit(".", 1)[0])
+    said = lambda names: ", ".join(f"`{q}`" if q else "the whole file" for q in sorted(names))
     out = []
     for (raw, f), now in sorted(means.items()):
         old = was.get(raw, {}).get(f, set())

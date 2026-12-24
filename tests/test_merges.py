@@ -1,7 +1,6 @@
 """What a merge, a rebase, a squash, a shallow clone or a `git commit <path>` does to the records: a real
 change must stay a change, and what either branch bound must stay bound."""
 
-import os
 import shutil
 import subprocess
 import sys
@@ -697,7 +696,7 @@ def test_many_branches_that_ack_and_one_that_edits(repo):
 
 def test_a_file_that_kept_every_stamp_is_history():
     """Before 0.2.3 nothing was dropped: what an earlier text bound says nothing about this one."""
-    s = lambda h, day, sig, v: st.Stamp("N.md", h, {f"{sig}.py": st.Binding(sig)}, {}, [], f"2026-01-0{day}T00:00:00Z", "t", "update", v=v)  # noqa: E731
+    s = lambda h, day, sig, v: st.Stamp("N.md", h, {f"{sig}.py": st.Binding(sig)}, {}, [], f"2026-01-0{day}T00:00:00Z", "t", "update", v=v)
     for v, bound in ((2, {"d.py"}), (3, {"a.py", "b.py", "c.py", "d.py"})):
         stamps = [s(h, i, h, v) for i, h in enumerate("abcd", 1)]
         assert st.vouched(stamps, "d", {}, "N.md")[0].bindings.keys() == {"d.py"}

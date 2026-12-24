@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from asbuilt import arrivals, astdiff, check as ck, cli, configkeys, coverage, drift_io, gitx, mentions as mn, stamp as stp, stamps as st, symbols as sy, workflows
+from asbuilt import arrivals, astdiff, check as ck, cli, configkeys, coverage, drift_io, gitx, stamp as stp, stamps as st, symbols as sy, workflows
 from asbuilt.hooks import pre_commit
 from test_records import V, _commit, _git, _state, _sub, _verify, repo  # noqa: F401  (a fixture)
 
@@ -642,7 +642,7 @@ def test_a_constant_stays_bound_next_to_a_member_of_its_name(repo, file, code):
     (repo / "src" / file).write_text(code)
     _note(repo, "The page is called by `title`; a card takes `CardProps.title`.")
     _commit(repo)
-    names = lambda: {q for b in st.load(repo / V).latest("N.md").bindings.values() for q in b.qualnames}  # noqa: E731
+    names = lambda: {q for b in st.load(repo / V).latest("N.md").bindings.values() for q in b.qualnames}
     assert names() == {"title", "CardProps.title"}
     assert cli.main(["rebind"]) == 0 and names() == {"title", "CardProps.title"}
     _git(repo, "commit", "-qam", "rebound", "--allow-empty")
@@ -1645,7 +1645,7 @@ def test_a_bound_file_stays_bound_when_the_note_also_names_its_namesake_in_it(re
     (repo / path).write_text(code)
     _note(repo, text)
     _commit(repo)
-    whole = lambda: "" in next(b.qualnames for t, b in st.load(repo / V).latest("N.md").bindings.items() if t.startswith(path))  # noqa: E731
+    whole = lambda: "" in next(b.qualnames for t, b in st.load(repo / V).latest("N.md").bindings.items() if t.startswith(path))
     assert whole()
     if how == "comment":
         (repo / path).write_text("// c\n" + code)

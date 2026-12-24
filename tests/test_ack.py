@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from asbuilt import ack, check as ck, cli, drift_io, gitx, stamps as st
+from asbuilt import ack, check as ck, cli, gitx, stamps as st
 from asbuilt.hooks import pre_commit
 from test_records import V, _commit, _git, _state, _sub, _verify, repo  # noqa: F401  (a fixture)
 

@@ -309,8 +309,8 @@ def test_a_later_versions_stamp_field_is_ignored():
 
 def test_rebind_keeps_who_said_what_about_a_note(repo):
     """An ack that wasn't committed yet had its reason in one place, and `rebind` wrote its own over it. Its `--by` was lost."""
-    config = lambda how: (repo / ".asbuilt/config.json").write_text(f'{{"vault": "docs/vault", "path_anchors": {how}}}')  # noqa: E731
-    says = lambda: (s := st.load(repo / V).latest("A.md")).by + ": " + s.reason  # noqa: E731
+    config = lambda how: (repo / ".asbuilt/config.json").write_text(f'{{"vault": "docs/vault", "path_anchors": {how}}}')
+    says = lambda: (s := st.load(repo / V).latest("A.md")).by + ": " + s.reason
     (repo / "src/pkg/big.ts").write_text("export const a = 1;\n")
     (repo / V / "A.md").write_text("# A\n\nUses `foo()`, see `src/pkg/big.ts`.\n")
     _commit(repo)

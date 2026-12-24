@@ -6,8 +6,7 @@ import shutil
 
 import pytest
 
-from asbuilt import astdiff, check as ck, cli, coverage, stamp as stp, stamps as st, symbols as sy, ts
-from asbuilt.hooks import pre_commit
+from asbuilt import astdiff, check as ck, cli, coverage, stamp as stp, stamps as st, ts
 from test_records import V, _commit, _git, _sub, _verify, repo  # noqa: F401  (a fixture)
 from test_what_binds import _note, _targets
 

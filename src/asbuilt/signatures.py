@@ -136,12 +136,12 @@ def _ts_api(path: str, source: str) -> dict[str, tuple[str, str]]:
     return out
 
 
-def _is_private(d: "ts.Decl") -> bool:
+def _is_private(d: ts.Decl) -> bool:
     node = d.nodes[0]
     return any(c.type == "accessibility_modifier" and ts._text(c) == "private" for c in node.children)
 
 
-def _ts_key(d: "ts.Decl") -> str:
+def _ts_key(d: ts.Decl) -> str:
     if d.kind in _NO_BODY:
         return "|".join(ts._payload(d, full=True))
     if d.kind == ts.COMPONENT:  # an Astro component's API is its Props
@@ -154,7 +154,7 @@ def _ts_key(d: "ts.Decl") -> str:
     return "|".join(list(d.prefix) + ts._signature(d))
 
 
-def _ts_text(m: "ts.Module", d: "ts.Decl") -> str:
+def _ts_text(m: ts.Module, d: ts.Decl) -> str:
     """The signature as written, whitespace collapsed: the declaration up to its body or initial value."""
     if d.kind == ts.COMPONENT:
         props = m.decls.get("Props")

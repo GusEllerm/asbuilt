@@ -1,6 +1,5 @@
 """End-to-end on the TS fixture: stamp → check → the pre-commit gate. Needs drift; skipped otherwise."""
 
-import os
 import shutil
 import subprocess
 

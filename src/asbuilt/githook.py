@@ -23,7 +23,7 @@ TOOL_DIRS = "$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"  # uv/pipx/drift
 
 _SHEBANG = "#!/bin/sh\n"
 _START, _END = "# >>> asbuilt >>>\n", "# <<< asbuilt <<<\n"
-_BODY = _START + """# Blocks the commit while a staged code change leaves a vault note unreconciled. Managed by `asbuilt init`:
+_BODY = _START + f"""# Blocks the commit while a staged code change leaves a vault note unreconciled. Managed by `asbuilt init`:
 # edit outside the markers. Skipping it with --no-verify is caught by `asbuilt verify` in CI.
 # Each clone switches it on with `git config core.hooksPath .githooks` (`asbuilt init` does this).
 # GUI apps (the Obsidian Git plugin, IDEs) run hooks with a minimal PATH, so after PATH this tries the
@@ -31,18 +31,18 @@ _BODY = _START + """# Blocks the commit while a staged code change leaves a vaul
 # install directories, which also lets asbuilt find drift.
 L=$(command -v asbuilt 2>/dev/null)
 [ -n "$L" ] || {{ L=$(git config --get asbuilt.launcher 2>/dev/null); [ -x "$L" ] || L=""; }}
-PATH="$PATH:{dirs}"; export PATH
+PATH="$PATH:{TOOL_DIRS}"; export PATH
 [ -n "$L" ] || L=$(command -v asbuilt 2>/dev/null)
 if [ -z "$L" ]; then
   echo "asbuilt: not found (PATH, git config asbuilt.launcher, ~/.local/bin); install it (uv tool install asbuilt) and run asbuilt init, or commit with --no-verify." >&2
   exit 1
 fi
 "$L" hook pre-commit || exit $?
-""".format(dirs=TOOL_DIRS) + _END
+""" + _END
 PRE_COMMIT = _SHEBANG + _BODY
 
 # The texts `init` wrote when the tool was called livedocs (0.2, then 0.1), to recognise and replace.
-_EARLIER = ("""# livedocs: block the commit while a staged code change leaves a vault note unreconciled (D11/D14).
+_EARLIER = (f"""# livedocs: block the commit while a staged code change leaves a vault note unreconciled (D11/D14).
 # Versioned in .githooks/; activated per clone with `git config core.hooksPath .githooks`
 # (livedocs init does this). Skipping with --no-verify is caught by the same check in CI.
 # GUI apps (the Obsidian Git plugin, IDEs) run hooks with a minimal PATH, so after PATH this tries the
@@ -50,14 +50,14 @@ _EARLIER = ("""# livedocs: block the commit while a staged code change leaves a 
 # install directories, which also lets livedocs find drift.
 L=$(command -v livedocs 2>/dev/null)
 [ -n "$L" ] || {{ L=$(git config --get livedocs.launcher 2>/dev/null); [ -x "$L" ] || L=""; }}
-PATH="$PATH:{dirs}"; export PATH
+PATH="$PATH:{TOOL_DIRS}"; export PATH
 [ -n "$L" ] || L=$(command -v livedocs 2>/dev/null)
 if [ -z "$L" ]; then
   echo "livedocs: not found (PATH, git config livedocs.launcher, ~/.local/bin); install it (uv tool install livedocs) and run livedocs init, or commit with --no-verify." >&2
   exit 1
 fi
 exec "$L" hook pre-commit
-""".format(dirs=TOOL_DIRS), """# livedocs: block the commit while a staged code change leaves a vault note unreconciled (D11/D14).
+""", """# livedocs: block the commit while a staged code change leaves a vault note unreconciled (D11/D14).
 # Versioned in .githooks/; activated per clone with `git config core.hooksPath .githooks`
 # (livedocs init does this). Skipping with --no-verify is caught by the same check in CI.
 if ! command -v livedocs >/dev/null 2>&1; then
@@ -169,7 +169,7 @@ def _activate(repo: Path, w: Writer) -> None:
             return
     if _leads_here(hook) or listed and wrote and "pre-commit" in active:
         w.say(f"{keep}: its pre-commit hook runs asbuilt")
-    elif listed:
+    elif listed and manager:
         w.say(f"{keep}: {file} runs asbuilt, and the gate is NOT ACTIVE in this clone until you run `{manager.setup}`")
     elif not now and not active:
         w.git_config("core.hooksPath", ".githooks")
