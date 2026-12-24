@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from asbuilt import arrivals, astdiff, check as ck, cli, configkeys, coverage, drift_io, mentions as mn, stamp as stp, stamps as st, symbols as sy
+from asbuilt import arrivals, astdiff, check as ck, cli, configkeys, coverage, drift_io, mentions as mn, stamp as stp, stamps as st, symbols as sy, workflows
 from asbuilt.hooks import pre_commit
 from test_records import V, _commit, _git, _state, _sub, _verify, repo  # noqa: F401  (a fixture)
 
@@ -529,6 +529,41 @@ def test_rebind_leaves_a_word_that_other_code_had_and_has(repo):
     assert cli.main(["rebind"]) == 0 and _targets(repo) == set()
 
 
+def test_rebind_takes_back_a_word_that_0_5_0_bound(repo, capsys):
+    _note(repo, "An event has a `kind`, and `foo()` reads it.")
+    _commit(repo)
+    (repo / "src/pkg/tool.py").write_text("kind = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "past the gate")
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(stp, "came_later", lambda *a: lambda r: False)
+        assert cli.main(["rebind"]) == 0
+    assert _targets(repo) == {"src/pkg/a.py#foo", "src/pkg/tool.py"}
+    _git(repo, "commit", "-qam", "rebound by 0.5.0")
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0
+    assert _targets(repo) == {"src/pkg/a.py#foo"}
+    out = capsys.readouterr().out
+    assert "1 word in 1 note is also the name of code" in out and "is gone" not in out
+    assert st.load(repo / "docs/vault").latest("N.md").dangling == []  # the word is code's name still
+    assert cli.main(["rebind"]) == 0
+    assert "rebound 0 notes" in capsys.readouterr().out
+
+
+def test_a_later_word_in_several_files_is_listed_too(repo, capsys):
+    _note(repo, "An event has a `kind`.")
+    _commit(repo)
+    for f in ("k", "l"):
+        (repo / f"src/pkg/{f}.py").write_text("def kind():\n    return 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "past the gate")
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == set()
+    assert "1 word in 1 note is also the name of code" in capsys.readouterr().out
+    assert cli.main(["coverage"]) == 0
+    assert "N.md: `kind` → `src/pkg/k.py#kind` or `src/pkg/l.py#kind`" in capsys.readouterr().out
+
+
 def test_rebind_binds_a_word_whose_code_was_there(repo):
     """What a new rule can see and the old one couldn't: the reason to run `rebind` after an upgrade."""
     (repo / "src/pkg/tool.py").write_text("kind = 1\n")
@@ -628,7 +663,8 @@ BUMPED = WORKFLOW.replace("@v4", "@v5").replace("36300bab3f61b84e19f32b6bd26b789
     ("has V4 of checkout", BUMPED, True),
     ("pins setup-uv,\nat an old release", BUMPED, True),
     ("runs setup-uv first", BUMPED, False),
-    ("does a checkout for each release", BUMPED, False),  # not the action
+    ("does a checkout for each release", BUMPED, True),  # it may mean the action
+    ("does a checkout, then lints", BUMPED, False),
     ("uses `checkout` at its latest", BUMPED, True),
     ("runs pytest", BUMPED.replace("@v5", "@main"), True),
     ("runs pytest", BUMPED.replace("@v5", "@" + "b" * 40), True),
@@ -653,9 +689,60 @@ def test_other_versions_of_the_same_actions_ask_only_a_note_that_says_the_versio
         assert cli.main(["check", "N.md"]) == 1 and "ci.yml#" not in capsys.readouterr().out
     else:
         out = capsys.readouterr().out
-        assert "can't make the note wrong" in out and "only in such ways: N.md" in out
+        assert "1 of the changed need nobody" in out and "don't speak of versions: N.md" in out and "actions/checkout v4 → v5" in out
         assert cli.main(["ack"]) == 0
         assert _state(repo, "N.md").state == ck.FRESH
+
+
+PINNED = WORKFLOW.replace("actions/checkout@v4", "actions/checkout@" + "c" * 40)
+
+
+@pytest.mark.parametrize("asks, text", [
+    # Found in review: each of these passed, or could have.
+    (True, "Do not upgrade the actions in `ci.yml`: the runner is too old."),
+    (True, "All actions are pinned to the major that supports Node 16."),
+    (True, "The actions are deliberately one major behind."),
+    (True, "Every action in `ci.yml` is held at its 2023 release."),
+    (True, "It never uses version 5 actions."),
+    (True, "Each action matters. Don't upgrade them."),
+    (True, "## The actions\n\nThe newest need a newer runner."),
+    (True, "The actions stay at old versions:\n\n- one\n- two"),
+    (True, "## actions/checkout\n\nStays on 4, because 5 needs a newer runner."),
+    (True, "## actions/checkout\n\n```yaml\n# a comment\n```\n\nStays on 4."),
+    (True, "## `actions/checkout`\n\n### Why\n\n- one\n- pinned to this major"),
+    (True, "- `actions/checkout`\n  - pinned at 4"),
+    (True, "- `actions/checkout`\n\n  Pinned, for the runner."),
+    (True, "These stay on 4:\n\n- checkout\n- cache"),
+    (True, "| action | version |\n|---|---|\n| checkout | 4 |"),
+    (True, "| step | uses |\n|---|---|\n| first | checkout 4 |"),
+    (True, "The checkout step uses version 4."),
+    (True, "We are on version 4 of checkout."),
+    (True, "Uses checkout 4.x."),
+    (True, "Uses `checkout@v4`."),
+    (True, "Is on V4 (**v4**)."),
+    (False, "Every action is pinned to a commit, with its version in a comment."),  # as it still is
+    (False, "Opens grouped pull requests for packages and actions; TypeScript 7 is held back."),
+    (False, "GitHub Actions deploys the latest version."),
+    (False, "Actions' own credential opens the pull request, so GitHub holds its checks."),
+    (False, "## actions/checkout\n\nFirst.\n\n## Python\n\nVersion 3.4 at least."),
+    (False, "- `actions/checkout` comes first\n- the tool is pinned"),
+    (False, "- checkout, then:\n  - lint\n- Python 4 is not out"),
+])
+def test_a_note_that_speaks_of_versions_is_asked_about_them(asks, text):
+    said = workflows.only_versions(".github/workflows/ci.yml", WORKFLOW, BUMPED, f"---\nupdated: 2026-12-23\ntags: [actions]\n---\n# CI\n\n{text}\n")
+    assert (said is None) == asks
+
+
+@pytest.mark.parametrize("asks, text", [
+    (True, "Uses `actions/checkout@v4`."), (True, "Checks out with v2."), (True, "Has checkout 3."), (False, "Runs pytest on 3 runners.")])
+def test_a_commit_without_its_version_could_be_any(asks, text):
+    said = workflows.only_versions(".github/workflows/ci.yml", PINNED, PINNED.replace("c" * 40, "d" * 40), text)
+    assert (said is None) == asks
+
+
+def test_a_tag_that_moved_says_the_commits():
+    a, b = (WORKFLOW.replace("36300bab3f61b84e19f32b6bd26b7897f3c7e951", x * 40) for x in "ab")
+    assert workflows.only_versions(".github/workflows/ci.yml", a, b, "") == "astral-sh/setup-uv v10.4.2 (aaaaaaa) → v10.4.2 (bbbbbbb)"
 
 
 @pytest.mark.parametrize("was, now, mention", [

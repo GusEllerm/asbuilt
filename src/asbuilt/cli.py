@@ -427,11 +427,11 @@ def cmd_verify(args: argparse.Namespace) -> int:
         counts = Counter(r.state for r in reports)
         print(f"asbuilt verify: {len(reports)} stamped note{'s' if len(reports) != 1 else ''}" + (" — " if counts else "") +
               ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) +
-              (f" ({len(benign)} of the changed only in ways that can't make the note wrong)" if benign else ""))
+              (f" ({len(benign)} of the changed need nobody)" if benign else ""))
         for line in af.summary_lines(bad):
             print("  " + line)
-        if benign:
-            print(f"  only in such ways: {', '.join(r.note for r in benign[:12])}" + (f" and {len(benign) - 12} more" if len(benign) > 12 else ""))
+        for line in ck.let_through(benign):
+            print("  no need to look, because " + line)
         if skipped := af.unparsed(reports):
             print("  " + skipped)
         texts = af.uncovered(args.repo, args.vault, reports)

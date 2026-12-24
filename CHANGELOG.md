@@ -10,11 +10,13 @@ Fixes from moving eleven projects off livedocs.
 **Fewer needless questions**
 
 - A workflow that only uses other versions of the same actions no longer asks about the notes that name it, so a
-  Dependabot pull request that updates actions passes `asbuilt verify`. A note that says something about those versions
-  ("stay below v5", "setup-uv is pinned") is still asked about. The job needs `fetch-depth: 0`, as in the guide.
+  Dependabot pull request that updates actions passes `asbuilt verify`. It still asks about a note that speaks of those
+  versions ("stay below v5", "setup-uv is pinned") or that binds the whole file as `ci.yml#*`, and it says which versions it
+  let through. The job needs `fetch-depth: 0`, as in the guide.
 - `rebind` leaves a plain word (`kind`, `check`) alone if it became the name of some code only after the note was written.
-  0.5.0 bound such words to unrelated code. `asbuilt coverage` lists them, with what to write if the note means that code,
-  and editing the note binds them, as before.
+  0.5.0 bound such words to unrelated code, and moved some that were bound rightly. **If you ran `rebind` with 0.5.0, run it
+  again:** it takes those back. `asbuilt coverage` lists the words, with what to write if the note means that code, and
+  editing the note binds them, as before.
 
 **Reasons that are right**
 
@@ -26,7 +28,6 @@ Fixes from moving eleven projects off livedocs.
   left out looked gone.
 - The instructions `init` writes to `AGENTS.md` said that a path to any module binds the whole file. A path to a Python file
   binds nothing by itself. Run `asbuilt init` once to correct them; it works on files with Windows line endings too.
-
 - `rebind --by` is recorded, and `rebind` keeps the reason of an ack that isn't committed yet. Both were lost.
 
 **Moving from livedocs**

@@ -64,6 +64,7 @@ def take_cache(root: str | Path) -> None:
             while to.exists():  # a log goes beside the one in use: another process may be writing to that
                 n += 1
                 to = (new / f.relative_to(old)).with_suffix(f".before-{n}.jsonl")
+            cache(root)
             to.parent.mkdir(parents=True, exist_ok=True)
             f.rename(to)
         for d in sorted((p for p in old.rglob("*") if p.is_dir()), reverse=True):

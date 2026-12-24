@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import astdiff, config, configkeys, drift_io, gitx, mentions as mn, stamps as st, ts
+from . import astdiff, config, configkeys, drift_io, gitx, mentions as mn, stamps as st, ts, workflows
 
 FRESH, CHANGED, BROKEN, UNKNOWN, SNAPSHOT = "fresh", "changed", "broken", "unknown", "snapshot"
 EDITED = "edited-since-stamp"  # UNKNOWN: the note's text is not what its stamp vouched for
@@ -389,75 +389,11 @@ def expired(r) -> bool:
 ACTION_VERSIONS = "action-versions"  # a GitHub workflow uses other versions of the same actions, and is otherwise the same
 MECHANICAL_KINDS = frozenset({astdiff.UNCHANGED, astdiff.COMMENT_ONLY, "moved", ACTION_VERSIONS})
 
-_WORKFLOW = re.compile(r"(.*/)?(\.github/workflows/[^/]+|action)\.ya?ml")
-_VERSION, _SHA = r"[vV]?\d+(?:\.\d+)*(?:[-+][\w.]+)?", r"[0-9a-f]{40}"
-# `- uses: actions/checkout@v4`, or pinned: `uses: actions/checkout@3d3c42e…  # v7.0.1`
-_USES = re.compile(rf"""(\s*(?:-\s+)?uses:\s*["']?)([\w.-]+/[\w./-]+)@(?:({_SHA})|({_VERSION}))(["']?)(?:\s+#\s*({_VERSION}))?\s*""")
-_ABOUT_VERSIONS = re.compile(r"\b(versions?|majors?|releases?|upgrad\w*|updat\w*|bump\w*|pin(s|ned|ning)?|tags?|latest|newer|older|newest)\b", re.I)
-
-
-def _in_block_text(lines: list[str], i: int) -> bool:
-    """Whether line `i` is part of a `run: |` block: there it is a script's text, not a step."""
-    indent = lambda l: len(l) - len(l.lstrip())  # noqa: E731
-    at = indent(lines[i])
-    for l in reversed(lines[:i]):
-        if l.strip() and indent(l) < at:
-            at = indent(l)
-            if re.search(r"(^|[\s:-])[|>][+-]?\d*[+-]?\s*(#.*)?$", l):
-                return True
-    return False
-
-
-_PARAGRAPH = re.compile(r"\n\s*\n|\n(?=\s*(?:[-*+]|\d+[.)])\s|\s*[#|])")
-
-
-def _says_version(text: str, action: str, versions: list[str]) -> bool:
-    """Whether a note says something that a change between these versions of `action` could make wrong: one of them, `v5`
-    or `v5.1` where one is v5 ("stay below v5"), a commit, or, in a paragraph that names the action, a number that starts
-    like one of them or any word about versions."""
-    owner, name = action.split("/")[:2]
-    # `cache` and `checkout` are words as well.
-    named = rf"(?<![\w-]){re.escape(name)}(?![\w-])" if "-" in name else rf"{re.escape(owner)}/{re.escape(name)}\b|`{re.escape(name)}`|\b{re.escape(name)}(@| action\b)"
-    about = "\n".join(p for p in _PARAGRAPH.split(text) if re.search(named, p, re.I))
-    if _ABOUT_VERSIONS.search(about):
-        return True
-    end = r"(?:[-+][\w.]+)?(?!\w|\.\d)"
-    for v in versions:
-        if re.fullmatch(_SHA, v):
-            if v[:7] in text.lower():
-                return True
-            continue
-        bare = v.lstrip("vV")
-        major = re.match(r"\d+", bare)[0]
-        if re.search(rf"(?<![\w.])v{major}(?:\.\d+)*{end}", text, re.I) or re.search(rf"(?<![\w.]){major}(?:\.\d+)*{end}", about) \
-                or "." in bare and re.search(rf"(?<![\w.]){re.escape(bare)}{end}", text):
-            return True
-    return False
-
-
-def _action_versions(path: str, was: str, now: str, text: str) -> str | None:
-    """What changed, if it is only which versions of the same actions a workflow uses. That can't have made a note
-    about the workflow wrong, unless the note is about versions. A commit stays a commit, and a version a version:
-    `@main` is something else, and so is another repository's workflow (`uses: org/repo/.github/workflows/x.yml@v1`)."""
-    a, b = was.splitlines(), now.splitlines()
-    if not _WORKFLOW.fullmatch(path) or len(a) != len(b):
-        return None
-    out = []
-    for i, (x, y) in enumerate(zip(a, b)):
-        if x == y:
-            continue
-        old, new = _USES.fullmatch(x), _USES.fullmatch(y)
-        if not old or not new or old.group(1, 2, 5) != new.group(1, 2, 5) or bool(old[3]) != bool(new[3]) or bool(old[6]) != bool(new[6]) \
-                or _WORKFLOW.fullmatch(old[2]) or _in_block_text(a, i) or _says_version(text, old[2], [*filter(None, old.group(3, 4, 6) + new.group(3, 4, 6))]):
-            return None
-        out.append(f"{old[2]} {old[6] or old[4] or old[3][:12]} → {new[6] or new[4] or new[3][:12]}")
-    return ", ".join(dict.fromkeys(out)) or None
-
 
 def _file_finding(target, path, was_src, now_src, lines, base, text=None) -> Finding:
     """A whole-file anchor's finding: comment/format-only across the whole TS module is benign, and so are other
     versions of the actions in a workflow, going by the note's `text`."""
-    if text is not None and was_src is not None and now_src is not None and (versions := _action_versions(path, was_src, now_src, text)):
+    if text is not None and was_src is not None and now_src is not None and (versions := workflows.only_versions(path, was_src, now_src, text)):
         return Finding(target, path, "", ACTION_VERSIONS, None, None, lines, base, f"only the versions of actions: {versions}")
     if ts.is_ts(path) and was_src is not None and now_src is not None:
         a, b = ts.file_hash(path, was_src), ts.file_hash(path, now_src)
@@ -492,7 +428,18 @@ def mechanically_benign(r: Report) -> bool:
 
 
 def mechanical_reason(r: Report) -> str:
-    return "mechanical: " + ", ".join(sorted({f.kind for f in r.findings}))
+    return "mechanical: " + ", ".join(sorted({f.detail if f.kind == ACTION_VERSIONS else f.kind for f in r.findings}))
+
+
+def let_through(rs: list[Report]) -> list[str]:
+    """Why each of these reports, all mechanically benign, needs nobody: a line for each reason, with the notes."""
+    versions = {r.note: "; ".join(dict.fromkeys(f.detail.split(": ", 1)[1] for f in r.findings if f.kind == ACTION_VERSIONS)) for r in rs}
+    same = [n for n, v in versions.items() if not v]
+    out = [f"nothing they say changed: {', '.join(same)}"] if same else []
+    for v in dict.fromkeys(filter(None, versions.values())):
+        out.append(f"only the versions of a workflow's actions changed ({v}), and they don't speak of versions: "
+                   + ", ".join(n for n, w in versions.items() if w == v))
+    return out
 
 
 def _worse(a: str, b: str) -> str:
@@ -528,7 +475,7 @@ def _findings_for(repo: Path, doc: str, target: str, binding: st.Binding, text: 
     git_repo = git_repo or repo
     path = target.split("#", 1)[0]
     base, was_src = _stamped_source(git_repo, doc, target, binding)
-    if now_src is None and _WORKFLOW.fullmatch(path) and (repo / path).is_file():
+    if now_src is None and workflows.FILE.fullmatch(path) and (repo / path).is_file():
         now_src = (repo / path).read_text(encoding="utf-8", errors="replace")
     lines = _note_lines(text, stamp.mentions.get(target, []))
     # `ci.yml#*` asks for every change: no version is a harmless one there.

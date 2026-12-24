@@ -24,7 +24,7 @@ class NoteCoverage:
     bindings: int
     ambiguous: list[str] = field(default_factory=list)  # names in several files, so not anchored: what to write instead
     waiting: list[str] = field(default_factory=list)  # names that would bind now, but the note's stamp doesn't have
-    later: dict[str, str] = field(default_factory=dict)  # words that `rebind` leaves, since the code was written after the note → what to write for that code
+    later: dict[str, list[str]] = field(default_factory=dict)  # words that `rebind` leaves, since the code came after the note → what to write for that code
     untracked: dict[str, list[str]] = field(default_factory=dict)  # mention → files git doesn't track yet that resolve it
 
     @property
@@ -63,9 +63,10 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
         anchored = sum(1 for m in ms if m.raw in (before if stamped else would))
         unresolved = [r for r in res if r.status == sy.UNRESOLVED]
         waiting, left = would - before.keys() if stamped else set(), {}
-        if waiting and (words := [r for r in res if r.mention.raw in waiting and not stp._names_code(r.mention)]):
+        if stamped:
             later = stp.came_later(Path(git_repo or repo), f"{vault_rel}/{note}")
-            left = {r.mention.raw: f"{r.candidates[0].path}#{r.candidates[0].qualname}" for r in words if later(r)}
+            left = {r.mention.raw: sorted({f"{c.path}#{c.qualname}" for c in r.candidates}) for r in res if r.mention.raw not in before
+                    and not stp._names_code(r.mention) and stp.bindable(r, mode=mode, idx=idx, vault_rel=vault_rel) and later(r)}
         dangling = sorted({r.mention.raw for r in unresolved if stp._code_like(r.mention)})
         pending: dict[str, list[str]] = {}
         if idx_u is not None and unresolved:
@@ -116,7 +117,7 @@ def report(rows: list[NoteCoverage], as_json: bool = False) -> str:
     if later:
         lines.append(f"\n{len(later)} word(s) that are also the name of code written after the note, so nothing binds them. Where the note means "
                      "that code, write:")
-        lines += [f"  {n}: `{m}` → `{w}`" for n, m, w in later[:40]]
+        lines += [f"  {n}: `{m}` → " + " or ".join(f"`{x}`" for x in w[:3]) + (f" or {len(w) - 3} more" if len(w) > 3 else "") for n, m, w in later[:40]]
         if len(later) > 40:
             lines.append(f"  … {len(later) - 40} more")
     pending = {(r.note, m): fs for r in rows for m, fs in r.untracked.items()}

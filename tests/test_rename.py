@@ -412,6 +412,7 @@ def test_the_cache_follows_a_move_that_arrived_by_a_merge(old_repo, monkeypatch,
     assert "left asbuilt's cache out of this commit (vault/.livedocs/cache/precommit.jsonl)" in out and "nothing else is staged" in out
     assert _git(old_repo, "status", "--porcelain") == ""
     assert log(".asbuilt").read_text().startswith("3\n") and not (old_repo / "vault/.livedocs").exists()
+    assert (old_repo / "vault/.asbuilt/cache/.gitignore").read_text() == "*\n"  # also for a branch that has no rule for it
     assert (old_repo / "vault/.asbuilt/cache/precommit.before-1.jsonl").read_text() == "2\n"  # another process may write to the live one
 
 

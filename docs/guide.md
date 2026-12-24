@@ -144,8 +144,9 @@ edit code ──► git commit
 ```
 
 **What can't matter** goes through without a question: comments and formatting, code that moved unchanged, changes to
-parts of a class or file that the note doesn't name, and other versions of the same actions in a GitHub workflow, unless the
-note says something about the versions of those actions. The commit records that it was let through.
+parts of a class or file that the note doesn't name, and other versions of the same actions in a GitHub workflow. `asbuilt`
+says what it let through. It does ask about action versions if the note speaks of them, or names the whole file as
+`` `ci.yml#*` ``.
 
 **`asbuilt ack`** takes any number of notes, with a reason for each group:
 
@@ -303,8 +304,8 @@ git add -A && git commit
 ```
 
 `rebind` leaves alone a note whose code changed since somebody last checked it, and lists it. It also leaves a plain word,
-such as `status`, that became the name of some code only after the note was written: `asbuilt coverage` lists those, with
-what to write if the note does mean that code. What each version changed is in the
+such as `status`, that became the name of some code only after the note was written, and takes it back if 0.5.0 bound it:
+`asbuilt coverage` lists those, with what to write if the note does mean that code. What each version changed is in the
 [changelog](https://github.com/GusEllerm/asbuilt/blob/main/CHANGELOG.md).
 
 ### Coming from livedocs

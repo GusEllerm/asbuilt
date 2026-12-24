@@ -87,6 +87,11 @@ def binds(r: sy.Resolution, c: sy.Symbol, file_anchors: bool = False, *, mode=PA
     return False
 
 
+def bindable(r: sy.Resolution, file_anchors: bool = False, **kw) -> bool:
+    """Whether one of the candidates would bind if the mention meant it alone. `kw` as in `binds`."""
+    return any(binds(sy.Resolution(r.mention, sy.RESOLVED, (c,), r.rule), c, file_anchors, **kw) for c in r.candidates)
+
+
 def _hashable(path: str) -> bool:
     return sy.is_code(path) or configkeys.keyed(path)
 
@@ -337,6 +342,7 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     unresolved: dict[str, mn.Mention] = {}
     was_text = None if ack or rules or previous is None else gitx.blob_at(git_repo, "HEAD", doc)
     later = came_later(git_repo, doc)
+    could_bind = lambda r: bindable(r, file_anchors, mode=mode, idx=idx, vault_rel=vault_rel)  # noqa: E731
     for r in sy.resolve_note(doc, text, idx, ms, before, keep=sys.maxsize if ack else 0 if rules else 1, was_text=was_text):
         raw = r.mention.raw
         if r.status == sy.UNRESOLVED:
@@ -347,13 +353,11 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
                 unresolved[raw] = r.mention
             elif raw in previous.ambiguous and r.status == sy.AMBIGUOUS:
                 out.ambiguous.append(r)
-        elif rules and previous is not None and raw not in before and not _names_code(r.mention) and raw not in awaited and later(r):
-            unresolved[raw] = r.mention
-            if r.status != sy.AMBIGUOUS and any(binds(r, c, file_anchors, mode=mode, idx=idx, vault_rel=vault_rel) for c in r.candidates):
-                out.left.append(raw)
+        elif rules and previous is not None and not _names_code(r.mention) and raw not in awaited and could_bind(r) and later(r):
+            unresolved[raw] = r.mention  # one that is bound, too: `rebind` in 0.5.0 did that
+            out.left.append(raw)
         elif r.status == sy.AMBIGUOUS:
-            if any(binds(sy.Resolution(r.mention, sy.RESOLVED, (c,), r.rule), c, file_anchors, mode=mode, idx=idx, vault_rel=vault_rel)
-                   for c in r.candidates):
+            if could_bind(r):
                 out.ambiguous.append(r)
         else:
             for c in r.candidates:
@@ -374,8 +378,8 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
             out.carried[t] = b
     bound = out.bound
     out.unresolved = sorted(unresolved.keys() - bound)
-    out.dangling = _dangling(ms, set(out.unresolved), previous)
-    told = {r.mention.raw for r in out.ambiguous}
+    out.dangling = _dangling(ms, set(out.unresolved) - {*out.left}, previous)
+    told = {r.mention.raw for r in out.ambiguous} | {*out.left}
     first = {m.raw: m.line for m in reversed(ms)}
     out.lost = [(raw, first[raw], _why_lost(repo, raw, before[raw], idx, mode)) for raw in sorted(before) if raw in first and raw not in bound | told]
     return out

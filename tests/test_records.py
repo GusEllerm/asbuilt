@@ -81,6 +81,23 @@ def test_a_commit_that_touches_nothing_bound_ignores_unstaged_records(repo):
     _commit(repo, "other.txt")
 
 
+def test_the_gate_starts_no_process_for_each_file(repo, monkeypatch):
+    """Found in review: a commit of 3,000 files took half a minute."""
+    from asbuilt import gitx
+    for i in range(60):
+        (repo / f"img{i}.txt").write_text("x")
+    _git(repo, "add", "-A")
+    runs, real = [], subprocess.run
+    monkeypatch.setattr(gitx.subprocess, "run", lambda *a, **kw: runs.append(a) or real(*a, **kw))
+    assert pre_commit.main() == 0 and len(runs) < 20
+
+
+def test_a_file_that_is_missing_reads_as_missing_whatever_its_name(repo):
+    from asbuilt import gitx
+    assert gitx.blob_at(repo, "HEAD", "docs/[v]ault/none.md") is None and gitx.blob_bytes(repo, "HEAD", "docs/[v]ault/none.md") is None
+    assert gitx.blob_at(repo, "HEAD", "docs") is None and gitx.blob_at(repo, "", "docs/vault/A.md").startswith("# A")
+
+
 def test_parallel_acks_all_count(repo):
     notes = [f"N{i}.md" for i in range(6)]
     for n in notes:
