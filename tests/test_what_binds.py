@@ -1548,24 +1548,40 @@ def test_nor_to_a_namesake_that_the_note_names_too(repo, path, code, text, gone,
     # the class only has another name, and the note was asked about that
     ("src/pkg/s.py", "class Session:\n    field_a: int = 1\n    field_b: int = 2\n", ("Session", "LoginSession"), "`field_a`, `field_b`", []),
     ("src/s.tsx", "export class Session { fieldAaaa = 1; load() {} }\n", ("Session", "LoginSession"), "`fieldAaaa`, `load()`", []),
-    # a method is a function now: named with the one thing it was
+    # a method is a function now. The stamp has both methods, and nothing says which of them was meant here
     ("src/pkg/s.py", "class C:\n    def load(self):\n        return 1\n\n    def loader_run(self):\n        return 2\n",
      ("class C:\n    def load(self):\n        return 1\n", "def load():\n    return 1\n\n\nclass C:\n"), "`load()`, `loader_run()`",
+     ["`load()` (line 3) means `load` in src/pkg/s.py from here on; it was bound to another name there."]),
+    # alone in its file, it is named
+    ("src/pkg/s.py", "class C:\n    def load(self):\n        return 1\n\n    x = 2\n",
+     ("class C:\n    def load(self):\n        return 1\n", "def load():\n    return 1\n\n\nclass C:\n"), "`load()`",
      ["`load()` (line 3) means `load` in src/pkg/s.py from here on; it was bound to `C.load`."]),
-    # a default export with another name, beside a key that is gone
+    ("src/Header.tsx", "export default function Inner() { return 1; }\n", ("Inner", "Header"), "`Header`",
+     ["`Header` (line 3) means `Header` in src/Header.tsx from here on; it was bound to `Inner`."]),
+    # beside a key that is gone, its own name, a namesake, another spelling, its full name
     ("src/Header.tsx", "export default function Inner() { return 1; }\nexport const settings = { status: 1, size: 2 };\n",
      ("function Inner() { return 1; }\nexport const settings = { status: 1,", "function Header() { return 1; }\nexport const settings = {"),
      "`Header`, `settings.status`",
-     ["`Header` (line 3) means `Header` in src/Header.tsx from here on; it was bound to `Inner`."]),
-    # the note also names what it was by its own name, and something else that is still there
+     ["`Header` (line 3) means `Header` in src/Header.tsx from here on; it was bound to another name there."]),
     ("src/Header.tsx", "export default function Inner() { return 1; }\nexport const settings = { status: 1, size: 2 };\n",
      ("Inner", "Main"), "`Header` is `Inner`; `settings.size`",
-     ["`Header` (line 3) means `Main` in src/Header.tsx from here on; it was bound to `Inner`."]),
-    # the note names a namesake in full
+     ["`Header` (line 3) means `Main` in src/Header.tsx from here on; it was bound to another name there."]),
     ("src/c.mjs", "export class Cache { load() { return 1; } }\nexport const opts = { load: 1 };\n",
      ("export class Cache { load() { return 1; } }", "export function load() { return 1; }"), "`load()` reads `opts.load`",
-     ["`load()` (line 3) means `load` in src/c.mjs from here on; it was bound to `Cache.load`."]),
-], ids=["a class", "a class in tsx", "a method", "a default export", "a default export that the note names", "a namesake"])
+     ["`load()` (line 3) means `load` in src/c.mjs from here on; it was bound to another name there."]),
+    ("src/c.mjs", "export default function main() { return 0; }\nexport class Cache { load() { return 1; } }\n",
+     ("export class Cache { load() { return 1; } }", "export function load() { return 1; }"), "`load()` in `src/c.mjs`; `load` is quick",
+     [f"`{w}` (line 3) means `load` in src/c.mjs from here on; it was bound to another name there, or to the whole file." for w in ("load", "load()")]),
+    ("src/c.mjs", "export default function main() { return 0; }\nexport class Cache { load() { return 1; } }\n",
+     ("export class Cache { load() { return 1; } }", "export function load() { return 1; }"), "`load()` in `src/c.mjs` is `Cache.load`",
+     ["`load()` (line 3) means `load` in src/c.mjs from here on; it was bound to another name there, or to the whole file."]),
+    # the file's own name meant its default export, and only looks like the field of a class with another name
+    ("src/resetForm.tsx", "export interface Props { resetForm: number }\nexport default function doIt() { return 1; }\n",
+     ("export interface Props { resetForm: number }\nexport default", "export interface FormProps { resetForm: number }\nexport"),
+     "`resetForm` takes `Props.resetForm`",
+     ["`resetForm` (line 3) means `FormProps.resetForm` in src/resetForm.tsx from here on; it was bound to another name there."]),
+], ids=["a class", "a class in tsx", "a method", "a method alone", "a default export alone", "a default export", "a default export that the note names",
+        "a namesake", "two spellings", "its full name too", "the name of the file"])
 def test_what_is_said_of_a_name_that_means_other_code_in_its_file(repo, path, code, new, text, says, capsys):
     (repo / path).write_text(code)
     _note(repo, text + ".")
@@ -1612,17 +1628,6 @@ def test_coverage_does_not_call_a_bound_name_dangling(repo, capsys):
     assert cli.main(["coverage", "--json"]) == 0
     note = next(n for n in json.loads(capsys.readouterr().out) if n["note"] == "Looks.md")
     assert note["dangling"] == ["page_title"]
-
-
-def test_what_it_was_bound_to_leaves_out_what_the_note_no_longer_names(repo, capsys):
-    (repo / "src/Header.tsx").write_text("export default function Inner() { return 1; }\nexport const settings = { status: 1 };\n")
-    _note(repo, "`Header`, `settings.status`; `foo()`.")
-    _commit(repo)
-    _sub(repo, "src/Header.tsx", "Inner", "Main")
-    _note(repo, "`Header`; `foo()`.")
-    capsys.readouterr()
-    _commit(repo)
-    assert "`Header` (line 3) means `Main` in src/Header.tsx from here on; it was bound to `Inner`." in capsys.readouterr().out
 
 
 SERVER = "export const port = 1;\nexport function start() {\n  function server() { return 5; }\n  return server();\n}\n"
@@ -1690,4 +1695,4 @@ def test_a_renamed_default_export_does_not_pass_its_tie_to_a_field_that_the_note
     capsys.readouterr()
     assert cli.main(["ack", "N.md", "-m", "fine"]) == 0
     out = capsys.readouterr().out
-    assert "`reset` (line 3) means `clear` in src/reset.tsx from here on; it was bound to `doReset`." in out
+    assert "`reset` (line 3) means `clear` in src/reset.tsx from here on; it was bound to another name there." in out

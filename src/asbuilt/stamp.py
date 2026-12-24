@@ -559,18 +559,20 @@ def _turned_inside(was: dict[str, dict[str, set[str]]], means: dict[tuple[str, s
     last = lambda name: name.rsplit(".", 1)[-1]  # noqa: E731
     of_class = lambda f, q: "." in q and not idx.at(f, q.rsplit(".", 1)[0])  # noqa: E731
     said = lambda names: ", ".join(f"`{q}`" if q else "the whole file" for q in sorted(names))  # noqa: E731
-    words = {raw: m.symbol or m.text for raw in was for m in mn.mentions(f"`{raw}`") if m.symbol or m.kind != mn.PATH}
     out = []
     for (raw, f), now in sorted(means.items()):
         old = was.get(raw, {}).get(f, set())
         if not old or old & now:
             continue
-        # What other mentions spell out in the file may be among them. If that leaves nothing, it was one of those that are gone.
-        own = {q for q in old if q and not any(("." + q).endswith("." + w) for other, w in words.items() if other != raw)}
-        own = {q for q in own if last(q) == last(first[raw].text)} or own or {q for q in old if q and not idx.at(f, q)} or old
-        if not (all(of_class(f, q) for q in own) and all("." in q for q in now)):
-            fit = len(own) == 1 or all(last(q) == last(first[raw].text) for q in own)
-            out.append((raw, first[raw].line, said(own) if fit else "other code there", f"{said(now)} in {f}" if now != {""} else f"`{f}` as a whole"))
+        named = {q for q in old if last(q) == last(first[raw].text)} or old
+        if first[raw].text == f.rsplit("/", 1)[-1].split(".", 1)[0]:  # the file's own name can have meant its default export
+            named |= {q for q in old if "." not in q}
+        if all(of_class(f, q) for q in named) and all("." in q for q in now):
+            continue
+        # A stamp may hold all that the note names in a file together. Which of several things this name meant, nothing says.
+        several = "another name there" + (", or to the whole file" if "" in old else "")
+        out.append((raw, first[raw].line, said(old) if len(old) == 1 else several,
+                    f"{said(now)} in {f}" if now != {""} else f"`{f}` as a whole"))
     return out
 
 
