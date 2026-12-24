@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from asbuilt import brief as br, check as ck, cli, install, scaffold, stamp as stp, stamps as st
+from asbuilt import brief as br, checker as ck, cli, install, scaffold, stamp as stp, stamps as st
 from _helpers import BLOCK_0_2, V, _ack, _commit, _git, _state, _sub, _verify, clone, template
 
 

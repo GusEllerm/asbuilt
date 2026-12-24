@@ -64,19 +64,19 @@ def _stamp_all(args: argparse.Namespace) -> int:
 
 
 def cmd_ack(args: argparse.Namespace) -> int:
-    from . import ack, affected as af, drift_io, gitx, stamp as stp, stamps as st
+    from . import ack, audit as au, drift_io, gitx, stamp as stp, stamps as st
     try:
         return ack.run(Path(args.repo), args.vault, ack.groups(args.steps or []), by=args.by)
-    except (ack.AckError, stp.StampError, st.Busy, af.CannotVerify, drift_io.DriftError, gitx.GitError) as e:
+    except (ack.AckError, stp.StampError, st.Busy, au.CannotVerify, drift_io.DriftError, gitx.GitError) as e:
         print(f"asbuilt ack: {e}", file=sys.stderr)
         return 2
 
 
 def cmd_rebind(args: argparse.Namespace) -> int:
-    from . import affected as af, stamp as stp, stamps as st, __version__
+    from . import audit as au, stamp as stp, stamps as st, __version__
     try:
-        r = stp.rebind(Path(args.repo), args.vault, reason=args.reason or f"rebind: asbuilt {__version__} binding rules", by=args.by)
-    except (stp.StampError, af.CannotVerify, st.Busy) as e:
+        r = au.rebind(Path(args.repo), args.vault, reason=args.reason or f"rebind: asbuilt {__version__} binding rules", by=args.by)
+    except (stp.StampError, au.CannotVerify, st.Busy) as e:
         print(f"asbuilt rebind: {e}", file=sys.stderr)
         return 2
     print(f"rebound {len(r.done)} note{'' if len(r.done) == 1 else 's'}; {r.unchanged} already bind what they should"
@@ -140,7 +140,7 @@ def cmd_signatures(args: argparse.Namespace) -> int:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    from . import check as ck, gitx, render, staged, stamp as stp
+    from . import checker as ck, gitx, render, staged, stamp as stp
     try:
         args.note = stp.find_note(args.repo, args.vault, args.note)
     except stp.StampError as e:
@@ -304,70 +304,67 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def cmd_affected(args: argparse.Namespace) -> int:
-    from . import affected as af
-    reports = af.affected(Path(args.repo), args.vault, cached=args.cached)
+    from . import audit as au
+    reports = au.affected(Path(args.repo), args.vault, cached=args.cached)
     if args.json:
         print(json.dumps([r.to_dict() for r in reports], indent=1))
     else:
-        lines = af.summary_lines(reports)
+        lines = au.summary_lines(reports)
         print("\n".join(lines) if lines else "no affected notes")
     return 0
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
-    from . import affected as af, arrivals, check as ck, stamp as stp
+    from . import arrivals, audit as au, checker as ck, stamp as stp
+    from .workspace import RecordStore
     try:
-        reports = af.verify(Path(args.repo), args.vault)
-    except af.CannotVerify as e:
+        audit = au.audit_vault(RecordStore.at(args.repo, args.vault), include_arrivals=True, include_unchecked=True)
+    except au.CannotVerify as e:
         print(f"asbuilt verify: nothing was checked: {e}", file=sys.stderr)
         return 2
+    # A check that could not run must not pass (drift missing in CI read as success until 0.2.3), nor print what looks like a result.
+    if audit.failed:
+        print(f"asbuilt verify: nothing was checked ({audit.failed})", file=sys.stderr)
+        return 2
+    reports, late, never = audit.reports, audit.arrivals, audit.unchecked
     # The gate's rule: a change that can't have made the note wrong (comments, a move) is acked by the
     # next commit that touches the code, and is no reason for CI to fail.
-    benign = [r for r in reports if ck.mechanically_benign(r)]
-    bad = [r for r in reports if r.state in (ck.CHANGED, ck.BROKEN) and r not in benign]
+    benign, bad, texts = audit.benign, audit.actionable, audit.uncovered
     if args.json:
-        late = af.unbound(Path(args.repo), args.vault, reports)
-        unstamped = [ck.Report(n, ck.UNKNOWN, ["never-stamped"]) for n in stp.unchecked(args.repo, args.vault)]
+        unstamped = [ck.Report(n, ck.UNKNOWN, ["never-stamped"]) for n in never]
         print(json.dumps([r.to_dict() | {"waiting": late.get(r.note, [])} for r in [*reports, *unstamped]], indent=1))
-    else:
-        counts = Counter(r.state for r in reports)
-        print(f"asbuilt verify: {len(reports)} stamped note{'s' if len(reports) != 1 else ''}" + (" — " if counts else "") +
-              ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) +
-              (f" ({len(benign)} of the changed need nobody)" if benign else ""))
-        for line in af.summary_lines(bad):
-            print("  " + line)
-        for line in ck.let_through(benign):
-            print("  no need to look, because " + line)
-        if skipped := af.unparsed(reports):
-            print("  " + skipped)
-        texts = af.uncovered(args.repo, args.vault, reports)
-        late = af.unbound(Path(args.repo), args.vault, reports)
-        for line in af.unknown([r for r in reports if r.note not in texts and r.note not in late]):
-            print("  " + line)
-        if texts:
-            print(f"  no stamp is about what {len(texts)} note{'s say' if len(texts) > 1 else ' says'} now, because a merge put the text together or it "
-                  f"was committed past the gate. `asbuilt ack` stamps {'them' if len(texts) > 1 else 'it'}: {', '.join(texts)}")
-        if late:
-            print(f"  not checked yet: code that {len(late)} note{'s' if len(late) > 1 else ''} already named is here now, as after a merge. "
-                  "`asbuilt ack` binds it: " + arrivals.line(late))
-        if never := stp.unchecked(args.repo, args.vault):
-            print(f"  {stp.never_stamped(never)}: {', '.join(never[:12])}" + (f" and {len(never) - 12} more" if len(never) > 12 else ""))
-        if bad:
-            print("Code that these notes name changed, and nobody has said whether they are still right. Read each one next to its code, "
-                  "then edit it, or run `asbuilt ack`.")
-    # A check that could not run must not pass: drift missing in CI read as success until 0.2.3.
-    failed = next((x for r in reports for x in r.reasons if x.startswith(ck.CHECKER_ERROR)), None)
-    if failed:
-        print(f"asbuilt verify: nothing was checked ({failed.removeprefix(ck.CHECKER_ERROR + ': ')})", file=sys.stderr)
-        return 2
+        return 1 if bad else 0
+    counts = Counter(r.state for r in reports)
+    print(f"asbuilt verify: {len(reports)} stamped note{'s' if len(reports) != 1 else ''}" + (" — " if counts else "") +
+          ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) +
+          (f" ({len(benign)} of the changed need nobody)" if benign else ""))
+    for line in au.summary_lines(bad):
+        print("  " + line)
+    for line in ck.let_through(benign):
+        print("  no need to look, because " + line)
+    if skipped := au.unparsed(reports):
+        print("  " + skipped)
+    for line in au.unknown([r for r in reports if r.note not in texts and r.note not in late]):
+        print("  " + line)
+    if texts:
+        print(f"  no stamp is about what {len(texts)} note{'s say' if len(texts) > 1 else ' says'} now, because a merge put the text together or it "
+              f"was committed past the gate. `asbuilt ack` stamps {'them' if len(texts) > 1 else 'it'}: {', '.join(texts)}")
+    if late:
+        print(f"  not checked yet: code that {len(late)} note{'s' if len(late) > 1 else ''} already named is here now, as after a merge. "
+              "`asbuilt ack` binds it: " + arrivals.line(late))
+    if never:
+        print(f"  {stp.never_stamped(never)}: {', '.join(never[:12])}" + (f" and {len(never) - 12} more" if len(never) > 12 else ""))
+    if bad:
+        print("Code that these notes name changed, and nobody has said whether they are still right. Read each one next to its code, "
+              "then edit it, or run `asbuilt ack`.")
     return 1 if bad else 0
 
 
 def cmd_brief(args: argparse.Namespace) -> int:
-    from . import affected as af, brief
+    from . import audit as au, brief
     try:
         print(brief.brief(Path(args.repo), args.vault, args.about))
-    except af.CannotVerify as e:
+    except au.CannotVerify as e:
         print(f"asbuilt brief: {e}", file=sys.stderr)
         return 2
     return 0

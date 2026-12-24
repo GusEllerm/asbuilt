@@ -63,9 +63,12 @@ class Stamp:
     v: int = field(default=VERSION, compare=False)
 
     def meant(self) -> dict[str, dict[str, set[str]]]:
-        """Mention → the files it was bound to → the names it can have meant there ("" is the whole file)."""
+        """Mention → the files it was bound to → the names it can have meant there ("" is the whole file). Not those it was
+        bound to by mistake (`strayed`): the note loses nothing with them."""
         out: dict[str, dict[str, set[str]]] = {}
         for target, raws in self.mentions.items():
+            if self.strayed(target):
+                continue
             names_there = self.bindings[target].qualnames if target in self.bindings else ()
             for raw, _line in raws:
                 out.setdefault(raw, {}).setdefault(target.split("#", 1)[0], set()).update(names_there)
@@ -216,22 +219,22 @@ class Stamps:
             self._latest[note] = self._parsed[note][-1] if note in self._parsed else Stamp.from_json(max(enumerate(lines), key=when)[1])
         return self._latest.get(note)
 
-    def standing(self, vault: Path, vault_rel: str, note: str, lock: Mapping[tuple[str, str], str]) -> Stamp | None:
+    def standing(self, vault: Path, vault_rel: str, note: str, lock: Mapping[tuple[str, str], str], code: Code | None = None) -> Stamp | None:
         """What the note, as its file is now, was checked as (`vouched`). After a merge the newest stamp may be
         the other branch's, of another text: going by that one, until 0.5 the names and the code that this text
-        has and the other hasn't were forgotten."""
+        has and the other hasn't were forgotten. `code`: for whoever goes by the hashes, and not only by the names."""
         lines = self._lines.get(note, ())
         if len(lines) < 2 or not (vault / note).is_file():
             return self.latest(note)
         text_hash = note_hash((vault / note).read_text(encoding="utf-8"))
         own = [] if _merged([_version(l) for l in lines]) else [l for l in lines if text_hash.encode() in l]  # the rest is history
         stamps = sorted(map(Stamp.from_json, own), key=lambda s: s.stamped) if own else self.for_note(note)
-        return vouched(stamps, text_hash, lock, f"{vault_rel}/{note}")[0]
+        return vouched(stamps, text_hash, lock, f"{vault_rel}/{note}", code)[0]
 
-    def all_standing(self, vault: Path, vault_rel: str, lock: Mapping[tuple[str, str], str]) -> Iterator[tuple[str, Stamp]]:
+    def all_standing(self, vault: Path, vault_rel: str, lock: Mapping[tuple[str, str], str], code: Code | None = None) -> Iterator[tuple[str, Stamp]]:
         """Every note that has a stamp, with what it was checked as."""
         for note in self.notes():
-            if s := self.standing(vault, vault_rel, note, lock):
+            if s := self.standing(vault, vault_rel, note, lock, code):
                 yield note, s
 
     def __iter__(self) -> Iterator[Stamp]:

@@ -23,7 +23,7 @@ from itertools import takewhile
 from pathlib import Path
 from typing import NamedTuple
 
-from . import affected as af, check as ck, config, drift_io, gitx, names, stamp as stp, stamps as st
+from . import audit as au, checker as ck, config, drift_io, gitx, names, stamp as stp, stamps as st
 from .mentions import frontmatter_end
 
 HOMES = ("home", "start here", "index", "readme", "status")
@@ -524,14 +524,14 @@ class Brief:
                 (found if r.state == ck.FRESH and r.stamp and r.stamp.reason == st.FOUND else good).append(n.rel)
         unchecked = stp.unchecked(self.repo, self.vault_rel)
         never = f" `asbuilt stamp --all` binds those that name something ({len(unchecked)})." if unchecked else ""
-        unparsed = af.unparsed(reports)
+        unparsed = au.unparsed(reports)
         if not (good or bad or found or edited or unparsed):
             self.say("Which notes to trust", ["- No note is bound to code, so nothing checks what they say about it." + never])
             return
         lines = [f"- {_n(len(good), 'note')} checked against the code since it last changed."] if good else []
         if bad:
             lines.append(f"- {_n(len(bad), 'note')} naming code that has changed since, so read the code instead:")
-            lines += [f"  - {l}" for l in af.summary_lines(bad)[:8]] + ([f"  - … and {len(bad) - 8} more (`asbuilt verify`)"] if len(bad) > 8 else [])
+            lines += [f"  - {l}" for l in au.summary_lines(bad)[:8]] + ([f"  - … and {len(bad) - 8} more (`asbuilt verify`)"] if len(bad) > 8 else [])
         if found:
             lines.append(f"- {_n(len(found), 'note')} bound as found, and never checked by anybody: " + cut(", ".join(found), 200))
         if edited:
@@ -629,10 +629,10 @@ class Brief:
     def render(self) -> str:
         def check() -> list[ck.Report] | str:
             try:
-                reports = af.verify(self.repo, self.vault_rel)
-            except (af.CannotVerify, drift_io.DriftError) as e:
+                reports = au.verify(self.repo, self.vault_rel)
+            except (au.CannotVerify, drift_io.DriftError) as e:
                 return str(e)
-            return af.check_failed(reports) or reports
+            return au.check_failed(reports) or reports
         with ThreadPoolExecutor(1) as pool:
             reports = pool.submit(check)  # drift takes seconds on a large vault; git and the notes don't wait for it
             title = next((s.title for s in sections(self.home.text)), "") if self.home else ""
@@ -666,7 +666,7 @@ def grown(repo: Path, snap: Path, vault_rel: str, notes: list[str]) -> list[str]
 
 def brief(repo: str | Path, vault_rel: str, about: list[str] | None = None) -> str:
     if not (Path(repo) / vault_rel).is_dir():
-        raise af.CannotVerify(f"there is no vault at {vault_rel}")
+        raise au.CannotVerify(f"there is no vault at {vault_rel}")
     if not gitx.run(repo, "rev-parse", "--git-dir", check=False):
-        raise af.CannotVerify(f"{Path(repo).resolve()} is not a git repository")
+        raise au.CannotVerify(f"{Path(repo).resolve()} is not a git repository")
     return Brief(Path(repo), vault_rel, about).render()

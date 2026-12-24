@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from asbuilt import affected as af, cli, drift_io, stamp as stp
+from asbuilt import audit as au, cli, drift_io, stamp as stp
 from asbuilt.hooks import pre_commit, stop_heads_up
 from _helpers import needs_drift
 
@@ -48,8 +48,11 @@ def test_verify_fails_when_it_could_not_check(mini_repo, monkeypatch, capsys):
     def missing(_repo):
         raise drift_io.DriftMissing("drift not found")
     monkeypatch.setattr(drift_io, "binary", missing)
-    assert cli.main(argv) == 2  # it passed before 0.2.3: a CI job without drift checked nothing, and was green
-    assert "nothing was checked" in capsys.readouterr().err
+    capsys.readouterr()
+    for args in (argv, [*argv, "--json"]):
+        assert cli.main(args) == 2  # it passed before 0.2.3: a CI job without drift checked nothing, and was green
+        out, err = capsys.readouterr()  # and until 0.6 it printed a summary first, of notes that were all `unknown`
+        assert out == "" and err == "asbuilt verify: nothing was checked (drift not found)\n"
 
 
 @needs_drift
@@ -76,7 +79,7 @@ def test_no_heads_up_for_a_note_edited_with_its_code(mini_repo, monkeypatch, cap
     assert "Modules/a.md" in said
     note.write_text(note.read_text() + "`baz` adds one.\n")
     assert stop_heads_up.main() == 0 and capsys.readouterr().out == ""
-    assert "the commit that contains the edit stamps it" in af.summary_lines(af.affected(mini_repo, "vault"))[0]
+    assert "the commit that contains the edit stamps it" in au.summary_lines(au.affected(mini_repo, "vault"))[0]
 
 
 def test_coverage_shows_whole_note_names(mini_repo, capsys):

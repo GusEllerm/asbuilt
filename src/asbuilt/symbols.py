@@ -16,6 +16,8 @@ elsewhere; the qualname is kept for narrowing (member hashes) later.
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import re
 import subprocess
 from collections import Counter, defaultdict
@@ -26,7 +28,7 @@ from typing import Any
 
 from . import config, gitx, langs, names
 from .langs import ATTRIBUTE, CLASS, COMPONENT, CONSTANT, FILE, FUNCTION, KEY, LOCAL, METHOD, Symbol
-from .mentions import CAPS, DOTTED, PATH, Mention, mentions
+from .mentions import CAPS, DOTTED, NAME, PATH, Mention, mentions
 
 # Files a path mention never binds: media, fonts, archives and lockfiles (no claim about the code lives
 # in an image's bytes or a lockfile's churn). Notes inside the vault never bind either (a note naming
@@ -142,7 +144,7 @@ def left_out(repo: str | Path) -> Callable[[str], str | None]:
 
 def code_roots(repo: str | Path, cfg: config.Config | None = None) -> tuple[str, ...] | None:
     """Explicit code roots from .asbuilt/config.json (`code_roots`), else None = discover."""
-    return tuple(r.rstrip("/") + "/" for r in (cfg or config.load(repo)).code_roots) or None
+    return tuple(f"{r}/" for r in (cfg or config.load(repo)).code_roots) or None
 
 
 def index(repo: str | Path, ref: str = "HEAD", roots: tuple[str, ...] | None = None, *,
@@ -206,6 +208,11 @@ def index(repo: str | Path, ref: str = "HEAD", roots: tuple[str, ...] | None = N
     idx.path_aliases = [a for linking in idx.linking for a in linking.path_aliases(read)]
     _link(idx, linked)
     return idx
+
+
+def index_worktree(repo: str | Path) -> SymbolIndex:
+    """The index of the files as they are, in a checkout or in a copy of what is staged."""
+    return index(repo, "WORKTREE")
 
 
 def _link(idx: SymbolIndex, files: dict[str, langs.ExtractedFile]) -> None:
@@ -641,3 +648,104 @@ def _resolve_note(note_path: str, note_text: str, idx: SymbolIndex, ms: list[Men
                 r = r2
         out.append(r)
     return out
+
+
+# --- what a mention says about code, and what of it is bound -----------------
+
+
+def names_code(m: Mention) -> bool:
+    """Whether a mention can only be about code. `result` and `status` are words as well: they bind when
+    somebody writes the note, not when some later commit happens to define one."""
+    return m.kind in (PATH, CAPS) or m.call or m.jsx or any(ch.isupper() or ch in "._" for ch in m.text)
+
+
+def code_like(m: Mention) -> bool:
+    """A mention that reads as a Python identifier the author expected to exist in this codebase:
+    snake_case with an underscore, or a call. Bare CamelCase is excluded — it is usually an external
+    name (an SSH option, a library class) and produced noise in the first gate run."""
+    t = m.text
+    if m.call:
+        return True
+    if m.kind == DOTTED:
+        return "_" in t
+    if m.kind == NAME:
+        return "_" in t and t.islower()
+    return False
+
+
+def expired(r: Resolution) -> bool:
+    """Whether "until" this mention is over."""
+    return r.status != UNRESOLVED and (names_code(r.mention) or any(c.qualname and "." not in c.qualname for c in r.candidates))
+
+
+def binds(r: Resolution, c: Symbol, file_anchors: bool = False, *, mode: str | int = config.PATH_ANCHOR_MAX_LINES,
+          idx: SymbolIndex | None = None, vault_rel: str | None = None) -> bool:
+    """Whether stamping binds candidate `c` of resolution `r` (coverage counts the same thing).
+
+    Bare module mentions (`server`) are noisy whole-file anchors and stay opt-in. Explicit paths to
+    non-code files (`pyproject.toml`, `wrangler.jsonc`) are cheap and catch config claims. A path to a
+    Python file binds nothing by itself (since run 1). A path to a TS/JS/Astro module binds its default
+    export, and the whole file when the module is small (P29): on gravity-works, whole-file anchors on
+    every named module cost 931 hand reconciliations in 338 commits, half of them from one 1,600-line
+    hub. At a 600-line limit the gate asked 362 times instead of 931 and still flagged 5 of the 6 sampled
+    misses that a default-export-only rule let through (TS Run 1; the limit is D18). Constants
+    bind the file too (drift can't hash them) but carry their own member hash."""
+    if r.status in (UNRESOLVED, AMBIGUOUS):
+        return False
+    if c.kind != FILE or r.mention.symbol == "*":  # a symbol, a key, or a file asked for whole
+        return True
+    if r.mention.kind != PATH:
+        return file_anchors or mode == "file"
+    if not langs.is_code(c.path):
+        if vault_rel and c.path.startswith(vault_rel.rstrip("/") + "/"):
+            return False  # another note: a link, not a claim about code
+        return binds_by_path(c.path)  # config, styles, scripts, docs: yes; media, lockfiles: never
+    if file_anchors or mode == "file":
+        return True
+    if isinstance(mode, int) and langs.whole_file(c.path) and idx is not None:
+        return idx.lines.get(c.path, mode + 1) <= mode
+    return False
+
+
+def bindable(r: Resolution, file_anchors: bool = False, *, mode: str | int = config.PATH_ANCHOR_MAX_LINES,
+             idx: SymbolIndex | None = None, vault_rel: str | None = None) -> bool:
+    """Whether one of the candidates would bind if the mention meant it alone."""
+    return any(binds(Resolution(r.mention, RESOLVED, (c,), r.rule), c, file_anchors, mode=mode, idx=idx, vault_rel=vault_rel) for c in r.candidates)
+
+
+# --- the names in one version of a file --------------------------------------
+
+
+class _Text:
+    """The text of a file as a key: told apart by its hash, so that a cache keeps no texts."""
+
+    def __init__(self, source: str):
+        self.source: str | None = source
+        self.sha = hashlib.sha256(source.encode("utf-8", "replace")).digest()
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Text) and self.sha == other.sha
+
+    def __hash__(self) -> int:
+        return hash(self.sha)
+
+
+def quals(path: str, source: str | None) -> frozenset[str]:
+    """The names that a file defines, in full (`Store.flush`), with those it exports them by. Kept for the versions asked about last:
+    the notes of a vault share most of their history."""
+    try:
+        return _quals(path, _Text(source)) if source is not None and langs.backend_for(path) else frozenset()
+    except langs.Unavailable:  # not kept: it says nothing about the file
+        return frozenset()
+
+
+@functools.lru_cache(maxsize=2048)
+def _quals(path: str, text: _Text) -> frozenset[str]:
+    source, text.source = text.source, None
+    backend = langs.backend_for(path)
+    if source is None or backend is None:
+        return frozenset()
+    f = backend.extract_file(path, source)
+    found = {s.qualname for s in f.symbols} | set(f.aliases) | {alias for alias, *_ in f.reexports}
+    linked = langs.linking(path)
+    return frozenset(found | {linked.default_alias(path) or ""} if linked and f.default else found)

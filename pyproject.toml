@@ -88,7 +88,10 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = [
     "asbuilt",
+    "asbuilt.arrivals",
     "asbuilt.astdiff",
+    "asbuilt.audit",
+    "asbuilt.checker",
     "asbuilt.config",
     "asbuilt.drift_io",
     "asbuilt.gitx",
@@ -97,13 +100,17 @@ module = [
     "asbuilt.langs",
     "asbuilt.langs.*",
     "asbuilt.mentions",
+    "asbuilt.moves",
     "asbuilt.names",
+    "asbuilt.planner",
     "asbuilt.render",
     "asbuilt.scaffold",
     "asbuilt.signatures",
     "asbuilt.staged",
+    "asbuilt.stamp",
     "asbuilt.stamps",
     "asbuilt.symbols",
+    "asbuilt.workflows",
     "asbuilt.workspace",
     "asbuilt.writer",
 ]

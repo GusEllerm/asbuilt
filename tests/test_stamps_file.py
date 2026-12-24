@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from asbuilt import affected as af, check as ck, drift_io, install, stamp as stp, stamps as st
+from asbuilt import audit as au, checker as ck, drift_io, install, stamp as stp, stamps as st
 from asbuilt.hooks import pre_commit
 from _helpers import needs_drift
 
@@ -83,7 +83,7 @@ def test_compact_keeps_what_the_lock_matches_and_drops_deleted_notes(tmp_path):
 def test_rebind_records_nothing_when_nothing_changed(mini_repo):
     stp.stamp(mini_repo, "vault", "Modules/a.md", by="test")
     before = st.stamps_path(mini_repo / "vault").read_bytes()
-    assert stp.rebind(mini_repo, "vault", reason="again") == ([], [], [], 1, {}, [], {}, {}, [])
+    assert au.rebind(mini_repo, "vault", reason="again") == ([], [], [], 1, {}, [], {}, {}, [])
     assert st.stamps_path(mini_repo / "vault").read_bytes() == before
 
 
@@ -97,6 +97,6 @@ def test_the_gate_forgets_deleted_and_renamed_notes(mini_repo, monkeypatch):
     monkeypatch.chdir(mini_repo)
     assert pre_commit.main() == 0
     assert {d for d, _ in drift_io.lock(mini_repo)} == {"vault/Modules/a-new.md"}
-    assert {r.note: r.state for r in af.verify(mini_repo, "vault")} == {"Modules/a-new.md": ck.FRESH}
+    assert {r.note: r.state for r in au.verify(mini_repo, "vault")} == {"Modules/a-new.md": ck.FRESH}
     _git(mini_repo, "commit", "-qm", "moved")
     assert _git(mini_repo, "status", "--porcelain", "-uno") == ""  # the lock and the stamps were staged with it

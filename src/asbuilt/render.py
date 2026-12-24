@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from . import astdiff
-from .check import FRESH, NO_STAMP, UNKNOWN, Report
+from .checker import FRESH, NO_STAMP, UNKNOWN, Report
 
 RULE = "The code decides what the system does; where this note disagrees about that, the code is right."
 

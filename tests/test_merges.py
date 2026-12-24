@@ -7,8 +7,10 @@ import tempfile
 
 import pytest
 
-from asbuilt import check as ck, cli, config, drift_io, gitx, stamp as stp, stamps as st
+from asbuilt import checker as ck, cli, config, drift_io, gitx, stamp as stp, stamps as st
 from asbuilt.hooks import pre_commit
+from asbuilt.moves import CodeView
+from asbuilt.workspace import RecordStore
 from _helpers import STAMPS, V, _ack, _commit, _git, _state, _sub, _verify
 
 
@@ -631,9 +633,35 @@ def test_each_branch_acks_something_else_in_one_file(repo, path, code, a, b, cha
     assert _verify() == 0
 
 
+def test_a_note_is_waiting_by_the_stamp_that_the_check_takes(repo, capsys):
+    """After a merge its two stamps have other hashes of the same code. One question was answered by the hashes that fit the code, and the
+    other by the newest stamp's."""
+    _note(repo, "N.md", "`foo()` and `bar()` are here.")
+    _commit(repo)
+    for branch, change in (("side", ("return x", "return x + 1")), ("main", ("return y", "return y + 1"))):
+        _git(repo, "checkout", "-q", *(["-b"] if branch == "side" else []), branch)
+        _sub(repo, "src/pkg/a.py", *change)
+        for note in ("A.md" if branch == "side" else "B.md", "N.md"):
+            _ack(repo, note)
+        _commit(repo)
+    _merge(repo)
+
+    def asked():
+        records = RecordStore.at(repo, V)
+        code = CodeView(records.ws)
+        r = ck.check(repo, V, "N.md", records=records, code=code)
+        assert len(records.stamps.for_note("N.md")) == 2 and records.standing("N.md") != records.standing("N.md", code) == r.stamp
+        assert records.previous("N.md", r.stamp.note_hash, code) == r.stamp
+        return r.state, ck.was_waiting(records, "N.md", code)
+    assert asked() == (ck.FRESH, False)
+    _sub(repo, "src/pkg/a.py", "return y + 1", "return y + 2")
+    _git(repo, "commit", "-qam", "past the gate", "--no-verify")
+    assert asked() == (ck.CHANGED, True)
+
+
 def af_verify(r):
-    from asbuilt import affected
-    return affected.verify(r, V)
+    from asbuilt import audit
+    return audit.verify(r, V)
 
 
 @pytest.mark.parametrize("style", ["merge", "diff3"])

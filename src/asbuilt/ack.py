@@ -12,7 +12,8 @@ from __future__ import annotations
 import shlex
 from pathlib import Path
 
-from . import affected as af, arrivals, check as ck, gitx, stamp as stp, stamps as st, symbols as sy
+from . import arrivals, audit as au, checker as ck, gitx, stamp as stp, stamps as st
+from .moves import CodeView
 from .workspace import RecordStore, SnapshotSession, Workspace
 
 WHY = "<why>"
@@ -68,7 +69,7 @@ def _run(records: RecordStore, asked: list[tuple[list[str], str]], by: str) -> i
     repo, vault_rel = ws.git_root, ws.vault_rel
     if joined := records.join():
         print(f"kept the records of both branches in {' and '.join(joined)}")
-    if not (repo / "drift.lock").exists() and not gitx.sparse(repo) and (why := af.records_missing(None, records.stamps, vault_rel)):
+    if not (repo / "drift.lock").exists() and not gitx.sparse(repo) and (why := au.records_missing(None, records.stamps, vault_rel)):
         raise AckError(f"{why}: git checkout HEAD -- drift.lock")  # an ack would make one with nothing else in it
     named = [([stp.find_note(repo, vault_rel, n) for n in notes], why) for notes, why in asked]
     not_staged = set(gitx.unstaged_files(repo)) | set(gitx.paths(repo, "ls-files", "--others", "--exclude-standard", "--", vault_rel))
@@ -88,15 +89,15 @@ def _run(records: RecordStore, asked: list[tuple[list[str], str]], by: str) -> i
 
 
 def _ack(records: RecordStore, named: list[tuple[list[str], str]], by: str, not_staged: set[str]) -> int:
-    idx = sy.index(records.ws.files_root, "WORKTREE")
+    code, index = CodeView(records.ws), au.indexed(records)
     if not named:
-        return _benign(records, idx)
+        return _benign(records, code, index)
     done: list[str] = []
     covered: list[str] = []
     here: dict[str, list[str]] = {}  # file with changes that aren't staged → the notes that name it
     for notes, why in named:
         for note in notes:
-            r = stp.vouch(records, note, by=by, reason=why, idx=idx, only_if_changed=True)
+            r = stp.vouch(records, note, by=by, reason=why, idx=index(), only_if_changed=True, code=code)
             (covered if r.unchanged else done).append(note)
             for path in sorted(r.stamp.paths() & not_staged):
                 here.setdefault(path, []).append(note)
@@ -116,28 +117,26 @@ def _ack(records: RecordStore, named: list[tuple[list[str], str]], by: str, not_
     return 0
 
 
-def _benign(records: RecordStore, idx: sy.SymbolIndex) -> int:
+def _benign(records: RecordStore, code: CodeView, index: au.Index) -> int:
     root, repo, vault_rel = records.ws.files_root, records.ws.git_root, records.ws.vault_rel
-    reports = af.verify(root, vault_rel, records=records)
-    if failed := af.check_failed(reports):
-        raise AckError(f"nothing was checked: {failed}")
-    benign = [r for r in reports if ck.mechanically_benign(r)]
-    for r in benign:
-        stp.stamp(root, vault_rel, r.note, by="ack", verdict=st.ACK, reason=ck.mechanical_reason(r), idx=idx, records=records)
-    for line in ck.let_through(benign):
+    audit = au.audit_vault(records, code=code, index=index)
+    if audit.failed:
+        raise AckError(f"nothing was checked: {audit.failed}")
+    for r in audit.benign:
+        stp.stamp(root, vault_rel, r.note, by="ack", verdict=st.ACK, reason=ck.mechanical_reason(r), idx=index(), records=records, code=code)
+    for line in ck.let_through(audit.benign):
         print("acked and staged, because " + line)
-    left = [r for r in reports if r.state in (ck.CHANGED, ck.BROKEN) and r not in benign]
-    unstamped = af.uncovered(repo, vault_rel, reports)
-    for note, why in unstamped.items():
-        for line in stp.said(stp.vouch(records, note, by="ack", reason=why, idx=idx)):
+    for note, why in audit.uncovered.items():
+        for line in stp.said(stp.vouch(records, note, by="ack", reason=why, idx=index(), code=code)):
             print(line)
-    if unstamped:
+    if audit.uncovered:
         print("stamped and staged, because no stamp was about their text (a merge put it together, or it was committed past the gate): "
-              + ", ".join(unstamped))
-    late = arrivals.unbound(records, lambda: idx, only={r.note for r in reports} - {r.note for r in left})
+              + ", ".join(audit.uncovered))
+    left = audit.actionable
+    late = arrivals.unbound(records, index, only={r.note for r in audit.reports} - {r.note for r in left}, code=code)  # by the stamps made here
     for note, raws in late.items():
-        bound = stp.stamp(root, vault_rel, note, by="ack", verdict=st.ACK, reason=f"the code it names arrived: {', '.join(raws)}", idx=idx,
-                          records=records)
+        bound = stp.stamp(root, vault_rel, note, by="ack", verdict=st.ACK, reason=f"the code it names arrived: {', '.join(raws)}", idx=index(),
+                          records=records, code=code)
         for line in stp.said(bound):
             print(line)
     if late:
@@ -145,15 +144,17 @@ def _benign(records: RecordStore, idx: sy.SymbolIndex) -> int:
               + arrivals.line(late))
     if never := stp.unchecked(repo, vault_rel):
         print(stp.never_stamped(never))
+    if skipped := au.unparsed(audit.reports):
+        print(skipped)
     if unmerged := gitx.paths(repo, "diff", "--name-only", "--diff-filter=U", "--", vault_rel):
         print(f"not looked at, because {'its' if len(unmerged) == 1 else 'their'} merge conflict isn't settled: {', '.join(unmerged)}. "
               "Settle it, `git add`, and run this again")
     if not left:
-        if not never and not unmerged:
+        if not never and not unmerged and not skipped:
             print("every note is reconciled with the code")
         return 1 if unmerged else 0
     print(f"{len(left)} note{'s need' if len(left) > 1 else ' needs'} you (`asbuilt check <note>` shows what changed):")
-    for line in af.summary_lines(left):
+    for line in au.summary_lines(left):
         print("  " + line)
     print(f"Edit each one that is now wrong. For those still right:\n  {command([r.note for r in left])}")
     return 1

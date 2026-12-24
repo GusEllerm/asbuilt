@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from . import gitx, langs, mentions as mn, stamp as stp, stamps as st, symbols as sy
+from . import gitx, langs, mentions as mn, stamps as st, symbols as sy
 from .config import Config
+from .moves import CodeView
+from .planner import plan
 from .workspace import RecordStore
 
 
@@ -26,21 +28,7 @@ def _last(name: str) -> str:
 
 def defined(path: str, source: str | None) -> set[str]:
     """The names `source` defines, each by its last part, as far as a mention could mean them."""
-    return {_last(q) for q in quals(path, source)}
-
-
-def quals(path: str, source: str | None) -> set[str]:
-    """The same names in full: `Store.flush`."""
-    backend = langs.backend_for(path)
-    if source is None or backend is None:
-        return set()
-    try:
-        f = backend.extract_file(path, source)
-    except langs.Unavailable:
-        return set()
-    names = {s.qualname for s in f.symbols} | set(f.aliases) | {alias for alias, *_ in f.reexports}
-    linked = langs.linking(path)
-    return names | {linked.default_alias(path) or ""} if linked and f.default else names
+    return {_last(q) for q in sy.quals(path, source)}
 
 
 def _file_names(path: str) -> set[str]:
@@ -60,10 +48,10 @@ class _Wanted:
             waits = [] if s.snapshot else [*((r, False) for r in s.unresolved), *((r, True) for r in s.ambiguous)]
             mentions = [(raw, several, m) for raw, several in waits for m in mn.mentions(f"`{raw}`")]
             p = repo / vault_rel / note
-            words = not all(stp._names_code(m) for *_, m in mentions) and p.is_file()  # a word counts in "until `word`"
+            words = not all(sy.names_code(m) for *_, m in mentions) and p.is_file()  # a word counts in "until `word`"
             awaited = mn.awaited(p.read_text(encoding="utf-8")) if words else ()
             for raw, several, m in mentions:
-                if not stp._names_code(m) and raw not in awaited:
+                if not sy.names_code(m) and raw not in awaited:
                     continue
                 if m.symbol and m.symbol != "*":
                     self.names.setdefault(_last(m.symbol), set()).add((note, raw, several))
@@ -86,8 +74,7 @@ def notes(repo: Path, vault_rel: str, staged: list[str], all_stamps: st.Stamps, 
         return {}
     status = gitx.staged_status(repo)
     roots = sy.code_roots(repo, cfg)
-    is_code = lambda p: any(p.startswith(r) for r in roots) if roots else not sy.is_excluded(p)
-    files = [p for p in staged if (langs.is_code(p) and is_code(p)) or langs.keyed(p)]
+    files = [p for p in staged if langs.keyed(p) or langs.is_code(p) and (p.startswith(roots) if roots else not sy.is_excluded(p))]
     now = gitx.blobs(repo, [f":{p}" for p in files if status.get(p) != "D"])
     was = gitx.blobs(repo, [f"HEAD:{p}" for p in files if status.get(p) != "A"])
     hits: set[tuple[str, str]] = set()
@@ -111,12 +98,15 @@ def notes(repo: Path, vault_rel: str, staged: list[str], all_stamps: st.Stamps, 
     return out
 
 
-def unbound(records: RecordStore, idx, only: set[str] | None = None) -> dict[str, list[str]]:
+def unbound(records: RecordStore, idx: Callable[[], sy.SymbolIndex], only: set[str] | None = None,
+            code: CodeView | None = None) -> dict[str, list[str]]:
     """Notes that name code nothing is bound to yet, with the mentions: what a merge brought together. An ack
-    binds them. `idx`: a function that makes the index, called only if some note waits for a name."""
+    binds them. `idx`: a function that makes the index, called only if some note waits for a name. `code`: that of
+    whoever checked the same notes."""
     out: dict[str, list[str]] = {}
     ws = records.ws
-    for note, s in records.all_standing():
+    code = code or CodeView(ws)
+    for note, s in records.all_standing(code=code):
         p = ws.vault / note
         if s.snapshot or not (s.unresolved or s.ambiguous) or (only is not None and note not in only) or not p.exists():
             continue
@@ -126,7 +116,7 @@ def unbound(records: RecordStore, idx, only: set[str] | None = None) -> dict[str
         waits = {*s.unresolved, *s.ambiguous}
         if not any(_may_exist(raw, idx()) for raw in waits):
             continue
-        now = stp.plan(ws, note, text, idx(), s, ack=True).bound & waits
+        now = plan(ws, note, text, idx(), s, ack=True, code=code).bound & waits
         if now:
             out[note] = sorted(now)
     return out
@@ -134,12 +124,14 @@ def unbound(records: RecordStore, idx, only: set[str] | None = None) -> dict[str
 
 def _may_exist(raw: str, idx: sy.SymbolIndex) -> bool:
     for m in mn.mentions(f"`{raw}`"):
-        if stp._names_code(m) and (m.kind == mn.PATH and idx.files_matching(m.text) or idx.by_name(_last(m.symbol or m.text))
+        if sy.names_code(m) and (m.kind == mn.PATH and idx.files_matching(m.text) or idx.by_name(_last(m.symbol or m.text))
                                    or idx.by_qualname(m.text)):
             return True
     return False
 
 
 def line(late: dict[str, list[str]], notes: int = 12, names: int = 5) -> str:
-    some = lambda xs, n: [*xs[:n], f"and {len(xs) - n} more"] if len(xs) > n else xs
+    def some(xs: list[str], n: int) -> list[str]:
+        return [*xs[:n], f"and {len(xs) - n} more"] if len(xs) > n else xs
+
     return "; ".join(some([f"{note} ({', '.join(some([f'`{raw}`' for raw in raws], names))})" for note, raws in sorted(late.items())], notes))

@@ -112,13 +112,23 @@ class RecordStore:
         prefix = self.ws.doc("")
         return {d[len(prefix):] for d, _ in self.lock if d.startswith(prefix)}
 
-    def standing(self, note: str) -> st.Stamp | None:
-        """What the note, as its file is now, was checked as."""
-        return self.stamps.standing(self.ws.vault, self.ws.vault_rel, note, self.lock)
+    def standing(self, note: str, code: st.Code | None = None) -> st.Stamp | None:
+        """What the note, as its file is now, was checked as. After a merge a note can have several stamps with other hashes of the
+        same code. Whoever compares hashes gives the `code` that the check goes by, or it takes another one of them than the check."""
+        return self.stamps.standing(self.ws.vault, self.ws.vault_rel, note, self.lock, code)
 
-    def all_standing(self, lock: Mapping[tuple[str, str], str] | None = None) -> Iterator[tuple[str, st.Stamp]]:
+    def all_standing(self, lock: Mapping[tuple[str, str], str] | None = None, code: st.Code | None = None) -> Iterator[tuple[str, st.Stamp]]:
         """That of every note with a stamp. `lock`: as if drift.lock were this."""
-        return self.stamps.all_standing(self.ws.vault, self.ws.vault_rel, self.lock if lock is None else lock)
+        return self.stamps.all_standing(self.ws.vault, self.ws.vault_rel, self.lock if lock is None else lock, code)
+
+    def previous(self, note: str, text_hash: str, code: st.Code) -> st.Stamp | None:
+        """What this note was last checked as: the newest stamp of this text, else the newest of all, and after a
+        merge what the branches' stamps say together."""
+        stamps = self.stamps.for_note(note)
+        if len(stamps) < 2:
+            return st.latest(stamps)
+        said = self.vouched(note, text_hash, code)
+        return said and said[0]
 
     def vouched(self, note: str, text_hash: str, code: st.Code | None = None) -> tuple[st.Stamp, set[str]] | None:
         """`stamps.vouched` for a text of this note, or None if it has no stamp."""

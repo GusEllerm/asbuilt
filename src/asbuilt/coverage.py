@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import langs, mentions as mn, names, stamp as stp, stamps as st, symbols as sy
+from .moves import CodeView
+from .planner import plan
 from .workspace import RecordStore
 
 
@@ -37,11 +39,11 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
     """`git_repo`: the repository, when `repo` is a copy of its files."""
     repo = Path(repo)
     vault = repo / vault_rel
-    idx = sy.index(repo, "WORKTREE")
+    idx = sy.index_worktree(repo)
     for lang in sorted(idx.unavailable):
         print(f"warning: {lang} files present but not parseable here; their mentions read as unresolved")
     records = RecordStore.at(repo, vault_rel, git_repo)
-    ws = records.ws
+    ws, code = records.ws, CodeView(records.ws)
     # New code that isn't `git add`ed yet is invisible to the index (stamping reads the committed tree), so
     # mentions of it read as unresolved. Resolve against the untracked files too, to say so.
     idx_u = sy.index(repo, "WORKTREE", untracked=True) if _has_untracked_code(repo) else None
@@ -55,20 +57,20 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
             out.append(NoteCoverage(note, 0, 0, [], 0, True, 0))  # snapshots are out of scope by declaration
             continue
         ms = mn.mentions(text)
-        latest = records.standing(note)
+        latest = records.standing(note, code)
         before = latest.meant() if latest else {}
         res = sy.resolve_note(f"{vault_rel}/{note}", text, idx, ms, before)
         # Anchored is what the gate checks: what the stamp binds, or, if there is none of this text, what it would.
-        would = {r.mention.raw for r in res if any(stp.binds(r, c, mode=ws.config.whole_files, idx=idx, vault_rel=vault_rel) for c in r.candidates)}
+        would = {r.mention.raw for r in res if any(sy.binds(r, c, mode=ws.config.whole_files, idx=idx, vault_rel=vault_rel) for c in r.candidates)}
         stamped = latest is not None and latest.note_hash == st.note_hash(text)
         anchored = sum(1 for m in ms if m.raw in (before.keys() if stamped else would))
         # What `rebind` would do about it, so that it is asked; or what the stamp of an edit would.
-        plan = stp.plan(ws, note, text, idx, latest, rules=True) if stamped else None
-        several = plan or stp.plan(ws, note, text, idx, latest)
+        rebound = plan(ws, note, text, idx, latest, rules=True, code=code) if stamped else None
+        several = rebound or plan(ws, note, text, idx, latest, code=code)
         unresolved = [r for r in res if r.status == sy.UNRESOLVED and r.mention.raw not in several.bound]
-        waiting = plan.bound - before.keys() if plan else set()
-        left = {raw: where for raw, where in plan.left.items() if raw not in before} if plan else {}
-        dangling = sorted({r.mention.raw for r in unresolved if stp._code_like(r.mention)})
+        waiting = rebound.bound - before.keys() if rebound else set()
+        left = {raw: where for raw, where in rebound.left.items() if raw not in before} if rebound else {}
+        dangling = sorted({r.mention.raw for r in unresolved if sy.code_like(r.mention)})
         pending: dict[str, list[str]] = {}
         if idx_u is not None and unresolved:
             for r, r2 in zip(res, sy.resolve_note(f"{vault_rel}/{note}", text, idx_u, ms, before)):
@@ -76,7 +78,7 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
                     files = sorted({c.path for c in r2.candidates if c.path not in idx.files and c.path not in idx.all_files})
                     if files:
                         pending[r.mention.raw] = files
-        ambiguous = stp.ambiguous_lines(note, [r for r in several.ambiguous if not (plan and r.mention.raw in before)], limit=100)[1:]
+        ambiguous = stp.ambiguous_lines(note, [r for r in several.ambiguous if not (rebound and r.mention.raw in before)], limit=100)[1:]
         out.append(NoteCoverage(note, len(ms), anchored, dangling, len(unresolved) - len(dangling),
                                 stamped, len(latest.bindings) if latest else 0, [l.strip() for l in ambiguous],
                                 sorted(waiting), left, pending))

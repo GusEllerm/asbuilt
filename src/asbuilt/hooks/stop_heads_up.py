@@ -24,10 +24,10 @@ def _main() -> int:
         vault_rel = vault_rel_for(repo)
         if not vault_rel:
             return 0
-        from .. import affected as af, check as ck
+        from .. import audit as au, checker as ck
         # A note edited along with the code needs nothing: the commit that contains the edit stamps it.
-        reports = [r for r in af.affected(repo, vault_rel, cached=False) if r.reasons != [ck.EDITED]]
-        lines = af.summary_lines(reports)
+        reports = [r for r in au.affected(repo, vault_rel, cached=False) if r.reasons != [ck.EDITED]]
+        lines = au.summary_lines(reports)
         if not lines:
             return 0
         body = "\n".join(lines[:20]) + ("\n…" if len(lines) > 20 else "")
