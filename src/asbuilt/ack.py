@@ -119,7 +119,7 @@ def _ack(records: RecordStore, named: list[tuple[list[str], str]], by: str, not_
 
 def _benign(records: RecordStore, code: CodeView, index: au.Index) -> int:
     root, repo, vault_rel = records.ws.files_root, records.ws.git_root, records.ws.vault_rel
-    audit = au.audit_vault(records, code=code, index=index)
+    audit = au.audit_vault(records, include_unchecked=True, code=code, index=index)
     if audit.failed:
         raise AckError(f"nothing was checked: {audit.failed}")
     for r in audit.benign:
@@ -133,7 +133,8 @@ def _benign(records: RecordStore, code: CodeView, index: au.Index) -> int:
         print("stamped and staged, because no stamp was about their text (a merge put it together, or it was committed past the gate): "
               + ", ".join(audit.uncovered))
     left = audit.actionable
-    late = arrivals.unbound(records, index, only={r.note for r in audit.reports} - {r.note for r in left}, code=code)  # by the stamps made here
+    settled = {n for n, kind in audit.dispositions.items() if kind.holds} | {r.note for r in audit.benign} | audit.uncovered.keys()
+    late = arrivals.unbound(records, index, only=settled, code=code)  # by the stamps made here
     for note, raws in late.items():
         bound = stp.stamp(root, vault_rel, note, by="ack", verdict=st.ACK, reason=f"the code it names arrived: {', '.join(raws)}", idx=index(),
                           records=records, code=code)
@@ -142,7 +143,7 @@ def _benign(records: RecordStore, code: CodeView, index: au.Index) -> int:
     if late:
         print("bound and staged, because the code these notes already named is here now. Read whether they describe it as it was built: "
               + arrivals.line(late))
-    if never := stp.unchecked(repo, vault_rel):
+    if never := audit.unchecked:
         print(stp.never_stamped(never))
     if skipped := au.unparsed(audit.reports):
         print(skipped)

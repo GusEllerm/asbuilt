@@ -91,7 +91,7 @@ def _reached_into(sources):
             if isinstance(n, ast.Attribute) and _private(n.attr) and n.attr not in ANYBODYS and ast.unparse(n.value) not in ("self", "cls") \
                     and (name, ast.unparse(n)) not in AT_HOME:
                 out.append((name, ast.unparse(n)))
-            if isinstance(n, ast.Call) and ast.unparse(n.func) in ("getattr", "setattr", "hasattr", "delattr") and len(n.args) > 1 \
+            if isinstance(n, ast.Call) and ast.unparse(n.func).rpartition(".")[2] in ("getattr", "setattr", "hasattr", "delattr") and len(n.args) > 1 \
                     and isinstance(n.args[1], ast.Constant) and _private(str(n.args[1].value)):
                 out.append((name, ast.unparse(n)))
     return sorted(out)
@@ -150,6 +150,7 @@ def test_these_find_an_import_wherever_and_however_it_is_written(written):
     ("from . import b\ngetattr(b, '_x')", ["getattr(b, '_x')"]),
     ("from . import b\nclass C:\n    def _x(self): ...\nb._x", ["b._x"]),
     ("from . import b\ndef f():\n    return hasattr(b, '_x')", ["hasattr(b, '_x')"]),
+    ("import builtins\nfrom . import b\nbuiltins.getattr(b, '_x')", ["builtins.getattr(b, '_x')"]),
     ("from .b import *", ["asbuilt.b.*"]),
     ("from . import c\nc.b._x", ["c.b._x"]),
     ("from .b import B\nclass C:\n    def __init__(self, b: B):\n        self._x = b._x\n        self.b, self._y = b, self._x\n"
@@ -163,7 +164,7 @@ def test_these_find_a_private_name_however_it_is_reached(written, found):
 
 def test_little_is_loaded_when_there_is_nothing_to_do(repo):
     """git runs the gate for every commit, also one that changes nothing here."""
-    slow = ("tree_sitter", "asbuilt.symbols", "asbuilt.planner", "asbuilt.stamp", "asbuilt.audit")
+    slow = ("tree_sitter", *(f"asbuilt.{m}" for m in "langs symbols moves planner arrivals checker stamp audit".split()))
     look = "import sys\nfrom asbuilt import cli\ntry:\n    rc = cli.main(sys.argv[1:])\nexcept SystemExit as e:\n    rc = e.code\n" \
            f"print(rc, [m for m in {slow} if m in sys.modules])"
     for command in (["--version"], ["hook", "pre-commit"]):

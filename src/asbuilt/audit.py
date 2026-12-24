@@ -128,7 +128,7 @@ class VaultAudit:
         """Committed notes that nothing is wrong with, except that no stamp is about them as they are now: a merge put
         the text together, or it was committed past the gate. No commit is going to stamp those. Note → why."""
         why = {ck.EDITED: "a merge put its text together, or it was committed past the gate", ck.WAS_DATED: st.FOUND}
-        return {r.note: why[r.reasons[0]] for r in self.those(Is.UNCOVERED)}
+        return {r.note: why[ck.WAS_DATED if ck.WAS_DATED in r.reasons else ck.EDITED] for r in self.those(Is.UNCOVERED)}
 
 
 def audit_vault(records: RecordStore, *, include_arrivals: bool = False, include_unchecked: bool = False, include_ack_counts: bool = False,
@@ -196,8 +196,11 @@ def unknown(rs: list[Report], notes: int = 12) -> list[str]:
             "anchor-not-in-drift-output": "drift.lock binds code for it that drift says nothing about"}
     by: dict[str, list[str]] = {}
     for r in rs:
-        why = next((x.split(": ")[0] for x in r.reasons), "")
-        if r.state == ck.UNKNOWN and why in says:
+        if r.state != ck.UNKNOWN and ck.classify_report(r) is not Is.UNKNOWN:
+            continue
+        whys = [x.split(": ")[0] for x in r.reasons]
+        # That a note was edited is the reason only if there is no other.
+        if why := next((x for x in whys if x in says and (x != ck.EDITED or whys == [ck.EDITED])), None):
             by.setdefault(why, []).append(r.note)
 
     def some(ns: list[str]) -> str:
@@ -220,10 +223,12 @@ def summary_lines(rs: list[Report]) -> list[str]:
     for r in rs:
         if r.state in (ck.FRESH, ck.SNAPSHOT):
             continue
-        if ck.classify_report(r) is Is.BENIGN:
+        if (kind := ck.classify_report(r)) is Is.BENIGN:
             extra = " (benign: the members it mentions are unchanged — will be auto-acked at commit)"
         else:
-            kinds = sorted({"changed since its stamp" if f.kind == "unknown-base" else f.kind for f in r.findings} - {"unchanged"})
+            # Where nobody has to look, the reason is what wasn't compared, and not the harmless change beside it.
+            found = r.findings if kind is Is.ACTIONABLE else []
+            kinds = sorted({"changed since its stamp" if f.kind == "unknown-base" else f.kind for f in found} - {"unchanged"})
             extra = f" ({', '.join(kinds)})" if kinds else (f" ({_why(r)})" if r.reasons else "")
         out.append(f"{r.state.upper():8} {r.note}{extra}")
     return out
@@ -278,7 +283,7 @@ def _rebind(records: RecordStore, reason: str, by: str) -> Rebound:
         if latest.note_hash != text_hash:
             out.edited.append(note)
             continue
-        if audit.dispositions[note] is Is.ACTIONABLE:
+        if audit.dispositions[note] in (Is.ACTIONABLE, Is.UNKNOWN):  # or drift leaves out code of it, so nothing says whether that changed
             out.changed.append(note)
             continue
         # An ack that isn't committed yet has its reason only in the stamp that this one takes the place of.

@@ -24,6 +24,7 @@ from .. import names
 from . import repo_root, vault_rel_for
 
 if TYPE_CHECKING:
+    from ..audit import Index
     from ..config import Config
     from ..moves import CodeView
     from ..stamp import StampResult
@@ -206,7 +207,7 @@ def _asks_later(repo: Path, cfg: Config) -> bool:
     return bool(branch) and branch not in gitx.default_branches(repo)
 
 
-def _waited(session: SnapshotSession, changed: list[str], code: CodeView) -> list[tuple[str, list[str]]]:
+def _waited(session: SnapshotSession, changed: list[str], code: CodeView, index: Index) -> list[tuple[str, list[str]]]:
     """Edited notes that waited on changes made before this commit, with those changes: by earlier commits of a
     branch, on the branch being merged, or by a merge since, which no gate saw. The edit, or the merge of
     two, vouches for the whole note, so it must not settle them without a word."""
@@ -217,7 +218,7 @@ def _waited(session: SnapshotSession, changed: list[str], code: CodeView) -> lis
     edited = [p[len(prefix):] for p in changed if p.startswith(prefix) and p.endswith(".md") and (session.ws.files_root / p).exists()]
     if not merging:
         edited = [n for n in edited if ck.was_waiting(session.records, n, code)]
-    out = [(r.note, ck.waited(repo, r, changed, ["HEAD", *merging])) for r in au.reports(session.records, edited, compare_edited=True, code=code)
+    out = [(r.note, ck.waited(repo, r, changed, ["HEAD", *merging])) for r in au.reports(session.records, edited, compare_edited=True, code=code, index=index)
            if ck.classify_report(r) is ck.ReportDisposition.ACTIONABLE and ck.EDITED in r.reasons]  # a rename settles nothing
     return [(note, targets) for note, targets in out if targets]
 
@@ -228,7 +229,7 @@ def _check(session: SnapshotSession, changed: list[str], waiting: dict[str, list
     from ..moves import CodeView
     repo, snap, vault_rel = session.ws.git_root, session.ws.files_root, session.ws.vault_rel
     index, code = au.indexed(session.records), CodeView(session.ws)  # of the staged tree, for every report and stamp here
-    settled = _waited(session, changed, code)
+    settled = _waited(session, changed, code, index)
     # Notes being committed are vouched for at this commit: stamp any staged note whose text differs from
     # its last stamp (new notes included), in the snapshot, so it binds exactly the staged content.
     stamped, wrote, known = _stamp_staged_notes(session, changed, index, code)
@@ -250,7 +251,8 @@ def _check(session: SnapshotSession, changed: list[str], waiting: dict[str, list
 
     for r in reports:
         kind = ck.classify_report(r)
-        if r.note in late and (kind.holds or kind in (Is.UNCOVERED, Is.BENIGN)):
+        # An edit past the gate has nobody's word yet, and with a file that can't be read it can't have the gate's.
+        if r.note in late and (kind.holds and ck.EDITED not in r.reasons or kind in (Is.UNCOVERED, Is.BENIGN)):
             s = ack_it(r.note, f"the code it names arrived: {', '.join(late[r.note])}", only_if_changed=kind is not Is.BENIGN)
             now = [raw for raw in late[r.note] if raw in s.stamp.meant()]
             if not s.unchanged:

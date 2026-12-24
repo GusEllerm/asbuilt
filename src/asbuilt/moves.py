@@ -6,6 +6,7 @@ Below both `planner` (what a note binds) and `checker` (whether that still holds
 from __future__ import annotations
 
 import functools
+import itertools
 from collections.abc import Callable
 from pathlib import Path
 
@@ -24,7 +25,7 @@ class CodeView:
 
     def __init__(self, ws: Workspace):
         repo: Path = ws.files_root
-        self.git_repo = ws.git_root
+        self.git_repo, self.vault_rel = ws.git_root, ws.vault_rel
         self.content: Callable[[str], bytes | None] = functools.cache(
             lambda path: (repo / path).read_bytes() if (repo / path).is_file() else None)
         self.stamped: dict[_Checked, Source] = {}  # what a binding was made from
@@ -72,32 +73,32 @@ def _say_it_all(binding: st.Binding) -> bool:
     return bool(hashes) and all(":" in h and astdiff.current_tag(h) == h for h in hashes)
 
 
-def _in_history(git_repo: Path, doc: str, target: str, binding: st.Binding, *, deco: bool = True) -> Source | None:
+def _in_history(git_repo: Path, doc: str, target: str, binding: st.Binding, *, own_only: bool = False) -> Source | None:
     path = target.split("#", 1)[0]
     try:
-        for base in gitx.diff_bases(git_repo, doc, target, binding.sig):
+        for base in gitx.diff_bases(git_repo, doc, target, binding.sig, own_only=own_only):
             raw = gitx.blob_bytes(git_repo, base, path)
             if raw is None or drift_io.fingerprint(target, raw, git_repo) != binding.sig:
                 continue
-            if _is_from(src := raw.decode("utf-8", "replace"), target, binding, deco=deco):
+            if _is_from(src := raw.decode("utf-8", "replace"), target, binding):
                 return base, src
     except gitx.GitError:
         pass
     return None
 
 
-def _is_from(src: str, target: str, binding: st.Binding, *, deco: bool = True) -> bool:
+def _is_from(src: str, target: str, binding: st.Binding) -> bool:
     """Whether a text with drift's fingerprint of a binding has the rest of it as well. That leaves out decorators, and lines that a
     string constant got."""
     path, _, top = target.partition("#")
-    return (not top or not deco or astdiff.decorator_hash(src, top, path=path) == binding.deco) \
+    return (not top or astdiff.decorator_hash(src, top, path=path) == binding.deco) \
         and all(astdiff.member_matches(h, src, q, path=path, first=True) for q, h in binding.members.items() if ":" in h)
 
 
 def moves(code: CodeView, doc: str, target: str, binding: st.Binding, idx: Callable[[], sy.SymbolIndex]) -> dict[str, str | None]:
     """An anchor whose code is gone from its file: where each top-level name it stands for is now, with the code
     that was stamped (the run-1 'split server.py' case; a renamed component file), or None. A file that had the
-    same code before is no destination: then one of two copies was removed.
+    same code when the note was last stamped is no destination: then one of two copies was removed.
 
     What the anchor stands for beside those names is in it too: the file as a whole (""), and a name without a hash. That is where
     the names are if everything that was stamped is there, as when a file is only renamed. Otherwise it is None: a constant of a
@@ -106,14 +107,22 @@ def moves(code: CodeView, doc: str, target: str, binding: st.Binding, idx: Calla
     git_repo = code.git_repo
 
     @functools.cache
-    def before() -> str:
-        """The last commit known to have it where it was. This note's own: what another one was stamped with says nothing of what else
-        there was when this one was. Whatever its decorators, as an ack of those is not in drift.lock. And the last commit
-        if none is known: what isn't there yet has arrived with this change, and what is may have been a copy all along."""
-        at_head = gitx.blob_at(git_repo, "HEAD", old_path) or ""
-        if any(astdiff.symbol_source(at_head, x, path=old_path) for x in tops):
-            return "HEAD"
-        return (_in_history(git_repo, doc, target, binding, deco=False) or ("HEAD", ""))[0]
+    def bound() -> str | None:
+        """The commit that bound this note to it. Another note's says nothing of what else there was when this one was stamped."""
+        return (_in_history(git_repo, doc, target, binding, own_only=True) or (None, ""))[0]
+
+    @functools.cache
+    def before(name: str) -> list[str]:
+        """Commits in which the note was right about where this name is. The last one, if it is there. Otherwise the one that bound the
+        note, and the last one since that stamped it: an edit of the note, or an ack, can leave drift.lock as it is. If history doesn't say
+        when the note was bound, the last one too: what another file hasn't there has arrived since, and what it has may be a copy."""
+        def there(commit: str) -> bool:
+            return astdiff.symbol_source(gitx.blob_at(git_repo, commit, old_path) or "", name, path=old_path) is not None
+
+        if there("HEAD") or (first := bound()) is None:
+            return ["HEAD"]
+        since = st.changes(git_repo, code.vault_rel, doc.removeprefix(f"{code.vault_rel}/"), first)
+        return [first, *itertools.islice(filter(there, since), 1)]
 
     def has(src: str | None, path: str, members: dict[str, str]) -> bool:
         for q, h in members.items():
@@ -143,7 +152,7 @@ def moves(code: CodeView, doc: str, target: str, binding: st.Binding, idx: Calla
         members = {q: h for q, h in binding.members.items() if q == name or q.startswith(name + ".")}
         out[name] = next((c.path for c in idx().by_qualname(name) if c.path != old_path and c.qualname == name
                           and has(idx().read(c.path), c.path, members)
-                          and not has(gitx.blob_at(git_repo, before(), c.path), c.path, members)), None)
+                          and not any(has(gitx.blob_at(git_repo, at, c.path), c.path, members) for at in before(name))), None)
     if rest := [q for q in binding.qualnames if q not in binding.members]:
         there = set(out.values())
         dest = there.pop() if len(there) == 1 else None

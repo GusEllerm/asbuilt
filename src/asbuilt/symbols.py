@@ -144,7 +144,7 @@ def left_out(repo: str | Path) -> Callable[[str], str | None]:
 
 def code_roots(repo: str | Path, cfg: config.Config | None = None) -> tuple[str, ...] | None:
     """Explicit code roots from .asbuilt/config.json (`code_roots`), else None = discover."""
-    return tuple(f"{r}/" for r in (cfg or config.load(repo)).code_roots) or None
+    return tuple(r.rstrip("/") + "/" for r in (cfg or config.load(repo)).code_roots) or None
 
 
 def index(repo: str | Path, ref: str = "HEAD", roots: tuple[str, ...] | None = None, *,
@@ -747,5 +747,5 @@ def _quals(path: str, text: _Text) -> frozenset[str]:
         return frozenset()
     f = backend.extract_file(path, source)
     found = {s.qualname for s in f.symbols} | set(f.aliases) | {alias for alias, *_ in f.reexports}
-    linked = langs.linking(path)
-    return frozenset(found | {linked.default_alias(path) or ""} if linked and f.default else found)
+    alias = linked.default_alias(path) if f.default and (linked := langs.linking(path)) else None
+    return frozenset(found | {alias} if alias else found)

@@ -1,4 +1,4 @@
-"""End-to-end stamp → check on the mini repo. Needs the drift binary; skipped otherwise."""
+"""Stamp → check on the mini repo, what a report comes to, and the audit of a whole vault."""
 
 import functools
 import subprocess
@@ -10,13 +10,12 @@ from asbuilt.checker import Finding, Report, ReportDisposition as Is
 from asbuilt.workspace import RecordStore
 from _helpers import V, _ack, _commit, _note, _sub, needs_drift
 
-pytestmark = needs_drift
-
 
 def _git(repo, *a):
     subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
 
 
+@needs_drift
 def test_snapshot_notes_bind_nothing_and_never_block(mini_repo):
     repo, vault = mini_repo, "vault"
     for note in ("Reference/Review 2026-01-01.md", "Sessions/log.md"):  # glob-declared, frontmatter-declared
@@ -30,6 +29,7 @@ def test_snapshot_notes_bind_nothing_and_never_block(mini_repo):
     _git(repo, "checkout", "--", "src")
 
 
+@needs_drift
 def test_verify_reports_unreconciled_notes(mini_repo):
     repo, vault = mini_repo, "vault"
     stp.stamp(repo, vault, "Modules/a.md", by="test")
@@ -43,6 +43,7 @@ def test_verify_reports_unreconciled_notes(mini_repo):
     _git(repo, "reset", "-q", "--hard", "HEAD~1")
 
 
+@needs_drift
 def test_constant_anchor_and_member_annotation(mini_repo):
     repo, vault = mini_repo, "vault"
     r = stp.stamp(repo, vault, "Modules/a.md", by="test")
@@ -103,13 +104,18 @@ _found = functools.partial(Finding, "a.py#f", "a.py", "f", was=None, now=None, n
     (ck.FRESH, [], [], Is.FRESH, Is.FRESH),
     (ck.SNAPSHOT, ["dated record; not checked against code"], [], Is.SNAPSHOT, Is.SNAPSHOT),
     (ck.CHANGED, [], [astdiff.COMMENT_ONLY, "moved"], Is.BENIGN, Is.BENIGN),
-    (ck.CHANGED, ["parse-error: b.py"], [astdiff.COMMENT_ONLY], Is.BENIGN, Is.BENIGN),
+    (ck.CHANGED, ["parse-error: b.py"], [astdiff.COMMENT_ONLY], Is.UNPARSED, Is.UNPARSED),
+    (ck.CHANGED, ["anchor-not-in-drift-output: b.py#g"], [astdiff.COMMENT_ONLY], Is.UNKNOWN, Is.UNKNOWN),
+    (ck.CHANGED, ["parse-error: b.py", "anchor-not-in-drift-output: b.py#g"], [astdiff.COMMENT_ONLY], Is.UNKNOWN, Is.UNKNOWN),
+    (ck.CHANGED, ["parse-error: b.py"], ["body"], Is.ACTIONABLE, Is.ACTIONABLE),
     (ck.CHANGED, [], [astdiff.COMMENT_ONLY, "body"], Is.ACTIONABLE, Is.ACTIONABLE),
     (ck.CHANGED, [ck.NO_STAMP], [], Is.ACTIONABLE, Is.ACTIONABLE),
     (ck.CHANGED, [ck.EDITED], ["body"], Is.ACTIONABLE, Is.ACTIONABLE),
     (ck.BROKEN, [], [astdiff.COMMENT_ONLY], Is.ACTIONABLE, Is.ACTIONABLE),
     (ck.UNKNOWN, [ck.EDITED], [], Is.UNCOVERED, Is.EDITED_UNCOMMITTED),
     (ck.UNKNOWN, [ck.WAS_DATED], [], Is.UNCOVERED, Is.EDITED_UNCOMMITTED),
+    (ck.UNKNOWN, [ck.EDITED, "parse-error: a.py"], [], Is.UNPARSED, Is.UNPARSED),
+    (ck.UNKNOWN, [ck.EDITED, "anchor-not-in-drift-output: b.py#g"], [], Is.UNKNOWN, Is.UNKNOWN),
     (ck.UNKNOWN, ["unbound"], [], Is.UNBOUND, Is.UNBOUND),
     (ck.UNKNOWN, ["parse-error: a.py", "parse-error: b.py"], [], Is.UNPARSED, Is.UNPARSED),
     (ck.UNKNOWN, ["checker-error: drift not found: install it"], [], Is.CHECKER_ERROR, Is.CHECKER_ERROR),
@@ -121,6 +127,7 @@ _found = functools.partial(Finding, "a.py#f", "a.py", "f", was=None, now=None, n
 def test_what_a_report_asks_for(state, reasons, kinds, says, editing):
     r = Report("N.md", state, reasons, [_found(kind=k) for k in kinds], _stamp())
     assert (ck.classify_report(r), ck.classify_report(r, editing=True)) == (says, editing)
+    assert ck.mechanically_benign(r) == (says is Is.BENIGN)
 
 
 @pytest.mark.unit
@@ -181,12 +188,27 @@ def test_an_audit_says_what_every_note_asks_for(every_kind, monkeypatch):
     assert (failed.benign, failed.actionable, failed.uncovered, failed.arrivals, failed.unchecked, failed.ack_counts) == ([], [], {}, {}, [], {})
 
 
-def test_an_audit_of_a_sparse_checkout_is_the_one_of_a_full_one(every_kind):
+def test_an_audit_of_a_sparse_checkout_is_the_one_of_a_full_one(every_kind, capsys):
     extras = {"include_arrivals": True, "include_unchecked": True, "include_ack_counts": True}
     full = au.audit_vault(RecordStore.at(every_kind, V), **extras)
     _git(every_kind, "sparse-checkout", "set", "--no-cone", "/*", "!/src/pkg/good.py", f"!/{V}/unstamped.md", f"!/{V}/body.md")
     assert not (every_kind / "src/pkg/good.py").exists() and not (every_kind / V / "body.md").exists()
     assert au.audit_vault(RecordStore.at(every_kind, V), **extras) == full
+    capsys.readouterr()
+    assert cli.main(["ack"]) == 1 and stp.never_stamped(["unstamped.md"]) in capsys.readouterr().out  # `ack` sees that note too
+
+
+@pytest.mark.parametrize("edit", [("Uses", "It uses"), ("`gone_()`", "`foo()`")])
+def test_what_was_not_compared_is_said_of_an_edited_note_too(repo, edit):
+    """As only "edited" it was a note without a stamp for its text, and `ack` made one, with the file as it was."""
+    (repo / "src/pkg/b.py").write_text("def new():\n    return 1\n\n\ndef gone_():\n    return 1\n")
+    _note(repo, "Uses `new()` and `gone_()`.")
+    _commit(repo)
+    _sub(repo, f"{V}/N.md", *edit)
+    _sub(repo, "src/pkg/b.py", "return 1\n\n\n", "return 2 +\n\n\n")
+    _git(repo, "add", "-A"); _git(repo, "commit", "-qm", "past the gate", "--no-verify")
+    r = ck.check(repo, V, "N.md", compare_edited=True)
+    assert (r.state, r.reasons) == (ck.UNKNOWN, [ck.EDITED, "parse-error: src/pkg/b.py"]) and ck.classify_report(r) is Is.UNPARSED
 
 
 def test_whoever_needs_the_audit_gets_the_same_answer(every_kind, capsys):

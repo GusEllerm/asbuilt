@@ -238,7 +238,7 @@ class _AsWritten:
     elsewhere now, so nothing counts as written later."""
 
     def __init__(self, git_repo: Path, doc: str, text: str, idx: sy.SymbolIndex, rs: list[sy.Resolution]):
-        self.repo, self.idx, self.hints = git_repo, idx, sy.module_hints(doc, text)
+        self.idx, self.hints = idx, sy.module_hints(doc, text)
         # The bare name of a file is no word in the code.
         self.words = {id(r.mention): r.mention.text for r in rs if all(c.kind != langs.FILE for c in r.candidates)}
         self.then = when_written(git_repo, doc, text, {*self.words.values()}) if self.words else None
@@ -246,8 +246,7 @@ class _AsWritten:
         self._there = functools.cache(self._now)
 
     def _now(self, path: str) -> Set[str]:
-        p = self.repo / path
-        return sy.quals(path, p.read_text(encoding="utf-8", errors="replace")) if p.is_file() else frozenset()
+        return sy.quals(path, self.idx.read(path))
 
     def __call__(self, r: sy.Resolution) -> sy.Resolution:
         if self.then is None or id(r.mention) not in self.words:

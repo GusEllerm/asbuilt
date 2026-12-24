@@ -1,6 +1,6 @@
 import pytest
 
-from asbuilt import astdiff, audit as au, checker as ck, cli, gitx, moves, stamp as stp, stamps as st, symbols as sy
+from asbuilt import astdiff, audit as au, checker as ck, cli, drift_io, gitx, moves, stamp as stp, stamps as st, symbols as sy
 from asbuilt.langs import python
 from asbuilt.workspace import RecordStore
 from _helpers import V, _ack, _commit, _git, _note, _state, _sub, _verify
@@ -117,7 +117,7 @@ def test_notes_about_the_same_code_search_the_history_once(repo, monkeypatch):
     _commit(repo)
     _sub(repo, "src/pkg/box.py", "class Box:\n", "class Box:\n    size = 0\n\n")
     searched, real = [], gitx.diff_bases
-    monkeypatch.setattr(gitx, "diff_bases", lambda repo, doc, *a: searched.append(doc) or real(repo, doc, *a))
+    monkeypatch.setattr(gitx, "diff_bases", lambda repo, doc, *a, **kw: searched.append(doc) or real(repo, doc, *a, **kw))
     rs = {r.note: r for r in au.verify(repo, V)}
     assert len(searched) == 1 and searched[0].startswith(f"{V}/N")
     assert {f.base_commit for i in range(5) for f in rs[f"N{i}.md"].findings} == {gitx.run(repo, "rev-parse", "HEAD").strip()}
@@ -135,7 +135,7 @@ def test_what_one_note_finds_is_no_answer_for_another_text_or_note(repo, monkeyp
     assert moves.stamped_source(code, f"{V}/N.md", target, b)[1] == BOX
     assert moves.stamped_source(code, f"{V}/N.md", target, other) == (None, None)
     code, bases = _view(repo), {f"{V}/N.md": ["HEAD"]}
-    monkeypatch.setattr(gitx, "diff_bases", lambda repo, doc, *a: iter(bases.get(doc, ())))
+    monkeypatch.setattr(gitx, "diff_bases", lambda repo, doc, *a, **kw: iter(bases.get(doc, ())))
     assert moves.stamped_source(code, f"{V}/M.md", target, b) == (None, None)
     assert moves.stamped_source(code, f"{V}/N.md", target, b) == ("HEAD", BOX)
     # From here on it is known, for hashes that say all there is to know about the text. These don't:
@@ -182,17 +182,82 @@ def test_a_copy_counts_when_nothing_says_when_the_note_was_stamped(repo, tmp_pat
     assert _state(repo, "N.md").state == ck.BROKEN and _verify() == 1
 
 
-def test_code_that_moved_after_an_ack_of_its_decorator(repo):
-    """drift.lock says nothing of that ack, but it does say when the note was stamped, and there was no copy then."""
+NAME = 'Box [v1.0] (ä+b) "x".md'  # git looks for it with a pattern
+
+
+def _say_again(repo, how, *files):
+    """The note is right about the code as it is now, and drift.lock doesn't show when that was said."""
+    if how == "decorator":
+        for f in files:
+            _sub(repo, f"src/pkg/{f}.py", "@deco\n", "@deco\n@deco\n")
+    elif how == "edit":
+        _sub(repo, f"{V}/{NAME}", "counts", "still counts")
+    else:
+        _ack(repo, NAME)
+    lock = (repo / "drift.lock").read_text()
+    _commit(repo)
+    assert (repo / "drift.lock").read_text() == lock and st.load(repo / V).latest(NAME).verdict == (st.UPDATE if how == "edit" else st.ACK)
+
+
+@pytest.mark.parametrize("how", ["decorator", "edit", "ack"])
+def test_a_copy_that_was_there_when_the_note_was_last_stamped(repo, how, capsys):
+    """By the commit that bound the note, the code had moved to the copy: that was made since."""
     (repo / "src/pkg/box.py").write_text(BOX)
-    _note(repo, "`Box.area()` counts.")
+    _note(repo, "`Box.area()` counts.", NAME)
     _commit(repo)
-    _sub(repo, "src/pkg/box.py", "@deco\n", "@deco\n@deco\n")
+    (repo / "src/pkg/copy.py").write_text(BOX)
     _commit(repo)
+    _say_again(repo, how, "box", "copy")
+    (repo / "src/pkg/box.py").unlink()
+    _git(repo, "commit", "-qam", "past the gate", "--no-verify")
+    r = _state(repo, NAME)
+    assert r.state == ck.BROKEN and [f.kind for f in r.findings] == ["anchor-missing"] and _verify() == 1
+    capsys.readouterr()
+    assert cli.main(["ack"]) == 1 and f"BROKEN   {NAME}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("how, state", [("edit", ck.CHANGED), ("ack", ck.CHANGED), ("decorator", ck.BROKEN)])
+def test_code_that_moved_after_the_note_was_stamped_again(repo, how, state):
+    """After an ack of a decorator nothing says when the note was bound to the code as it is, so the last commit decides, and that has it
+    where it moved to."""
+    (repo / "src/pkg/box.py").write_text(BOX)
+    _note(repo, "`Box.area()` counts.", NAME)
+    _commit(repo)
+    _say_again(repo, how, "box")
     _git(repo, "mv", "src/pkg/box.py", "src/pkg/moved.py")
     _git(repo, "commit", "-qm", "past the gate", "--no-verify")
-    r = _state(repo, "N.md")
-    assert ck.mechanically_benign(r) and [f.kind for f in r.findings] == ["moved"] and _verify() == 0
+    r = _state(repo, NAME)
+    assert r.state == state and ck.mechanically_benign(r) == (state == ck.CHANGED) and _verify() == (state == ck.BROKEN)
+
+
+@pytest.mark.parametrize("since", ["renamed", "dropped by a conflict", "not committed"])
+def test_when_another_note_was_bound_says_nothing(repo, since):
+    """The first one was, before there was a copy, and it is bound to the same code."""
+    (repo / "src/pkg/box.py").write_text(BOX)
+    _note(repo, "See `src/pkg/box.py#Box.area`.", "First.md")
+    _commit(repo)
+    (repo / "src/pkg/copy.py").write_text(BOX)
+    _commit(repo)
+    note = "Later.md"
+    _note(repo, "Of two boxes, `box.py` has the first, with `Box.area()`.", note)
+    if since == "not committed":
+        stp.stamp(repo, V, note, by="t")
+    else:
+        _commit(repo)
+    assert set(st.load(repo / V).latest(note).bindings) == {"src/pkg/box.py#Box"}
+    if since == "renamed":
+        _git(repo, "mv", f"{V}/{note}", f"{V}/Last.md")
+        note = "Last.md"
+        _commit(repo)
+    elif since == "dropped by a conflict":
+        blocks = (repo / "drift.lock").read_text().split("[[bindings]]")
+        (repo / "drift.lock").write_text("[[bindings]]".join(b for b in blocks if note not in b))
+        _git(repo, "commit", "-qam", "x", "--amend", "--no-verify")
+        assert not list(gitx.diff_bases(repo, f"{V}/{note}", "src/pkg/box.py#Box", drift_io.lock(repo)[f"{V}/First.md", "src/pkg/box.py#Box"], own_only=True))
+    (repo / "src/pkg/box.py").unlink()
+    _git(repo, "commit", "-qm", "past the gate", "--no-verify", "src/pkg/box.py")
+    r = _state(repo, note)
+    assert r.state == ck.BROKEN and [f.kind for f in r.findings] == ["anchor-missing"] and _verify() == 1
 
 
 @pytest.mark.parametrize("scheme", ["py2:", ""])
@@ -269,6 +334,21 @@ def test_a_module_that_moved_may_have_other_comments(repo, edit, kind):
     _sub(repo, "src/bounds.mjs", *edit)
     _git(repo, "add", "-A")
     assert [f.kind for f in _state(repo, "N.md").findings] == [kind]
+
+
+def test_one_of_two_names_that_moved_past_the_gate(repo):
+    """The other one is still in the last commit where it was, and says nothing about this one."""
+    (repo / "src/limits.py").write_text("LIMIT = 5\nFLOOR = 1\n")
+    _note(repo, "Between `FLOOR` and `LIMIT`.")
+    _commit(repo)
+    (repo / "src/limits.py").write_text("FLOOR = 1\n")
+    (repo / "src/numbers.py").write_text("LIMIT = 5\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "past the gate", "--no-verify")
+    records = RecordStore.at(repo, V)
+    b = records.stamps.latest("N.md").bindings["src/limits.py"]
+    assert moves.moves(moves.CodeView(records.ws), f"{V}/N.md", "src/limits.py", b, lambda: sy.index_worktree(repo)) \
+        == {"LIMIT": "src/numbers.py", "FLOOR": None}
 
 
 def test_a_name_without_a_hash_has_not_moved_with_the_others(limits):

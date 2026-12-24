@@ -100,3 +100,34 @@ def test_the_gate_forgets_deleted_and_renamed_notes(mini_repo, monkeypatch):
     assert {r.note: r.state for r in au.verify(mini_repo, "vault")} == {"Modules/a-new.md": ck.FRESH}
     _git(mini_repo, "commit", "-qm", "moved")
     assert _git(mini_repo, "status", "--porcelain", "-uno") == ""  # the lock and the stamps were staged with it
+
+
+@pytest.mark.parametrize("vault_rel", ["docs", ""])
+def test_which_commits_changed_the_stamps_of_a_note(tmp_path, vault_rel):
+    """Also one that only puts a new stamp in the place of the old, and in the folder from before 0.3. Not the move out of that."""
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "config", "diff.renames", "true")
+    name = 'C (1+1) [ä] "b".md'
+    stamps, commits = {n: _s(n, "1", "1") for n in ("A.md", "Abmd", name)}, []
+
+    def commit(folder, **changed):
+        for n, when in changed.items():
+            n = {"A": "A.md", "B": "Abmd", "C": name}[n]
+            stamps[n] = _s(n, "1", when)
+        p = tmp_path / vault_rel / folder / "stamps.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("".join(s.to_json() + "\n" for s in stamps.values()))
+        _git(tmp_path, "add", "-A")
+        _git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
+        commits.append(_git(tmp_path, "rev-parse", "HEAD").strip())
+    commit(".livedocs")
+    commit(".livedocs", A="2", C="2")
+    commit(".livedocs", B="3")
+    _git(tmp_path, "mv", str(tmp_path / vault_rel / ".livedocs"), str(tmp_path / vault_rel / ".asbuilt"))
+    commit(".asbuilt")
+    commit(".asbuilt", C="5")
+    commit(".asbuilt", A="6")
+    first, second, *_, c, a = commits
+    assert st.changes(tmp_path, vault_rel, "A.md", first) == [a, second]
+    assert st.changes(tmp_path, vault_rel, name, first) == [c, second]
+    assert st.changes(tmp_path, vault_rel, name, c) == [] == st.changes(tmp_path, vault_rel, "D.md", first)

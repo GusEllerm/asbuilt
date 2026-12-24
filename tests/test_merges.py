@@ -916,3 +916,48 @@ def test_one_branch_renames_the_note_and_the_other_edits_it(repo, capsys):
     _commit(repo)
     assert st.load(repo / V, as_written=True).for_note("N.md") == [] and {d for d, _ in drift_io.lock(repo) if "N.md" in d} == set()
     assert "src/pkg/b.py#beam" in st.load(repo / V).latest("Renamed.md").bindings and _verify() == 0
+
+
+# --- where code is that a merge brought together with a note, and that is gone from its file
+
+BOX = "class Box:\n    size = 1\n\n    def area(self):\n        return 2\n"
+
+
+@pytest.fixture
+def box(repo):
+    (repo / "src/pkg/box.py").write_text(BOX)
+    _note(repo, "N.md", "`Box.area()` counts.")
+    _commit(repo)
+    _git(repo, "branch", "side")
+    return repo
+
+
+def test_code_that_one_branch_moved_and_an_edit_of_the_other(box):
+    """The note has a later stamp, from the branch that moved the code. That one is about the new place, and doesn't make a copy of it."""
+    _git(box, "mv", "src/pkg/box.py", "src/pkg/moved.py")
+    _commit(box)
+    assert st.load(box / V).latest("N.md").bindings.keys() == {"src/pkg/moved.py#Box"}
+    _git(box, "checkout", "-q", "side")
+    _sub(box, f"{V}/N.md", "counts", "still counts")
+    _commit(box)
+    _git(box, "checkout", "-q", "main")
+    _merge(box)
+    r = _state(box, "N.md")
+    assert [f.kind for f in r.findings] == ["moved"] and ck.mechanically_benign(r) and _verify() == 0
+
+
+def test_a_copy_that_was_there_when_a_merge_stamped_the_note(box):
+    """The note was edited in the merge itself, which `git log` passes over unless it is told not to."""
+    _git(box, "checkout", "-q", "side")
+    (box / "src/pkg/copy.py").write_text(BOX)
+    _commit(box)
+    _git(box, "checkout", "-q", "main")
+    _git(box, "commit", "-qm", "x", "--allow-empty")
+    _git(box, "merge", "-q", "--no-commit", "--no-ff", "side")
+    _sub(box, f"{V}/N.md", "counts", "still counts")
+    lock = (box / "drift.lock").read_text()
+    _commit(box)
+    assert (box / "drift.lock").read_text() == lock and gitx.run(box, "rev-parse", "HEAD^2")
+    (box / "src/pkg/box.py").unlink()
+    _git(box, "commit", "-qam", "past the gate", "--no-verify")
+    assert _state(box, "N.md").state == ck.BROKEN and _verify() == 1

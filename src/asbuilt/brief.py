@@ -282,7 +282,7 @@ def _is_folder_note(n: Note) -> bool:
 
 
 def _stale(r: ck.Report | None) -> bool:
-    return r is not None and r.state in (ck.CHANGED, ck.BROKEN) and not ck.mechanically_benign(r)
+    return r is not None and ck.classify_report(r) is ck.ReportDisposition.ACTIONABLE
 
 
 def _load(vault: Path) -> dict[str, Note]:
@@ -518,7 +518,7 @@ class Brief:
                 dated.append(n.rel)
             elif r is None or r.reasons == ["unbound"]:
                 rest.append(n.rel)
-            elif r.state == ck.UNKNOWN:
+            elif r.state == ck.UNKNOWN or r.reasons and not _stale(r):  # with code that wasn't compared
                 edited += [n.rel] if r.reasons == [ck.EDITED] else []  # `unparsed` names the others
             elif not _stale(r):
                 (found if r.state == ck.FRESH and r.stamp and r.stamp.reason == st.FOUND else good).append(n.rel)

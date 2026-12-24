@@ -148,10 +148,12 @@ def _stamp(records: RecordStore, code: CodeView, note: str, by: str, verdict: st
     ack = verdict == st.ACK and not rules and not (previous and previous.snapshot)
     p = plan(ws, note, text, idx or sy.index_worktree(repo), previous, file_anchors=file_anchors, ack=ack, rules=rules, code=code)
     quals, raws = p.quals, p.raws
-    sigs: dict[str, str] = {}
+    # The bindings to a file that can't be read here. Only a person can say that the note is right about it as it is now.
+    held = p.carried if ack and by in st.MECHANICAL else {}
+    sigs = {t: b.sig for t, b in held.items()}
     failed: list[str] = []
     fallback: list[str] = []
-    for target in sorted(quals.keys() | raws.keys()):
+    for target in sorted((quals.keys() | raws.keys()) - held.keys()):
         try:
             sigs[target] = records.link(note, target)
         except (drift_io.DriftMissing, drift_io.DriftStopped):
@@ -181,6 +183,9 @@ def _stamp(records: RecordStore, code: CodeView, note: str, by: str, verdict: st
 
     bindings: dict[str, st.Binding] = {}
     for target, sig in sorted(sigs.items()):
+        if target in held:
+            bindings[target] = held[target]
+            continue
         deco = ""
         members: dict[str, str] = {}
         path = target.split("#", 1)[0]

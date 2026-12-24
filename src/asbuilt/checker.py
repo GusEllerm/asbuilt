@@ -215,8 +215,8 @@ def check(repo: str | Path, vault_rel: str, note: str, *, drift_json: dict[str, 
     warnings = [f"mentions `{d}`, which does not exist in src" for d in stamp.dangling]
     report = Report(note, state, reasons, findings, stamp, warnings)
     if edited:
-        if state not in (CHANGED, BROKEN) or mechanically_benign(report):
-            return Report(note, UNKNOWN, [EDITED], stamp=latest)
+        if state not in (CHANGED, BROKEN) or _mechanical(report):  # with what couldn't be compared, or a stamp for the text would cover that
+            return Report(note, UNKNOWN, [EDITED, *reasons], stamp=latest)
         report.reasons.insert(0, EDITED)
     return report
 
@@ -349,11 +349,16 @@ def _names_path(text: str, path: str) -> bool:
     return False
 
 
+def _mechanical(r: Report) -> bool:
+    return r.state == CHANGED and bool(r.findings) and all(f.kind in MECHANICAL_KINDS for f in r.findings)
+
+
 def mechanically_benign(r: Report) -> bool:
     """True when every finding is provably benign to the mentioned members: comment/docstring-only
     edits, verified pure moves, or 'the class changed elsewhere'. Such a report can be acked
-    mechanically with a recorded reason; it must never be treated as fresh silently."""
-    return r.state == CHANGED and bool(r.findings) and all(f.kind in MECHANICAL_KINDS for f in r.findings)
+    mechanically with a recorded reason; it must never be treated as fresh silently. Not with a reason beside the findings: that is
+    code which wasn't compared, and an ack would cover it too."""
+    return _mechanical(r) and not r.reasons
 
 
 class ReportDisposition(Enum):
@@ -365,11 +370,11 @@ class ReportDisposition(Enum):
     ACTIONABLE = "actionable"  # somebody has to read it
     UNPARSED = "unparsed"  # nothing is known against it, but a file that it names can't be read here
     EDITED_UNCOMMITTED = "edited-uncommitted"  # the commit that contains the edit stamps it
-    UNCOVERED = "uncovered"  # no stamp is about its text, and no commit is going to make one: `ack` does
+    UNCOVERED = "uncovered"  # no stamp is about its text, and no commit is going to make one: `ack` does. Its code is as it was
     UNBOUND = "unbound"  # it names no code
     SNAPSHOT = "snapshot"  # a dated record
     CHECKER_ERROR = "checker-error"  # drift didn't run, so nothing was checked
-    UNKNOWN = "unknown"  # nothing can be said, for a reason of its own: the note is gone or was never stamped, or drift leaves it out
+    UNKNOWN = "unknown"  # nothing can be said, for a reason of its own: the note is gone or was never stamped, or drift leaves code of it out
 
     @property
     def holds(self) -> bool:
@@ -384,15 +389,18 @@ def classify_report(r: Report, *, editing: bool = False) -> ReportDisposition:
         return ReportDisposition.CHECKER_ERROR
     if r.state == SNAPSHOT:
         return ReportDisposition.SNAPSHOT
-    if r.state in (CHANGED, BROKEN):  # whatever else there is to say about it
-        return ReportDisposition.BENIGN if mechanically_benign(r) else ReportDisposition.ACTIONABLE
+    if mechanically_benign(r):
+        return ReportDisposition.BENIGN
+    if r.state in (CHANGED, BROKEN) and not _mechanical(r):  # whatever else there is to say about it
+        return ReportDisposition.ACTIONABLE
     if r.state == FRESH:
         return ReportDisposition.FOUND_UNCHECKED if r.stamp and r.stamp.reason == st.FOUND else ReportDisposition.FRESH
-    if whys & {EDITED, WAS_DATED}:
+    # Nothing is known against the note. What isn't known decides, and first of all whether there is code that wasn't compared.
+    if whys and whys <= {EDITED, WAS_DATED}:
         return ReportDisposition.EDITED_UNCOMMITTED if editing else ReportDisposition.UNCOVERED
-    if whys and whys <= {UNBOUND, PARSE_ERROR}:
-        return ReportDisposition.UNPARSED if PARSE_ERROR in whys else ReportDisposition.UNBOUND
-    return ReportDisposition.UNKNOWN
+    if PARSE_ERROR in whys and whys <= {PARSE_ERROR, EDITED, UNBOUND}:
+        return ReportDisposition.UNPARSED
+    return ReportDisposition.UNBOUND if whys == {UNBOUND} else ReportDisposition.UNKNOWN
 
 
 def unparsed_files(r: Report) -> list[str]:
