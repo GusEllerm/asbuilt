@@ -114,15 +114,48 @@ def _gate(repo: Path, vault_rel: str, cfg: Config) -> int:
             return 1
     if not changed:
         return 0  # the commit has what the last one had
-    # From here on another command could undo what this one goes by: an ack that is made while this runs waits, or the copy
-    # back at the end would drop it, and whether there is anything to check depends on the records too.
     records = RecordStore(Workspace(repo, repo, vault_rel, cfg))
+    if _unrelated(records, changed):
+        return 0
+    # From here on another command could undo what this one goes by: an ack that is made while this runs waits, or the copy
+    # back at the end would drop it. So all of it is read again, too.
     with records.writing():
         return _look(records)
 
 
+def _staged_lock(repo: Path) -> dict[tuple[str, str], str] | None:
+    """drift.lock as this commit has it."""
+    from .. import drift_io, gitx
+    text = gitx.blob_at(repo, "", "drift.lock")
+    return drift_io.parse_lock(text) if text is not None else None
+
+
+def _unrelated(records: RecordStore, changed: list[str]) -> bool:
+    """Whether a commit of these files has nothing to do with the notes or their records, so that it needn't wait for whoever
+    writes those. With `git commit -a` or `git commit <path>` waiting does harm: git keeps the index to itself meanwhile, and an `ack`
+    that this waits for can't stage what it acked.
+
+    Read without the lock, and it writes nothing. True is certain enough: every binding is in drift.lock, in the staged one or in the
+    note's stamp at any moment of a write, and one that is only being made could as well come after this commit. False says
+    nothing, not even that something is wrong: drift may be halfway through writing drift.lock. `_look` finds out."""
+    from .. import arrivals, drift_io, staged as sg, stamps as st
+    ws = records.ws
+    repo, vault_rel = ws.git_root, ws.vault_rel
+    relevant = [p for p in changed if not ws.ignored(p)]
+    if set(sg.records(repo, vault_rel)) & set(changed) or _notes_in(relevant, vault_rel):
+        return False
+    try:
+        staged_lock = _staged_lock(repo)
+        if staged_lock is None and not (repo / "drift.lock").exists():
+            return False
+        lock = {**records.lock, **(staged_lock or {})}
+        return not set(relevant) & records.bound_files(lock) and not arrivals.notes(repo, vault_rel, relevant, records.stamps, lock, ws.config)
+    except (drift_io.DriftError, st.Unreadable, OSError):
+        return False
+
+
 def _look(records: RecordStore) -> int:
-    """The gate, for a commit that changes something, with the lock held."""
+    """The gate, for a commit that may have to do with the notes, with the lock held."""
     from .. import affected as af, arrivals, drift_io, gitx, staged as sg
     from ..workspace import SnapshotSession
     ws = records.ws
@@ -131,8 +164,7 @@ def _look(records: RecordStore) -> int:
     # Fast path: no staged note, no staged file any note is bound to and no new name a note was waiting for
     # (site content, an asset) means nothing to stamp or check, so nothing to run, drift included.
     relevant = [p for p in changed if not ws.ignored(p)]
-    lock_text = gitx.blob_at(repo, "", "drift.lock")  # the staged one, which this commit contains
-    staged_lock = drift_io.parse_lock(lock_text) if lock_text is not None else None
+    staged_lock = _staged_lock(repo)
     if staged_lock is None and not (repo / "drift.lock").exists() and (why := af.records_missing(None, records.stamps, vault_rel)):
         print(f"asbuilt: commit blocked: {why}: git checkout HEAD -- drift.lock")
         return 1
@@ -160,7 +192,7 @@ def _look(records: RecordStore) -> int:
         print(f"asbuilt: commit blocked: {e}. (Or commit with --no-verify; CI's asbuilt verify still checks.)")
         return 1
     with SnapshotSession(records, seed_records_from_repo=False) as session:
-        return _check(records, session, changed, waiting, _asks_later(repo, ws.config))
+        return _check(session, changed, waiting, _asks_later(repo, ws.config))
 
 
 def _asks_later(repo: Path, cfg: Config) -> bool:
@@ -172,27 +204,27 @@ def _asks_later(repo: Path, cfg: Config) -> bool:
     return bool(branch) and branch not in gitx.default_branches(repo)
 
 
-def _waited(records: RecordStore, session: SnapshotSession, changed: list[str]) -> list[tuple[str, list[str]]]:
+def _waited(session: SnapshotSession, changed: list[str]) -> list[tuple[str, list[str]]]:
     """Edited notes that waited on changes made before this commit, with those changes: by earlier commits of a
     branch, on the branch being merged, or by a merge since, which no gate saw. The edit, or the merge of
     two, vouches for the whole note, so it must not settle them without a word."""
     from .. import affected as af, check as ck, gitx
-    repo = records.ws.git_root
+    repo = session.ws.git_root
     merging = gitx.merging(repo)
-    prefix = records.ws.doc("")
+    prefix = session.ws.doc("")
     edited = [p[len(prefix):] for p in changed if p.startswith(prefix) and p.endswith(".md") and (session.ws.files_root / p).exists()]
     if not merging:
-        edited = [n for n in edited if ck.was_waiting(records, n)]
+        edited = [n for n in edited if ck.was_waiting(session.records, n)]
     out = [(r.note, ck.waited(repo, r, changed, ["HEAD", *merging])) for r in af.reports(session.records, edited, compare_edited=True)
            if r.state in (ck.CHANGED, ck.BROKEN) and ck.EDITED in r.reasons and not ck.mechanically_benign(r)]  # a rename settles nothing
     return [(note, targets) for note, targets in out if targets]
 
 
-def _check(records: RecordStore, session: SnapshotSession, changed: list[str], waiting: dict[str, list[str]], later: bool) -> int:
+def _check(session: SnapshotSession, changed: list[str], waiting: dict[str, list[str]], later: bool) -> int:
     from .. import ack, affected as af, arrivals, brief, check as ck, render, stamp as stp, symbols as sy
     repo, snap, vault_rel = session.ws.git_root, session.ws.files_root, session.ws.vault_rel
     index = functools.cache(lambda: sy.index(snap, "WORKTREE"))  # of the staged tree, for every stamp here
-    settled = _waited(records, session, changed)
+    settled = _waited(session, changed)
     # Notes being committed are vouched for at this commit: stamp any staged note whose text differs from
     # its last stamp (new notes included), in the snapshot, so it binds exactly the staged content.
     stamped, wrote, known = _stamp_staged_notes(session, changed, index)

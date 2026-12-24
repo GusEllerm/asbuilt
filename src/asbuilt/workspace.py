@@ -155,7 +155,7 @@ class RecordStore:
 
     @contextlib.contextmanager
     def all_or_nothing(self) -> Iterator[None]:
-        """For the bindings of a note and its stamp, which comes last: if that isn't reached, drift.lock is put back. A note with
+        """For the bindings of a note and its stamps, which come last: if those aren't reached, drift.lock is put back. A note with
         bindings and no stamp was taken for one that somebody had stamped."""
         with self._changing(), drift_io.or_as_it_was(self.ws.files_root):
             yield
@@ -183,7 +183,7 @@ class RecordStore:
     def rename(self, old: str, new: str) -> None:
         """Give a renamed note its records under its new name. A rename vouches for nothing: stamped as a new
         note, one whose code had changed came out verified."""
-        with self._changing():
+        with self.all_or_nothing():
             drift_io.rename(self.ws.files_root, self.ws.doc(old), self.ws.doc(new))
             st.rename(self.ws.vault, old, new)
 
@@ -224,8 +224,6 @@ class RecordStore:
                         p.unlink(missing_ok=True)
                     else:
                         writer.replace_file(p, data)
-                with contextlib.suppress(gitx.GitError):  # the first of the two may be staged already
-                    staged.stage_records(self.ws.git_root, vault_rel)
                 if isinstance(e, gitx.GitError):
                     raise gitx.GitError(f"nothing was recorded, because git can't stage the records: {e}") from e
                 raise

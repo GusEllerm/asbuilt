@@ -24,6 +24,7 @@ What changed for people who use asbuilt. How to upgrade is in
 - One lock for the whole checkout. The old one was the vault's, though `drift.lock` belongs to all of them, and `ack`, `compact`,
   `rebind` and the gate read the records, or staged them, outside it: what another command wrote in between could be lost. Now each
   holds the lock from its first look to its last write. An `ack` made while a commit is being checked waits, where the commit could undo it.
+- A commit that has nothing to do with the notes, their records or code they mention waits for nobody.
 - The lock doesn't depend on how the folder is written. Reached through a link (`/var/…` and `/private/var/…` on a Mac), a process
   waited a minute for itself and gave up. Threads of one process wait for each other too.
 - It is `asbuilt-write.lock` in git's own folder. Each worktree has its own. **0.5 and 0.6 don't wait for each other,** so
@@ -31,8 +32,10 @@ What changed for people who use asbuilt. How to upgrade is in
 - A command that finds the records busy for a minute says so and ends with 2. `compact` ended in a traceback.
 - `drift.lock` and the stamps are replaced whole. The gate and `ack` wrote over them, so an interruption could leave half a file.
   And where drift itself fails or is killed halfway, `drift.lock` is put back as it was.
-- If git can't stage the records, `ack` says so and what to do. If they came from a copy of what is staged, the ones that were there
-  stay: with `*.lock` in `.gitignore`, a commit that was blocked could still drop bindings from `drift.lock`.
+- If git can't stage the records, `ack` and `stamp --all` say so and what to do. If they came from a copy of what is staged, the ones
+  that were there stay, on disk and in git's index: with `*.lock` in `.gitignore`, a commit that was blocked could still drop bindings
+  from `drift.lock`, and with `*.jsonl` in it `drift.lock` was staged without the stamps.
+- A rename that can't be written to the stamps isn't written to `drift.lock` either.
 - Commands that write the records need to write in git's own folder now, also `stamp`, `compact` and `rebind`. Where a sandbox doesn't
   allow that, they say that the records can't be locked.
 
@@ -50,7 +53,8 @@ What changed for people who use asbuilt. How to upgrade is in
 - When `ack` settles a conflict in `drift.lock`, each binding stays with its note. Where two branches bound two notes to the same code, or
   one branch went on to another note, a binding could be lost or go to the wrong note.
 - When drift takes too long or is killed while a note is stamped, the command stops, and the note keeps the records it had. It was
-  stamped without that binding, and a change to that code passed from then on. A fingerprint that timed out once is asked for again, too.
+  stamped without that binding, and a change to that code passed from then on. The same goes for a binding that is to be dropped. A
+  fingerprint that timed out once is asked for again, too.
 - `git config asbuilt.drift` counts for its own repository only, also when one process works in several.
 - `ack` without a `drift.lock` says to restore it, as the gate does. It made a new one with only its own bindings.
 - A stamp whose note is gone no longer makes a command read the whole vault again each time it looks at the stamps.

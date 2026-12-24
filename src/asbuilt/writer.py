@@ -19,7 +19,7 @@ def replace_file(path: Path, data: bytes) -> None:
     leaves the old one. The file keeps its mode, and a link stays a link to it."""
     p = Path(os.path.realpath(path))
     p.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=p.name, dir=p.parent)
+    fd, tmp = tempfile.mkstemp(prefix=f".{p.name}.", dir=p.parent)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)

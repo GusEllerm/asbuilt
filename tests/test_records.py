@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from asbuilt import check as ck, cli, config, drift_io, githook, gitx, install, names, staged, stamp as stp, stamps as st, workspace, writer
+from asbuilt import arrivals, check as ck, cli, config, drift_io, githook, gitx, install, names, staged, stamp as stp, stamps as st, workspace, writer
 from asbuilt.hooks import pre_commit, read_gate, stop_heads_up
 from asbuilt.workspace import RecordStore, SnapshotSession, Workspace
 from _helpers import STAMPS, V, _ack, _commit, _git, _note, _state, _sub, _verify, clone
@@ -487,6 +487,7 @@ def test_each_command_is_one_writer_from_its_first_look_to_its_last_write(repo, 
     watch(st, "_flocked", "lock", lambda p: str(p) == here)
     watch(st, "load", "read", lambda v: Path(v).resolve() == repo / V)
     watch(drift_io, "lock", "read", lambda r: Path(r).resolve() == repo)
+    watch(arrivals, "notes", "names", lambda r: Path(r).resolve() == repo)
     was = (repo / "drift.lock").read_bytes(), (repo / STAMPS).read_bytes()
     changes = {"compact": lambda: stp.compact(repo, V), "stamp --all": lambda: stp.stamp_all(repo, V), "rebind": lambda: stp.rebind(repo, V, reason="r")}
     for command in ("compact", "stamp --all", "rebind", "ack A.md -m x"):
@@ -498,13 +499,15 @@ def test_each_command_is_one_writer_from_its_first_look_to_its_last_write(repo, 
             assert events[0] == "lock" and events.count("lock") == 1 and "read" in events, command
             assert command.startswith("ack") or (repo / STAMPS).read_bytes() != was[1], command
     _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "past the gate")
     for change, blocked in (("return x + 1", True), ("return  x", False)):
         _git(repo, "checkout", "-q", "HEAD", "--", "src")
         _sub(repo, "src/pkg/a.py", "return x", change)
         _git(repo, "add", "-A")
         events.clear()
         assert pre_commit.main() == int(blocked)
-        assert events[0] == "lock" and events.count("lock") == 1
+        # It looks at drift.lock and the stamps before that, too, and what it goes by it reads again.
+        assert events.count("lock") == 1 and events[:6] == ["read", "read", "lock", "read", "read", "names"]
 
 
 @pytest.fixture
@@ -560,20 +563,126 @@ def test_a_copy_without_git_is_locked_in_its_cache(tmp_path):
     assert not st.held(tmp_path)
 
 
-def test_another_process_that_writes_is_waited_for(repo, impatient, capsys):
+@pytest.mark.unit
+def test_asking_about_the_lock_of_a_copy_writes_nothing(tmp_path):
+    """`held` made the cache folder, and in a folder that can't be written to it ended in a traceback, as `writing` did."""
+    (tmp_path / "v").mkdir()
+    assert not st.held(tmp_path / "v") and st.lock_path(tmp_path / "v").name == "write.lock"
+    assert not list((tmp_path / "v").iterdir())
+    (tmp_path / "v").chmod(0o555)
+    try:
+        assert not st.held(tmp_path / "v")
+        with pytest.raises(st.Busy, match="can't be locked"), st.writing(tmp_path / "v"):
+            pass
+        assert not list((tmp_path / "v").iterdir())
+    finally:
+        (tmp_path / "v").chmod(0o755)
+    with st.writing(tmp_path / "v"):  # and it is there for whoever takes it
+        assert (tmp_path / "v/.asbuilt/cache/.gitignore").read_text() == "*\n"
+
+
+@contextlib.contextmanager
+def _another_writes(repo):
+    """Another process has the lock meanwhile."""
     holds = subprocess.Popen([sys.executable, "-c", "import sys\nfrom asbuilt import stamps as st\nwith st.writing(sys.argv[1]):\n"
                               "    print('ready', flush=True)\n    sys.stdin.readline()", str(repo / V)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    assert holds.stdout.readline() == "ready\n"
-    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
-    assert _verify() == 1  # reading needs no lock
-    for command in (["ack", "A.md", "-m", "x"], ["compact"], ["rebind"], ["stamp", "--all"]):
-        capsys.readouterr()
-        assert cli.main(command) == 2 and "another asbuilt has been writing" in capsys.readouterr().err
-    assert pre_commit.main() == 0  # nothing is staged, so there is nothing to wait for
-    _commit(repo, blocked=True)
-    assert "another asbuilt has been writing" in capsys.readouterr().out
-    holds.communicate("\n", timeout=30)
+    try:
+        assert holds.stdout.readline() == "ready\n"
+        yield
+    finally:
+        holds.communicate("\n", timeout=30)
+
+
+BUSY = "another asbuilt has been writing"
+
+
+def test_another_process_that_writes_is_waited_for(repo, impatient, capsys):
+    with _another_writes(repo):
+        _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+        assert _verify() == 1  # reading needs no lock
+        for command in (["ack", "A.md", "-m", "x"], ["compact"], ["rebind"], ["stamp", "--all"]):
+            capsys.readouterr()
+            assert cli.main(command) == 2 and BUSY in capsys.readouterr().err
+        assert pre_commit.main() == 0  # nothing is staged, so there is nothing to wait for
+        _commit(repo, blocked=True)
+        assert BUSY in capsys.readouterr().out
     assert cli.main(["ack", "A.md", "-m", "x"]) == 0
+
+
+def test_a_commit_that_has_nothing_to_do_with_the_notes_waits_for_nobody(repo, impatient, monkeypatch, capsys):
+    """With `git commit -a` git has the index while the gate waits, so an `ack` that it waited for could not stage what it acked."""
+    _note(repo, "Will use `later()`.")
+    _commit(repo)
+    clean = lambda: _git(repo, "reset", "-q", "--hard")
+    related = {
+        "code a note is bound to": lambda: _sub(repo, "src/pkg/a.py", "return x", "return x + 1"),
+        "a note": lambda: _sub(repo, f"{V}/A.md", "Uses", "It uses"),
+        "a name a note waits for": lambda: (repo / "src/pkg/b.py").write_text("def later():\n    pass\n"),
+        "a record": lambda: (repo / STAMPS).write_text((repo / STAMPS).read_text() + "\n"),
+        "drift.lock is gone": lambda: (repo / "drift.lock").unlink(),
+    }
+    with _another_writes(repo):
+        capsys.readouterr()
+        for what, change in related.items():
+            change()
+            _commit(repo, blocked=True)
+            assert BUSY in capsys.readouterr().out, what
+            clean()
+        # Under the lock is the only place where the gate writes anything.
+        monkeypatch.setattr(writer, "replace_file", lambda *_a: pytest.fail("a record was written"))
+        before = gitx.run(repo, "ls-files", "-s", "drift.lock", V)
+        (repo / "README.md").write_text("hello\n")
+        (repo / "src/pkg/c.py").write_text("def other():\n    pass\n")
+        _commit(repo)
+        assert capsys.readouterr().out == "" and gitx.run(repo, "ls-files", "-s", "drift.lock", V) == before
+
+
+def test_every_commit_is_refused_while_drift_lock_is_gone(repo, capsys):
+    """Also one that has nothing to do with the notes, long after the commit that dropped it."""
+    _git(repo, "rm", "-q", "drift.lock")
+    _git(repo, "commit", "-qm", "past the gate")
+    (repo / "README.md").write_text("hello\n")
+    _commit(repo, blocked=True)
+    assert "git checkout HEAD -- drift.lock" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("torn", ["[[bindings]]\ndoc = \"docs/va", "[[bindings]]\ndoc = \"x\"\n", b"\xff"])
+def test_half_a_drift_lock_is_looked_at_again_under_the_lock(repo, torn, monkeypatch, capsys):
+    """drift writes it in place, so whoever reads without the lock can see half of it. That is no reason to let a commit pass, or to stop it."""
+    whole = (repo / "drift.lock").read_bytes()
+    (repo / "README.md").write_text("hello\n")
+    _git(repo, "add", "README.md")
+    monkeypatch.setattr(st, "LOCK_WAIT_S", 0.3)
+    with _another_writes(repo):
+        (repo / "drift.lock").write_bytes(torn if isinstance(torn, bytes) else torn.encode())
+        assert pre_commit.main() == 1 and BUSY in capsys.readouterr().out
+    monkeypatch.setattr(st, "LOCK_WAIT_S", 60)
+    flocked = st._flocked
+
+    def finished(*a):  # by the time that the gate has the lock, the other one is done
+        (repo / "drift.lock").write_bytes(whole)
+        return flocked(*a)
+    monkeypatch.setattr(st, "_flocked", finished)
+    assert pre_commit.main() == 0 and capsys.readouterr().out == ""
+
+
+def test_what_an_earlier_commit_left_staged_is_put_right_under_the_lock(repo, impatient, monkeypatch, capsys):
+    """After `git commit <path>` the index has the records from before, and a commit of something else would bring those back."""
+    old = (repo / "drift.lock").read_bytes(), (repo / STAMPS).read_bytes()
+    _note(repo, "Uses `foo()`.")
+    _commit(repo)
+    for f, text in zip(("drift.lock", STAMPS), old):
+        now = (repo / f).read_bytes()
+        (repo / f).write_bytes(text)
+        _git(repo, "add", f)
+        (repo / f).write_bytes(now)
+    (repo / "README.md").write_text("hello\n")
+    _git(repo, "add", "README.md")
+    with _another_writes(repo):
+        before = gitx.run(repo, "ls-files", "-s")
+        assert pre_commit.main() == 1 and BUSY in capsys.readouterr().out
+        assert gitx.run(repo, "ls-files", "-s") == before
+    assert pre_commit.main() == 0 and gitx.changed_files(repo, cached=True) == ["README.md"]
 
 
 # --- a record is written whole or not at all, whatever the names in it
@@ -589,7 +698,8 @@ def test_a_file_is_replaced_whole_or_not_at_all(tmp_path, monkeypatch):
     writer.replace_file(link, b"two")
     assert p.read_bytes() == b"two" and p.stat().st_mode & 0o777 == 0o600 and link.is_symlink()
 
-    def stopped(*_a):
+    def stopped(tmp, _to):
+        assert Path(tmp).name.startswith(".drift.lock.")  # out of sight, and next to it: a rename has to stay on one disk
         raise KeyboardInterrupt
     monkeypatch.setattr(os, "replace", stopped)
     with pytest.raises(KeyboardInterrupt):
@@ -852,16 +962,63 @@ def test_records_that_git_does_not_take_stay_as_they_were(repo, capsys):
     assert records() == before
 
 
-def test_an_ack_while_git_has_the_index_says_what_is_left_to_do(repo, capsys):
+@pytest.mark.parametrize("fresh", [False, True])
+def test_neither_record_is_staged_if_git_refuses_one(repo, fresh, capsys):
+    """`git add` of two files, one of them ignored, fails and stages the other: a blocked commit left drift.lock in the index with
+    bindings that no file had, or as a file that wasn't there."""
+    (repo / ".gitignore").write_text("*.jsonl\n")
+    _git(repo, "rm", "-q", "--cached", STAMPS)
+    if fresh:  # as before the first commit after `asbuilt init`
+        _git(repo, "rm", "-q", "drift.lock")
+        (repo / STAMPS).unlink()
+    _git(repo, "add", ".gitignore")
+    _git(repo, "commit", "-qm", "ignored")
+    read = lambda p: p.read_bytes() if p.exists() else None
+    records = lambda: (read(repo / "drift.lock"), read(repo / STAMPS), gitx.run(repo, "ls-files", "-s"))
+    _note(repo, "Uses `foo()`.")
+    _git(repo, "add", "-A")
+    before = records()
+    _commit(repo, blocked=True)
+    assert records() == before and (before[0] is None) == fresh
+    out = capsys.readouterr().out
+    assert "nothing was recorded" in out and "ignored by one of your .gitignore" in out
+    assert not gitx.run(repo, "status", "--porcelain", "--", "drift.lock")
+
+
+@pytest.mark.parametrize("command", [["ack", "A.md", "-m", "fine"], ["stamp", "--all"]])
+def test_a_command_that_finds_the_index_taken_says_what_is_left_to_do(repo, command, capsys):
     """As in `git commit -a`, which keeps the index to itself while the gate waits for whoever writes the records."""
-    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    if command[0] == "ack":
+        _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    else:
+        _note(repo, "Uses `foo()`.")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "past the gate")
     (repo / ".git/index.lock").touch()
-    assert cli.main(["ack", "A.md", "-m", "fine"]) == 2
+    assert cli.main(command) == 2
     err = capsys.readouterr().err
     assert "the records are written, but git can't stage them" in err and f"git add drift.lock {STAMPS}" in err
     (repo / ".git/index.lock").unlink()
     _git(repo, "add", "drift.lock", STAMPS)
     _commit(repo)
+    assert _verify() == 0
+
+
+def test_a_rename_that_stops_halfway_changes_neither_record(repo, monkeypatch):
+    here = lambda: ((repo / "drift.lock").read_bytes(), (repo / STAMPS).read_bytes())
+    before, records = here(), RecordStore.at(repo, V)
+    (repo / V / "A.md").rename(repo / V / "C.md")
+
+    def stopped(*_a):
+        raise OSError("no space left")
+    with monkeypatch.context() as m:
+        m.setattr(st, "_write", stopped)
+        with pytest.raises(OSError, match="no space"):
+            records.rename("A.md", "C.md")
+        assert here() == before and records.bound_notes() == {"A.md", "B.md"}
+        st.rename(repo / V, "Nobody.md", "C.md")  # a note without stamps has nothing to write
+    records.rename("A.md", "C.md")
+    assert records.bound_notes() == {"B.md", "C.md"} and records.stamps.notes() == ["B.md", "C.md"]
 
 
 def test_an_ack_makes_no_lock_without_the_other_notes(repo, capsys):
@@ -1044,18 +1201,19 @@ STOPS = {
 
 @pytest.fixture(params=STOPS)
 def drift_stops(request, monkeypatch):
-    """A drift that doesn't get to an answer when it is asked to bind `foo`, which comes after `bar`; until this is called."""
+    """A drift that doesn't get to an answer when it is asked to bind `foo`, which comes after `bar`, or to drop it; until this
+    is cleared."""
     real, on = subprocess.run, [1]
 
     def run(cmd, **kw):
-        if on and cmd[1] == "link" and cmd[3].endswith("#foo"):
+        if on and cmd[1] in ("link", "unlink") and cmd[3].endswith("#foo"):
             said = STOPS[request.param](cmd)
             if isinstance(said, BaseException):
                 raise said
             return said
         return real(cmd, **kw)
     monkeypatch.setattr(subprocess, "run", run)
-    return on.clear
+    return on
 
 
 def test_a_drift_that_stops_while_a_note_is_stamped_stops_the_stamp(repo, drift_stops, capsys):
@@ -1067,9 +1225,24 @@ def test_a_drift_that_stops_while_a_note_is_stamped_stops_the_stamp(repo, drift_
     assert here() == before  # the binding to bar, too, which it had made by then
     _commit(repo, blocked=True)
     assert here() == before and "drift link" in capsys.readouterr().out
-    drift_stops()
+    drift_stops.clear()
     _commit(repo)
     assert sorted(st.load(repo / V).latest("N.md").bindings) == ["src/pkg/a.py#bar", "src/pkg/a.py#foo"]
+
+
+@pytest.mark.parametrize("now", ["# A\n\nUses `bar()`.\n", "---\nasbuilt: snapshot\n---\n# A\n\nUsed `foo()`.\n"])
+def test_a_drift_that_stops_while_a_binding_is_dropped_stops_the_stamp(repo, drift_stops, now, capsys):
+    """The note was stamped, and the binding stayed: the note was asked about for changes that it has nothing to do with."""
+    (repo / V / "A.md").write_text(now)
+    here = lambda: ((repo / "drift.lock").read_bytes(), (repo / STAMPS).read_bytes())
+    before = here()
+    assert cli.main(["stamp", "A.md"]) == 2 and "drift unlink" in capsys.readouterr().err
+    assert here() == before
+    _commit(repo, blocked=True)
+    assert here() == before and "drift unlink" in capsys.readouterr().out
+    drift_stops.clear()
+    _commit(repo)
+    assert "src/pkg/a.py#foo" not in RecordStore.at(repo, V).targets("A.md")
 
 
 def test_stamping_all_can_be_run_again_after_it_stopped(repo, drift_stops, capsys):
@@ -1080,7 +1253,7 @@ def test_stamping_all_can_be_run_again_after_it_stopped(repo, drift_stops, capsy
     _git(repo, "commit", "-qm", "past the gate")
     assert cli.main(["stamp", "--all"]) == 2
     assert st.load(repo / V).notes() == ["A.md", "B.md", "K.md"] == sorted(RecordStore.at(repo, V).bound_notes())
-    drift_stops()
+    drift_stops.clear()
     capsys.readouterr()
     assert cli.main(["stamp", "--all"]) == 0 and "bound 2 of 2 notes" in capsys.readouterr().out
     assert st.load(repo / V).notes() == ["A.md", "B.md", "K.md", "L.md", "M.md"] and _verify() == 0

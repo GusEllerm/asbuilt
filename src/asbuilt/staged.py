@@ -116,6 +116,8 @@ def copy_records(src: Path, dst: Path, vault_rel: str) -> None:
 
 
 def stage_records(repo: Path, vault_rel: str) -> None:
-    for rel in records(repo, vault_rel):
-        if (repo / rel).exists():
-            gitx.run(repo, "add", "--", rel)
+    """Both or neither. When git ignores one of the paths it is given, `git add` fails, but it has staged the others; a dry run
+    fails for the same reasons and stages nothing."""
+    if there := [rel for rel in records(repo, vault_rel) if (repo / rel).exists()]:
+        gitx.run(repo, "add", "--dry-run", "--", *there)
+        gitx.run(repo, "add", "--", *there)

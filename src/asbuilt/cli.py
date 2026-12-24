@@ -34,7 +34,8 @@ def cmd_stamp(args: argparse.Namespace) -> int:
 
 
 def _stamp_all(args: argparse.Namespace) -> int:
-    from . import drift_io, staged, stamp as stp, stamps as st
+    from . import drift_io, gitx, stamp as stp, stamps as st
+    from .workspace import RecordStore
     repo = Path(args.repo)
     if args.ack or args.reason or args.file_anchors:
         print("asbuilt stamp: --all binds notes as they stand, so it takes no --ack, --reason or --file-anchors", file=sys.stderr)
@@ -43,8 +44,8 @@ def _stamp_all(args: argparse.Namespace) -> int:
         with st.writing(repo / args.vault):  # another command between the two would find records that aren't staged
             rs = stp.stamp_all(repo, args.vault, by=args.by)
             if rs:
-                staged.stage_records(repo, args.vault)
-    except (stp.StampError, st.Busy, drift_io.DriftError) as e:
+                RecordStore.at(repo, args.vault).stage()
+    except (stp.StampError, st.Busy, drift_io.DriftError, gitx.GitError) as e:
         print(f"asbuilt stamp: {e}", file=sys.stderr)
         return 2
     if not rs:

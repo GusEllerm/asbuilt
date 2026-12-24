@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import hashlib
 import os
@@ -390,6 +389,17 @@ def plan(ws: Workspace, note: str, text: str, idx: sy.SymbolIndex, previous: st.
     return out
 
 
+def _unbind(records: RecordStore, note: str, targets: list[str]) -> None:
+    """A binding that drift can't drop stays. But a drift that wasn't there or didn't get to an answer stops the stamp, as when it binds."""
+    for t in targets:
+        try:
+            records.unlink(note, t)
+        except (drift_io.DriftMissing, drift_io.DriftStopped):
+            raise
+        except drift_io.DriftError:
+            pass
+
+
 def _stamp(records: RecordStore, note: str, by: str, verdict: str | None, reason: str, file_anchors: bool,
            idx: sy.SymbolIndex | None, only_if_changed: bool, rules: bool) -> StampResult:
     ws = records.ws
@@ -403,9 +413,7 @@ def _stamp(records: RecordStore, note: str, by: str, verdict: str | None, reason
     if ws.is_snapshot(note, text):
         # Snapshot notes bind nothing: drop any bindings an earlier stamp made and record the fact.
         # Declaring a snapshot is always a valid re-stamp, so this precedes the update/ack rules.
-        for t in records.targets(note):
-            with contextlib.suppress(drift_io.DriftError):
-                records.unlink(note, t)
+        _unbind(records, note, records.targets(note))
         s = st.Stamp(note=note, note_hash=current, bindings={}, mentions={}, unresolved=[],
                      stamped=st.now_iso(), by=by, verdict=verdict, reason=reason or "snapshot", snapshot=True)
         records.put(s)
@@ -470,10 +478,7 @@ def _stamp(records: RecordStore, note: str, by: str, verdict: str | None, reason
     # The lock holds what the note mentions now: drop bindings to code it no longer names (an edit
     # removed the mention, or a rule changed what binds). Orphans cost drift time and list the note
     # in `affected` for changes it doesn't depend on.
-    for t in records.targets(note):
-        if t not in bindings:
-            with contextlib.suppress(drift_io.DriftError):
-                records.unlink(note, t)
+    _unbind(records, note, [t for t in records.targets(note) if t not in bindings])
 
     s = st.Stamp(note=note, note_hash=current, bindings=bindings, mentions={t: raws[t] for t in bindings},
                  unresolved=p.unresolved, stamped=st.now_iso(), by=by, verdict=verdict, reason=reason,

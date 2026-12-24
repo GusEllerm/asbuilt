@@ -312,19 +312,22 @@ _locks: weakref.WeakValueDictionary[str, _Lock] = weakref.WeakValueDictionary() 
 _finding = threading.Lock()
 
 
+_IN_CACHE = "write.lock"  # what the lock is called there
+
+
 def lock_path(vault: str | Path) -> Path:
     """The file that whoever writes the records of this vault holds. One for the whole checkout, because drift.lock is: in git's
     own folder, where no `git status` shows it, each worktree has another, and a move of `.asbuilt/` changes nothing. A copy of what is
     staged has no such folder, and its lock is in the vault's cache: a `.git` further up belongs to somebody else (a home folder that
     is a repository, with the temporary files in it). By its real path, because `/var` and `/private/var`, or a
-    relative path and an absolute one, lead to the same file."""
+    relative path and an absolute one, lead to the same file. This only says where it is: whoever takes it makes its folder."""
     here, real = Path(os.path.abspath(vault)), Path(os.path.realpath(vault))
     for d in (here, *here.parents, real, *real.parents):  # a vault can be a link to a folder that is somewhere else
         if (d / ".git").exists():
             return Path(_git_dir(str(d)), "asbuilt-write.lock")
         if d.name.startswith(names.COPY):
             break
-    return Path(os.path.realpath(names.cache(real)), "write.lock")
+    return Path(os.path.realpath(names.folder(real)), "cache", _IN_CACHE)
 
 
 @functools.lru_cache(maxsize=32)
@@ -353,9 +356,9 @@ def writing(vault: str | Path) -> Iterator[None]:
             lock.depth -= 1
             if not lock.depth:
                 lock.owner = None
-                if lock.file:
-                    lock.file.close()  # which releases it
-                    lock.file = None
+                f, lock.file = lock.file, None
+                if f:
+                    f.close()  # which releases it
     finally:
         lock.turn.release()
 
@@ -364,6 +367,8 @@ def _flocked(p: Path, until: float, vault: str | Path) -> TextIO | None:
     if fcntl is None:
         return None
     try:
+        if p.name == _IN_CACHE:
+            names.cache(os.path.realpath(vault))
         f = p.open("a")  # not "w": whoever only waits for it changes nothing
     except OSError as e:
         raise Busy(f"the records can't be locked ({e})") from e
@@ -385,7 +390,9 @@ def _flocked(p: Path, until: float, vault: str | Path) -> TextIO | None:
 
 def held(vault: str | Path) -> bool:
     """Whether this thread is the one that may write."""
-    lock = _locks.get(str(lock_path(vault)))
+    p = str(lock_path(vault))
+    with _finding:
+        lock = _locks.get(p)
     return lock is not None and lock.owner == threading.get_ident()
 
 
@@ -441,9 +448,10 @@ def rename(vault: str | Path, old: str, new: str) -> None:
     with writing(vault):
         lines = _lines(p)
         moved = [replace(Stamp.from_json(l), note=new).to_json().encode() for l in lines if _note_of(l) == old]
-        kept = [l for l in lines if _note_of(l) != old]
-        at = next((i for i, l in enumerate(kept) if _note_of(l) > new), len(kept))
-        _write(p, kept[:at] + moved + kept[at:])
+        if moved:
+            kept = [l for l in lines if _note_of(l) != old]
+            at = next((i for i, l in enumerate(kept) if _note_of(l) > new), len(kept))
+            _write(p, kept[:at] + moved + kept[at:])
 
 
 def compact(vault: str | Path, lock: Mapping[tuple[str, str], str], vault_rel: str, code: Code | None = None) -> tuple[int, int]:
