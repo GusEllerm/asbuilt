@@ -2,7 +2,7 @@
 type: session
 status: active
 authority: log
-summary: "The last private project moved to asbuilt and the moved ones pushed (D32); the private service's move is prepared as a pull request for its owners. Then 0.5.1: fixes for what the eleven moves turned up, two independent reviews, and what they found."
+summary: "The last private project moved to asbuilt and the moved ones pushed (D32); the private service's move is prepared as a pull request for its owners. Then 0.5.1: fixes for what the eleven moves turned up, five independent reviews, and what they found."
 created: 2026-12-23
 updated: 2026-12-23
 reviewed: 2026-12-23
@@ -30,23 +30,24 @@ The user (D32): move all projects to asbuilt and push them, without asking at ea
 
 `CHANGELOG.md`, new in this release, says what changed for users. What it doesn't say:
 
-- **`rebind` keeps a plain word where it is** (`_AsWritten` in `src/asbuilt/stamp.py`). 0.5.0 worked every word out anew, by the rules alone, so any newer code with the same name could take it. Now a word that is bound to one place stays there. The exception is code that, by its full name (`Store.flush`), wasn't there when the note was last committed, while everything that had the name then still is: that code came later, and the word goes back to what it can mean without it, or is named as unbound. Where something that had the name has gone, it may have moved, so the word stays. A word that isn't bound is bound only to code that was there, and stays as it is where newer code has the name too.
-- **Two of the words it drops had been acked with the code in place:** names of upgrades that became methods after the note was written. `rebind` names them.
-- **One known wrong tie stays:** in scheduler-dojo's `Concepts/Kata.md`, 0.5.0 moved `remember` and `recall` to unrelated code that is older than the note's last edit, so nothing in the text shows it. To be put right by hand.
+- **`rebind` keeps a plain word where it is** (`_AsWritten` in `src/asbuilt/stamp.py`). 0.5.0 worked every word out anew, by the rules alone, so any newer code with the same name could take it. Now a word that is bound to one place stays there as long as that code is there. Any other, by its full name (`Store.flush`), can mean only code that was there when the note was last committed. Where something that had the name then has gone, it may have moved, so nothing counts as newer.
+- **It doesn't undo what 0.5.0 got wrong.** Until the fifth review it did, by taking a word away from code that was written after the note. An ack that follows a renamed class looks just the same, so right ties went too, once without a word. The 25 wrong ties are all in the projects moved here. A copy of the version before the fifth review (commit 4522bb2) puts those right once: its result was read through in each project, and 0.5.1 changes nothing after it.
+- **Two of the words that this repair drops had been acked with the code in place:** names of upgrades that became methods after the note was written.
+- **One it can't put right:** in scheduler-dojo's `Concepts/Kata.md`, 0.5.0 moved `remember` and `recall` to unrelated code that is older than the note's last edit, so nothing in the text shows it. By hand, then.
 - **Other versions of an action pass only where the project says so** (`"action_versions": "pass"`, an agent's decision, in the [[Decision Log]]). Three tries at reading from a note's words whether it speaks of versions each let ordinary sentences through ("two majors behind", "Node 20"), and asked needlessly about git's `checkout`. The setting keeps one exact exception: a note that writes out a version that changed is still asked about.
 - **A drop needs its real reason.** "The code it named is gone" was said of files that were there, and `rebind` said nothing at all. On gravity-works that was over 300 mentions, most of them paths to test files that 0.2 had bound.
 
 ## How it was checked
 
-- **Four independent reviews, each of which stopped the release.** The first found three ways a note could pass or drop out wrongly. The second: the version rule again, and a hook that took half a minute on a commit of 3,000 files, which the first round's fixes had brought in. The third and fourth: more ways for `rebind` to move or drop ties that were right, some of them in 0.5.0 too, and the version rule a third time. Patching the two rules kept failing, so both designs were changed: a setting for versions, and a `rebind` that keeps. Every fix has a test that fails without it.
-- **Ten real vaults.** 0.5.0 and 0.5.1 give every note the same verdict. Rebound as they are now, they lose the ten stray words, and get back what had been moved unless several files have the word by now. Nothing else changes, each word that is unbound is named, and a second `rebind` changes nothing.
+- **Five independent reviews, each of which stopped the release.** The first found three ways a note could pass or drop out wrongly. The second: the version rule again, and a hook that took half a minute on a commit of 3,000 files, which the first round's fixes had brought in. The third and fourth: more ways for `rebind` to move or drop ties that were right, some of them in 0.5.0 too, and the version rule a third time. The fifth: `rebind` moved a right tie within one file and told nobody. Patching the two rules kept failing, so both were replaced by simpler ones: a setting for versions, and a `rebind` that keeps. Every fix has a test that fails without it.
+- **Ten real vaults.** 0.5.0 and 0.5.1 give every note the same verdict, and 0.5.1's `rebind` changes no tie in any of them. After the repair they have lost the ten stray words, and have back what had been moved unless several files have the word by now; 0.5.1 changes nothing after that either. Moved from livedocs afresh with 0.5.1, they get none of the ten stray words.
 - **The Dependabot case** that held up the website's deploy: 0.5.0 stops on four notes; 0.5.1 with the setting on none, and without it `check` says that only versions changed.
 - **livedocs 0.2.2 in a moved project** lets a stale commit through with exit 0 and no message, as the guide warns.
 
 ## Next steps
 
 1. Release 0.5.1 once the user says so: a version can't be published twice.
-2. Then in the projects: `asbuilt init` for the corrected `AGENTS.md`, `asbuilt rebind` to undo the stray words, the version the website's CI pins, and `action_versions` there if the user wants it.
+2. Then in the projects: `asbuilt init` for the corrected `AGENTS.md`, the repair of the wrong ties, the version the website's CI pins, and `action_versions` there if the user wants it.
 3. The private service's pull request, which its owners merge.
 4. For 0.6, found while moving the private service:
    - a path written out in full to a file in `scripts/` binds nothing;

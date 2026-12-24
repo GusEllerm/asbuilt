@@ -130,7 +130,7 @@ def cmd_rebind(args: argparse.Namespace) -> int:
         print(f"{sum(r.left.values())} word{'' if one else 's'} in {n} note{'' if n == 1 else 's'} {'is' if one else 'are'} also the name of code written "
               f"after the note, so nothing binds {'it' if one else 'them'}; `asbuilt coverage` says what to write if a note means that code")
     if r.turned:
-        print("These names are bound to another file than before:\n  " + "\n  ".join(r.turned))
+        print("These names are bound to other code than before:\n  " + "\n  ".join(r.turned))
     for why, those in r.lost.items():
         print(f"Nothing checks these any more{why}:\n  " + "\n  ".join(those))
     if r.failed:

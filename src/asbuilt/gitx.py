@@ -29,7 +29,7 @@ def paths(repo: str | Path, *args: str) -> list[str]:
 
 def grep(repo: str | Path, *args: str) -> list[str]:
     """The files that `git grep` finds something in (`<ref>:<path>` when it looks in a commit)."""
-    p = subprocess.run(["git", "-C", str(repo), "grep", "-lz", *args], capture_output=True, timeout=120)
+    p = subprocess.run(["git", "-C", str(repo), "grep", "--no-color", "-lz", *args], capture_output=True, timeout=120)
     if p.returncode > 1:  # 1: nothing found
         raise GitError(f"git grep {' '.join(args)}: {p.stderr.decode(errors='replace').strip()}")
     return [x for x in p.stdout.decode("utf-8", "surrogateescape").split("\0") if x]

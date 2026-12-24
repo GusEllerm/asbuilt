@@ -312,9 +312,9 @@ asbuilt rebind              # binds unedited notes by the new rules
 git add -A && git commit
 ```
 
-`rebind` leaves alone a note whose code changed since somebody last checked it, and lists it. It also leaves a plain word,
-such as `status`, that only code written after the note has as its name: `asbuilt coverage` lists those, with what to write if
-the note does mean that code. What each version changed is in the
+`rebind` leaves alone a note whose code changed since somebody last checked it, and lists it. A plain word, such as `status`,
+stays with the one place it is bound to. One that is bound to nothing stays so if only code written after the note has that
+name: `asbuilt coverage` lists those, with what to write if the note does mean that code. What each version changed is in the
 [changelog](https://github.com/GusEllerm/asbuilt/blob/main/CHANGELOG.md).
 
 ### Coming from livedocs

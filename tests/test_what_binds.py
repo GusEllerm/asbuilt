@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from asbuilt import arrivals, astdiff, check as ck, cli, configkeys, coverage, drift_io, mentions as mn, stamp as stp, stamps as st, symbols as sy, workflows
+from asbuilt import arrivals, astdiff, check as ck, cli, configkeys, coverage, drift_io, gitx, mentions as mn, stamp as stp, stamps as st, symbols as sy, workflows
 from asbuilt.hooks import pre_commit
 from test_records import V, _commit, _git, _state, _sub, _verify, repo  # noqa: F401  (a fixture)
 
@@ -533,65 +533,166 @@ def test_rebind_leaves_a_word_that_other_code_had_and_has(repo):
     assert cli.main(["rebind"]) == 0 and _targets(repo) == set()
 
 
-class _RulesAlone:
-    """`rebind` as 0.5.0 had it."""
-    newer, unbound = {}, set()
+def _bind(repo, word, **files):
+    """N.md with `word` bound to these too, as the versions did that bound a name in every file that defines it. File (without .py) → name."""
+    s = st.load(repo / V).latest("N.md")
+    bindings, mentions = dict(s.bindings), dict(s.mentions)
+    for f, q in files.items():
+        path = f"src/pkg/{f}.py"
+        t = f"{path}#{q.split('.')[0]}"
+        bindings[t] = st.Binding(drift_io.link(repo, f"{V}/N.md", t), qualnames=[q], members={q: astdiff.member_hash((repo / path).read_text(), q)})
+        mentions[t] = [*mentions.get(t, []), [word, 3]]
+    st.put(repo / V, st.Stamp(**{**s.__dict__, "bindings": bindings, "mentions": mentions, "stamped": st.now_iso(),
+                                 "unresolved": [x for x in s.unresolved if x != word], "ambiguous": []}))
 
-    def __init__(self, *a):
-        pass
 
-    def __call__(self, r):
-        return r
-
-
-def test_rebind_takes_back_a_word_that_0_5_0_bound(repo, capsys):
-    _note(repo, "An event has a `kind`, and `foo()` reads it.")
-    _commit(repo)
-    (repo / "src/pkg/tool.py").write_text("kind = 1\n")
+def _past_the_gate(repo, **files):
+    for f, text in files.items():
+        (repo / f"src/pkg/{f}.py").write_text(text)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "past the gate")
-    with pytest.MonkeyPatch.context() as m:
-        m.setattr(stp, "_AsWritten", _RulesAlone)
-        assert cli.main(["rebind"]) == 0
-    assert _targets(repo) == {"src/pkg/a.py#foo", "src/pkg/tool.py"}
-    _git(repo, "commit", "-qam", "rebound by 0.5.0")
-    capsys.readouterr()
-    assert cli.main(["rebind"]) == 0
-    assert _targets(repo) == {"src/pkg/a.py#foo"}
+
+
+FLUSH = "def flush():\n    return 0\n"
+
+
+def test_rebind_drops_a_word_that_was_bound_to_newer_code_in_several_files(repo, capsys):
+    _note(repo, "Call `foo()` after a `flush`.")
+    _commit(repo)
+    _past_the_gate(repo, log=FLUSH, out=FLUSH)
+    _bind(repo, "flush", log="flush", out="flush")
+    _git(repo, "commit", "-qam", "bound by an old version")
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/a.py#foo"}
     out = capsys.readouterr().out
     assert "1 word in 1 note is also the name of code" in out and "is gone" not in out
-    assert "Nothing checks these any more, because it was code written after the note that they were bound to" in out and "  N.md: `kind` (line 3)" in out
-    assert st.load(repo / "docs/vault").latest("N.md").dangling == []  # the word is code's name still
+    assert "Nothing checks these any more, because it was code written after the note that they were bound to" in out and "  N.md: `flush` (line 3)" in out
+    assert st.load(repo / V).latest("N.md").dangling == []  # the word is code's name still
     assert cli.main(["rebind"]) == 0
     assert "rebound 0 notes" in capsys.readouterr().out
+
+
+def test_rebind_names_a_word_that_is_bound_to_the_older_code_alone_now(repo, capsys):
+    (repo / "src/pkg/tool.py").write_text(STORE)
+    _note(repo, "Rows are kept; `flush` writes them all.")
+    _commit(repo)
+    _past_the_gate(repo, log=FLUSH)
+    _bind(repo, "flush", log="flush")
+    _git(repo, "commit", "-qam", "bound by an old version")
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/tool.py#Store"}
+    assert "N.md: `flush` (line 3): src/pkg/tool.py, was src/pkg/log.py, src/pkg/tool.py" in capsys.readouterr().out
 
 
 STORE = "class Store:\n    def flush(self):\n        return 1\n"
 
 
-@pytest.mark.parametrize("by_0_5_0", [False, True])
-def test_newer_code_does_not_take_a_word_from_the_code_it_is_about(repo, by_0_5_0, capsys):
+def test_newer_code_does_not_take_a_word_from_the_code_it_is_about(repo, capsys):
     """Found in review: `rebind` dropped the tie, and the next change to `Store.flush` passed."""
     (repo / "src/pkg/tool.py").write_text(STORE)
     _note(repo, "The `Store` keeps rows; `flush` writes them all.")
     _commit(repo)
     was = _targets(repo)
-    (repo / "src/pkg/log.py").write_text("def flush():\n    return 0\n")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "past the gate")
-    if by_0_5_0:
-        with pytest.MonkeyPatch.context() as m:
-            m.setattr(stp, "_AsWritten", _RulesAlone)
-            assert cli.main(["rebind"]) == 0
-        assert "src/pkg/log.py#flush" in _targets(repo)
-        _git(repo, "commit", "-qam", "rebound by 0.5.0")
-    capsys.readouterr()
+    _past_the_gate(repo, log=FLUSH)
     assert cli.main(["rebind"]) == 0 and _targets(repo) == was
     assert "Nothing checks" not in capsys.readouterr().out
     _git(repo, "commit", "-qam", "rebound", "--allow-empty")
     _sub(repo, "src/pkg/tool.py", "return 1", "return 2")
     _git(repo, "commit", "-qam", "past the gate")
     assert _verify() == 1
+
+
+@pytest.mark.parametrize("newer", ["class Store(Protocol):\n    def flush(self): ...\n", FLUSH])
+def test_a_word_stays_with_the_code_that_an_ack_followed(repo, newer, capsys):
+    """Found in review: the class was renamed, and another took its old name. The tie went there, and nobody was told."""
+    (repo / "src/pkg/tool.py").write_text(STORE)
+    _note(repo, "Rows are kept; `flush` writes them all.")
+    _commit(repo)
+    renamed = STORE.replace("Store", "FileStore")
+    (repo / "src/pkg/tool.py").write_text(renamed)
+    _git(repo, "add", "-A")
+    assert cli.main(["ack", "N.md", "-m", "only the name"]) == 0
+    _git(repo, "commit", "-qm", "renamed")
+    assert _targets(repo) == {"src/pkg/tool.py#FileStore"}
+    _past_the_gate(repo, tool=newer + "\n\n" + renamed)
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/tool.py#FileStore"}
+    assert "rebound 0 notes" in capsys.readouterr().out
+
+
+def test_a_word_stays_with_code_that_moved_when_a_shim_takes_its_place(repo, capsys):
+    code = "def load(p):\n    return p\n"
+    (repo / "src/pkg/conf.py").write_text(code)
+    _note(repo, "The file is read by `load`.")
+    _commit(repo)
+    (repo / "src/pkg/conf.py").write_text("")
+    (repo / "src/pkg/loader.py").write_text(code)
+    _git(repo, "add", "-A")
+    assert cli.main(["ack", "N.md", "-m", "moved"]) == 0
+    _git(repo, "commit", "-qm", "moved")
+    _past_the_gate(repo, conf="from . import loader\n\n\ndef load(p):\n    return loader.load(p)\n")
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/loader.py#load"}
+
+
+def test_rebind_names_code_that_a_name_goes_to_in_the_same_file(repo, capsys):
+    """By the rules a function comes before a method. Found in review: nobody was told."""
+    method = "class Config:\n    def load_config(self):\n        return 1\n"
+    (repo / "src/pkg/conf.py").write_text(method)
+    _note(repo, "It starts with `load_config`.")
+    _commit(repo)
+    _past_the_gate(repo, conf=method + "\n\ndef load_config():\n    return Config().load_config()\n")
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/conf.py#load_config"}
+    assert "N.md: `load_config` (line 3): src/pkg/conf.py#load_config, was src/pkg/conf.py#Config.load_config" in capsys.readouterr().out
+
+
+def test_the_order_of_names_is_no_news(repo, capsys):
+    (repo / "src/pkg/tool.py").write_text(STORE + "\n    def reset(self):\n        return 0\n")
+    _note(repo, "Rows are kept; `flush` writes them all, and `reset` drops them.")
+    _commit(repo)
+    s, t = st.load(repo / V).latest("N.md"), "src/pkg/tool.py#Store"
+    assert s.bindings[t].qualnames == ["Store.flush", "Store.reset"]
+    s.bindings[t].qualnames.reverse()
+    st.put(repo / V, st.Stamp(**{**s.__dict__, "stamped": st.now_iso()}))
+    assert cli.main(["rebind"]) == 0 and "rebound 0 notes" in capsys.readouterr().out
+
+
+def test_a_word_that_a_note_waits_for_is_ambiguous_like_any_other(repo, capsys):
+    """Found in review: `rebind` bound it in every file."""
+    _note(repo, "It polls until `deadline` passes.")
+    _commit(repo)
+    field = "class {}:\n    deadline: int = 0\n"
+    _past_the_gate(repo, job=field.format("Job"), run=field.format("Run"))
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == set()
+    assert "1 names in 1 notes are defined in several files" in capsys.readouterr().out
+
+
+def test_coverage_lists_each_name_that_rebind_calls_ambiguous(repo, capsys):
+    """Found in review: a word that `rebind` had just let go wasn't among them."""
+    (repo / "src/pkg/a1.py").write_text(FLUSH)
+    (repo / "src/pkg/a2.py").write_text(FLUSH)
+    _note(repo, "Rows are written by `flush`.")
+    _commit(repo)
+    _bind(repo, "flush", a1="flush", a2="flush")
+    _git(repo, "commit", "-qam", "bound by an old version")
+    _past_the_gate(repo, a3="flush = 1\n")
+    assert cli.main(["rebind"]) == 0 and "1 names in 1 notes are defined in several files" in capsys.readouterr().out
+    assert cli.main(["coverage"]) == 0
+    assert "1 name(s) defined in several files" in capsys.readouterr().out
+
+
+def test_a_word_for_a_whole_file_stays_with_it(repo):
+    (repo / ".asbuilt/config.json").write_text('{"vault": "docs/vault", "path_anchors": "file"}')
+    (repo / "src/pkg/server.py").write_text("x = 1\n")
+    _note(repo, "Requests go to the `server`.")
+    _commit(repo)
+    assert _targets(repo) == {"src/pkg/server.py"}
+    _past_the_gate(repo, app="class App:\n    def server(self):\n        return 1\n")
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/server.py"}
+
+
+def test_the_settings_of_git_do_not_hide_older_code(repo):
+    """Found in review: with colours, no file seemed to be there when the note was written."""
+    _git(repo, "config", "color.ui", "always")
+    assert "HEAD:src/pkg/a.py" in gitx.grep(repo, "-w", "-F", "-e", "foo", "HEAD")
 
 
 def test_a_newer_function_in_the_same_file_does_not_take_a_word_either(repo):
@@ -639,27 +740,6 @@ def test_rebind_keeps_a_word_whose_code_moved_away_from_a_method_of_that_name(re
     assert _targets(repo) == {"src/pkg/loader.py#load"}
     capsys.readouterr()
     assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/loader.py#load"}
-    assert "rebound 0 notes" in capsys.readouterr().out
-
-
-def test_a_word_that_0_5_0_took_from_several_is_named_and_stays_so(repo, capsys):
-    """Found in review: it was only counted, and the next `rebind` recorded something else."""
-    (repo / "src/pkg/tool.py").write_text(STORE)
-    (repo / "src/pkg/buf.py").write_text(STORE.replace("Store", "Buf"))
-    _note(repo, "`Store` and `Buf` keep rows; `flush` writes them all.")
-    _commit(repo)
-    (repo / "src/pkg/log.py").write_text("def flush():\n    return 0\n")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "past the gate")
-    with pytest.MonkeyPatch.context() as m:
-        m.setattr(stp, "_AsWritten", _RulesAlone)
-        assert cli.main(["rebind"]) == 0
-    assert "src/pkg/log.py#flush" in _targets(repo)
-    capsys.readouterr()
-    assert cli.main(["rebind"]) == 0 and "src/pkg/log.py#flush" not in _targets(repo)
-    out = capsys.readouterr().out
-    assert "written after the note that they were bound to" in out and "N.md: `flush` (line 3)" in out
-    assert cli.main(["rebind"]) == 0
     assert "rebound 0 notes" in capsys.readouterr().out
 
 
@@ -842,6 +922,7 @@ BUMPED = WORKFLOW.replace("@v4", "@v5").replace("36300bab3f61b84e19f32b6bd26b789
     ("has V4 of checkout", BUMPED, True),
     ("uses `checkout@v4`", BUMPED, True),
     ("is on _v4_", BUMPED, True),
+    ("pins setup-uv at _10.4.2_", BUMPED, True),
     ("has to stay below v5 of checkout", BUMPED, True),
     ("pins setup-uv at v10.4", BUMPED, True),
     ("pins setup-uv at 36300bab3f61", BUMPED, True),

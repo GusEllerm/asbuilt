@@ -75,8 +75,8 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
                     files = sorted({c.path for c in r2.candidates if c.path not in idx.files and c.path not in idx.all_files})
                     if files:
                         pending[r.mention.raw] = files
-        ambiguous = stp.ambiguous_lines(note, stp.plan(repo, f"{vault_rel}/{note}", text, idx, latest, vault_rel=vault_rel,
-                                                       ack=stamped).ambiguous, limit=100)[1:]
+        several = plan or stp.plan(repo, f"{vault_rel}/{note}", text, idx, latest, vault_rel=vault_rel)
+        ambiguous = stp.ambiguous_lines(note, [r for r in several.ambiguous if not (plan and r.mention.raw in before)], limit=100)[1:]
         out.append(NoteCoverage(note, len(ms), anchored, dangling, len(unresolved) - len(dangling),
                                 stamped, len(latest.bindings) if latest else 0, [l.strip() for l in ambiguous],
                                 sorted(waiting), left, pending))

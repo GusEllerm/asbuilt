@@ -70,4 +70,4 @@ def _writes(text: str, versions: list[str], commits: list[str]) -> bool:
     # A commit without its version could be any.
     number = "|".join(rf"{m}(?:\.\d+)*" for m in sorted(majors)) or r"\d+(?:\.\d+)*"
     return re.search(rf"(?<![A-Za-z0-9.])v(?:{number}){end}", text, re.I) is not None \
-        or any("." in v and re.search(rf"(?<![\w.]){re.escape(v.lstrip('vV'))}{end}", text) for v in versions)
+        or any("." in v and re.search(rf"(?<![A-Za-z0-9.]){re.escape(v.lstrip('vV'))}{end}", text) for v in versions)
