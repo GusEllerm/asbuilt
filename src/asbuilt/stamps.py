@@ -245,11 +245,11 @@ def _version(line: bytes) -> int:
     return int(m[1]) if (m := _VERSION_FIELD.match(line)) else 1
 
 
-def changes(repo: str | Path, vault_rel: str, note: str, since: str) -> list[str]:
+def changes(repo: str | Path, vault_rel: str, note: str, since: str, until: str = "HEAD") -> list[str]:
     """The commits after `since` that changed the note's stamps, newest first. Merges too (`-m`): the gate stamps what is edited in one."""
     written = re.sub(r"([][\\.^$*+?(){}|])", r"\\\1", f'"note":{json.dumps(note)}')  # as `to_json` has it, for git's kind of pattern
     files = [_in_vault(vault_rel, f"{d}/stamps.jsonl") for d in (names.FOLDER, names.OLD_FOLDER)]
-    found = gitx.run(repo, "log", "-m", "--format=%H", "--text", f"-G{written}", f"{since}..HEAD", "--", *files, check=False).split()
+    found = gitx.run(repo, "log", "-m", "--format=%H", "--text", f"-G{written}", f"{since}..{until}", "--", *files, check=False).split()
     return list(dict.fromkeys(found))  # a merge comes up once for each of its parents
 
 

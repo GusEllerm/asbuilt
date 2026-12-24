@@ -6,8 +6,7 @@ Below both `planner` (what a note binds) and `checker` (whether that still holds
 from __future__ import annotations
 
 import functools
-import itertools
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from . import astdiff, drift_io, gitx, langs, stamps as st, symbols as sy
@@ -28,6 +27,7 @@ class CodeView:
         self.git_repo, self.vault_rel = ws.git_root, ws.vault_rel
         self.content: Callable[[str], bytes | None] = functools.cache(
             lambda path: (repo / path).read_bytes() if (repo / path).is_file() else None)
+        self.tips: Callable[[], list[str]] = functools.cache(lambda: ["HEAD", *gitx.merging(ws.git_root)])  # what the tree was made from
         self.stamped: dict[_Checked, Source] = {}  # what a binding was made from
         self.not_found: set[tuple[str, _Checked]] = set()  # with the note: the history of another one's binding may still have it
 
@@ -73,10 +73,10 @@ def _say_it_all(binding: st.Binding) -> bool:
     return bool(hashes) and all(":" in h and astdiff.current_tag(h) == h for h in hashes)
 
 
-def _in_history(git_repo: Path, doc: str, target: str, binding: st.Binding, *, own_only: bool = False) -> Source | None:
+def _in_history(git_repo: Path, doc: str, target: str, binding: st.Binding, *, own_only: bool = False, tips: Sequence[str] = ("HEAD",)) -> Source | None:
     path = target.split("#", 1)[0]
     try:
-        for base in gitx.diff_bases(git_repo, doc, target, binding.sig, own_only=own_only):
+        for base in gitx.diff_bases(git_repo, doc, target, binding.sig, own_only=own_only, tips=tips):
             raw = gitx.blob_bytes(git_repo, base, path)
             if raw is None or drift_io.fingerprint(target, raw, git_repo) != binding.sig:
                 continue
@@ -109,20 +109,35 @@ def moves(code: CodeView, doc: str, target: str, binding: st.Binding, idx: Calla
     @functools.cache
     def bound() -> str | None:
         """The commit that bound this note to it. Another note's says nothing of what else there was when this one was stamped."""
-        return (_in_history(git_repo, doc, target, binding, own_only=True) or (None, ""))[0]
+        return (_in_history(git_repo, doc, target, binding, own_only=True, tips=code.tips()) or (None, ""))[0]
 
     @functools.cache
     def before(name: str) -> list[str]:
-        """Commits in which the note was right about where this name is. The last one, if it is there. Otherwise the one that bound the
-        note, and the last one since that stamped it: an edit of the note, or an ack, can leave drift.lock as it is. If history doesn't say
-        when the note was bound, the last one too: what another file hasn't there has arrived since, and what it has may be a copy."""
+        """Commits in which the note was right about where this name is: the last one, and in a merge that isn't committed yet the last one
+        of the other branch too."""
         def there(commit: str) -> bool:
-            return astdiff.symbol_source(gitx.blob_at(git_repo, commit, old_path) or "", name, path=old_path) is not None
+            src = gitx.blob_at(git_repo, commit, old_path)  # one that can't be read may have it
+            return src is not None and (astdiff.symbol_source(src, name, path=old_path) is not None or not astdiff.parses(src, path=old_path))
 
-        if there("HEAD") or (first := bound()) is None:
-            return ["HEAD"]
-        since = st.changes(git_repo, code.vault_rel, doc.removeprefix(f"{code.vault_rel}/"), first)
-        return [first, *itertools.islice(filter(there, since), 1)]
+        def last(tip: str) -> list[str]:
+            """The one at `tip`, if it is there. Otherwise the one that bound the note, and the last one since that stamped it, on each branch
+            that was merged: an edit of the note, or an ack, can leave drift.lock as it is. If a commit stamped it and took the code away, the
+            one before that, unless it bound the note to where the code is now. If history doesn't say when the note was bound, `tip` too: what another file hasn't there has arrived since, and
+            what it has may be a copy."""
+            if there(tip) or (first := bound()) is None:
+                return [tip]
+            right, earlier = [first], set[str]()
+            for commit in st.changes(git_repo, code.vault_rel, doc.removeprefix(f"{code.vault_rel}/"), first, tip):
+                if commit in earlier:
+                    continue
+                if there(commit):
+                    right.append(commit)
+                    earlier |= gitx.between(git_repo, first, commit)
+                elif gitx.lock_block(doc, target, binding.sig) in (gitx.blob_at(git_repo, commit, "drift.lock") or ""):
+                    right += filter(there, gitx.parents(git_repo, commit))
+            return right
+
+        return [commit for tip in code.tips() for commit in last(tip)]
 
     def has(src: str | None, path: str, members: dict[str, str]) -> bool:
         for q, h in members.items():
@@ -146,13 +161,21 @@ def moves(code: CodeView, doc: str, target: str, binding: st.Binding, idx: Calla
         return whole is not None and was is not None and (h := whole.file_hash(old_path, was)) is not None \
             and h == whole.file_hash(path, now.decode("utf-8", "replace"))
 
+    def had(commit: str, path: str, members: dict[str, str]) -> bool:
+        """Whether a file may have had the same code: one that can't be read may."""
+        src = gitx.blob_at(git_repo, commit, path)
+        return src is not None and (has(src, path, members) or not astdiff.parses(src, path=path))
+
     tops = [top] if top else sorted({q.split(".", 1)[0] for q in binding.members})
     out: dict[str, str | None] = {}
+    left = code.content(old_path)
+    if left is not None and langs.backend_for(old_path) and not astdiff.parses(left.decode("utf-8", "replace"), path=old_path):
+        return out | dict.fromkeys(tops)  # drift may not find in it what is there, so nothing says that it is gone
     for name in tops:
         members = {q: h for q, h in binding.members.items() if q == name or q.startswith(name + ".")}
         out[name] = next((c.path for c in idx().by_qualname(name) if c.path != old_path and c.qualname == name
                           and has(idx().read(c.path), c.path, members)
-                          and not any(has(gitx.blob_at(git_repo, at, c.path), c.path, members) for at in before(name))), None)
+                          and not any(had(at, c.path, members) for at in before(name))), None)
     if rest := [q for q in binding.qualnames if q not in binding.members]:
         there = set(out.values())
         dest = there.pop() if len(there) == 1 else None

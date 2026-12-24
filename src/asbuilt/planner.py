@@ -38,11 +38,12 @@ class Plan:
 
 
 def plan(ws: Workspace, note: str, text: str, idx: sy.SymbolIndex, previous: st.Stamp | None, *, file_anchors: bool = False,
-         ack: bool = False, rules: bool = False, code: CodeView | None = None) -> Plan:
+         ack: bool = False, unseen: bool = False, rules: bool = False, code: CodeView | None = None) -> Plan:
     """What `text` binds, given what the note bound before. A mention that meant code in one file still means
     that code: another file or function that has the name by now is not what it was about. In an `ack` the
     whole text is the one that was stamped, so whatever it bound stays bound where the code still is; a
-    comment-only commit must not drop a binding because a rule changed. `rules`: bind by the rules alone.
+    comment-only commit must not drop a binding because a rule changed. `unseen`: an ack that nobody made who has
+    read the note, so a name whose file can't be read stays bound to that. `rules`: bind by the rules alone.
     `code`: from whoever plans more than one note."""
     code = code or CodeView(ws)
     repo, git_repo, vault_rel, doc = ws.files_root, ws.git_root, ws.vault_rel, ws.doc(note)
@@ -69,6 +70,9 @@ def plan(ws: Workspace, note: str, text: str, idx: sy.SymbolIndex, previous: st.
     whole = {(raw, t) for t, b in bindings.items() if "#" not in t and "" in b.qualnames
              for raw, _ in mentioned.get(t, [])} if ack else set()
 
+    # Mentions of code in a file that can't be read now. That another file has the name says nothing.
+    unread = {raw for raw, files in before.items() if any(map(broken, files))} if unseen else set()
+
     out = Plan(defaultdict(list), defaultdict(list), [], [], [], {}, [], {}, moved_to, [])
     means: dict[tuple[str, str], set[str]] = defaultdict(set)  # (mention of a name, file) → what it is there
     unresolved: dict[str, mn.Mention] = {}
@@ -88,7 +92,7 @@ def plan(ws: Workspace, note: str, text: str, idx: sy.SymbolIndex, previous: st.
         if as_written and (later := as_written.newer.get(id(r.mention))) and not could_bind(r):
             unresolved[raw] = r.mention
             out.left[raw] = sorted({f"{c.path}#{c.qualname}" for c in later.candidates})
-        elif r.status == sy.UNRESOLVED:
+        elif r.status == sy.UNRESOLVED or raw in unread and not {c.path for c in r.candidates} <= before[raw].keys():
             unresolved[raw] = r.mention
         elif ack and previous and raw not in before and not sy.names_code(r.mention) and not (raw in awaited and sy.expired(r)):
             # A word, and code that came later has it: it waits as before, if it did.
@@ -113,10 +117,10 @@ def plan(ws: Workspace, note: str, text: str, idx: sy.SymbolIndex, previous: st.
                     means[raw, c.path].add(q)
     for t, b in bindings.items():
         # A file that doesn't parse defines nothing: what was bound to it stays, as it was when it did.
-        mine = [[m.raw, m.line] for m in ms if m.raw in unresolved and any(m.raw == r for r, _ in mentioned.get(t, []))]
+        mine = [[m.raw, m.line] for m in ms if m.raw in {*unresolved, *unread} and any(m.raw == r for r, _ in mentioned.get(t, []))]
         if (mine or t in out.quals) and broken(t.split("#", 1)[0]):
             out.quals[t] += [q for q in b.qualnames if mine and q not in out.quals[t]]
-            out.raws[t] += mine
+            out.raws[t] += [x for x in mine if x not in out.raws[t]]
             out.carried[t] = b
     bound = out.bound
     out.unresolved = sorted(unresolved.keys() - bound)

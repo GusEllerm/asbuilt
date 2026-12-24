@@ -216,6 +216,53 @@ def test_a_copy_that_was_there_when_the_note_was_last_stamped(repo, how, capsys)
     assert cli.main(["ack"]) == 1 and f"BROKEN   {NAME}" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("amend", [False, True])
+def test_a_copy_and_a_commit_that_stamps_the_note_and_removes_the_original(repo, amend):
+    """In that commit the code is gone already, so the one before it says what there was when the note was stamped."""
+    (repo / "src/pkg/box.py").write_text(BOX)
+    _note(repo, "`Box.area()` counts.", NAME)
+    _commit(repo)
+    (repo / "src/pkg/copy.py").write_text(BOX)
+    _commit(repo)
+    if amend:
+        _say_again(repo, "edit")
+    else:
+        _ack(repo, NAME)
+    (repo / "src/pkg/box.py").unlink()
+    _git(repo, "commit", "-qam", "past the gate", "--no-verify", *["--amend"] * amend)
+    assert _state(repo, NAME).state == ck.BROKEN and _verify() == 1
+
+
+@pytest.mark.parametrize("unread", ["box", "copy"])
+def test_a_copy_and_a_file_that_could_not_be_read(repo, unread, capsys):
+    """It may have had the code, so nothing says that this arrived in the one when it left the other."""
+    (repo / "src/pkg/box.py").write_text(BOX)
+    _note(repo, "`box.Box.area()` counts.")
+    _commit(repo)
+    (repo / "src/pkg/copy.py").write_text(BOX)
+    _sub(repo, f"src/pkg/{unread}.py", BOX, BOX + "\n\ndef f(:\n    pass\n")
+    _commit(repo)
+    (repo / "src/pkg/box.py").unlink()
+    (repo / "src/pkg/copy.py").write_text(BOX)
+    capsys.readouterr()
+    _commit(repo, blocked=True)
+    assert '"N" is BROKEN' in capsys.readouterr().out
+
+
+def test_code_that_drift_does_not_find_in_a_file_that_cannot_be_read(repo, capsys):
+    """It is there, and it changed. That another file has it as it was doesn't mean that it moved."""
+    (repo / "src/pkg/box.py").write_text(BOX)
+    _note(repo, "`Box.area()` counts.")
+    _commit(repo)
+    (repo / "src/pkg/box.py").write_text("X = [1, 2\n\n" + BOX.replace("return", "return 1 +"))
+    (repo / "src/pkg/copy.py").write_text(BOX)
+    capsys.readouterr()
+    _commit(repo, blocked=True)
+    assert '"N" is BROKEN' in capsys.readouterr().out
+    _git(repo, "commit", "-qm", "past the gate", "--no-verify")
+    assert _verify() == 1 and cli.main(["ack"]) == 1
+
+
 @pytest.mark.parametrize("how, state", [("edit", ck.CHANGED), ("ack", ck.CHANGED), ("decorator", ck.BROKEN)])
 def test_code_that_moved_after_the_note_was_stamped_again(repo, how, state):
     """After an ack of a decorator nothing says when the note was bound to the code as it is, so the last commit decides, and that has it
@@ -228,6 +275,22 @@ def test_code_that_moved_after_the_note_was_stamped_again(repo, how, state):
     _git(repo, "commit", "-qm", "past the gate", "--no-verify")
     r = _state(repo, NAME)
     assert r.state == state and ck.mechanically_benign(r) == (state == ck.CHANGED) and _verify() == (state == ck.BROKEN)
+
+
+def test_a_copy_that_was_gone_when_the_note_was_last_stamped(repo):
+    """An earlier stamp saw it. The last one says that there was only the original, so that did move."""
+    (repo / "src/pkg/box.py").write_text(BOX)
+    _note(repo, "`Box.area()` counts.", NAME)
+    _commit(repo)
+    (repo / "src/pkg/moved.py").write_text(BOX)
+    _commit(repo)
+    _say_again(repo, "edit")
+    (repo / "src/pkg/moved.py").unlink()
+    _commit(repo)
+    _say_again(repo, "ack")
+    _git(repo, "mv", "src/pkg/box.py", "src/pkg/moved.py")
+    _git(repo, "commit", "-qm", "past the gate", "--no-verify")
+    assert ck.mechanically_benign(_state(repo, NAME)) and _verify() == 0
 
 
 @pytest.mark.parametrize("since", ["renamed", "dropped by a conflict", "not committed"])

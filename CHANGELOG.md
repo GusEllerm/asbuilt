@@ -74,10 +74,19 @@ What changed for people who use asbuilt. How to upgrade is in
   the note was first bound to the code, or by when another note was, and passed if the copy had been made after that and the note was
   then edited or acked. And it passed where the history doesn't say, as in a shallow clone. It asks now, so give the CI job
   `fetch-depth: 0`, as in the guide. It also asks about code that moved past the gate after an ack that was only about its decorator.
+- The same rule holds in a merge that waits to be committed, for what the other branch did. A note that was broken there was acked by
+  the gate when the merge had stopped for a conflict. And a version of a file that can't be parsed counts as one that may have had the
+  code.
+- A note that was edited past the gate, or that a merge put together, is still compared with code whose name it now writes in another
+  way: `load(path)` for `load()`, or `src/store.py#Store.load` for `Store.load`. It counted as no longer named, so its code could change,
+  and `ack` stamped the note.
+- Code that is gone from a file that can't be parsed doesn't count as moved. drift may only not find it there. The gate asks, and an
+  `ack` with a reason settles it.
 - A file that can't be parsed is not vouched for along with something else. `ack` without a note, and the gate, acked a comment that
   changed beside it, a note that was edited past the gate, or a name that had arrived, and that covered the file as it was then. If the
   file could be parsed again, after an upgrade of Python for example, nothing asked about it. Now it stays bound as it was when somebody
-  last read the note, and `verify` names it. The same goes for code that drift says nothing about, also in `rebind`.
+  last read the note, and `verify` names it. That holds as well if another file has something of the same name. The same goes for code
+  that drift says nothing about, also in `rebind`.
 - `check` shows the code that was stamped, or none. After an ack of a new decorator it could show the code from before that ack as what
   the note was checked against.
 - A note that 0.4 or earlier bound to asbuilt's own settings, because it says `config.json`, is no longer told that nothing checks that

@@ -146,10 +146,11 @@ def _stamp(records: RecordStore, code: CodeView, note: str, by: str, verdict: st
 
     # A dated record binds nothing, so acking a note that was one binds it for the first time.
     ack = verdict == st.ACK and not rules and not (previous and previous.snapshot)
-    p = plan(ws, note, text, idx or sy.index_worktree(repo), previous, file_anchors=file_anchors, ack=ack, rules=rules, code=code)
+    unseen = ack and by in st.MECHANICAL
+    p = plan(ws, note, text, idx or sy.index_worktree(repo), previous, file_anchors=file_anchors, ack=ack, unseen=unseen, rules=rules, code=code)
     quals, raws = p.quals, p.raws
     # The bindings to a file that can't be read here. Only a person can say that the note is right about it as it is now.
-    held = p.carried if ack and by in st.MECHANICAL else {}
+    held = p.carried if unseen else {}
     sigs = {t: b.sig for t, b in held.items()}
     failed: list[str] = []
     fallback: list[str] = []

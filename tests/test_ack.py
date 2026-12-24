@@ -2,11 +2,13 @@
 
 import json
 import subprocess
+from dataclasses import replace
 
 import pytest
 
-from asbuilt import ack, checker as ck, cli, drift_io, gitx, stamps as st
+from asbuilt import ack, checker as ck, cli, drift_io, gitx, planner, stamps as st, symbols as sy
 from asbuilt.hooks import pre_commit
+from asbuilt.workspace import Workspace
 from _helpers import STAMPS, V, _commit, _git, _note, _state, _sub, _verify
 
 
@@ -353,8 +355,146 @@ def test_a_name_that_arrives_beside_a_file_that_cannot_be_read(half_read, how, c
     (half_read / "src/pkg/new.py").write_text("def later():\n    return 1\n")
     _settle(half_read, how)
     assert _bound(half_read, "src/pkg/new.py#later")[1] and _bound(half_read) == was
+    assert st.load(half_read / V).latest("N.md").mentions["src/small.ts"] == [["src/small.ts", 3]]
     assert cli.main(["ack", "N.md", "-m", "read it"]) == 0  # which a person can change
     assert _bound(half_read)[0] != was[0]
+
+
+@pytest.mark.parametrize("others", [1, 2])
+@pytest.mark.parametrize("how", ["ack", "gate"])
+def test_a_name_that_arrives_and_one_that_only_other_files_have_now(repo, how, others, capsys):
+    """The file with `gauge()` can't be read. What has the name elsewhere is other code, which the note was never about."""
+    code = "def gauge(x):\n    return x * 3\n"
+    (repo / "src/pkg/g.py").write_text(code)
+    _note(repo, "Uses `gauge()`, and in the end `later()`.")
+    _commit(repo)
+    was = _bound(repo, "src/pkg/g.py#gauge")
+    (repo / "src/pkg/g.py").write_text(code.replace("3", "4") + "\n\ndef f(:\n    pass\n")
+    for i in range(others):
+        (repo / f"src/pkg/other{i}.py").write_text(f"def gauge(z):\n    return {i}\n")
+    _commit(repo)
+    (repo / "src/pkg/new.py").write_text("def later():\n    return 1\n")
+    capsys.readouterr()
+    _settle(repo, how)
+    out = capsys.readouterr().out
+    assert "N.md (`later()`)" in out and "src/pkg/g.py can't be parsed: N.md" in out and "from here on" not in out and "several files" not in out
+    assert was[1] and _bound(repo, "src/pkg/g.py#gauge") == was
+    assert st.load(repo / V).latest("N.md").bindings.keys() == {"src/pkg/g.py#gauge", "src/pkg/new.py#later"}
+    (repo / "src/pkg/g.py").write_text(code.replace("3", "4"))
+    _commit(repo, blocked=True)
+    assert '"N" is CHANGED' in capsys.readouterr().out
+
+
+def test_an_edit_and_a_name_that_only_another_file_has_now(repo, capsys):
+    """The edit is a person's, who is told what it does."""
+    (repo / "src/pkg/g.py").write_text("def gauge(x):\n    return x * 3\n")
+    _note(repo, "Uses `gauge()`.")
+    _commit(repo)
+    (repo / "src/pkg/g.py").write_text("def f(:\n    pass\n")
+    (repo / "src/pkg/other.py").write_text("def gauge(z):\n    return 1\n")
+    _sub(repo, f"{V}/N.md", "Uses", "Now it uses")
+    capsys.readouterr()
+    _commit(repo)
+    assert "`gauge()` (line 3) means the one in src/pkg/other.py from here on" in capsys.readouterr().out
+
+
+def test_an_old_stamp_with_one_name_in_two_files_of_which_one_cannot_be_read(repo):
+    """Until 0.4 a name was bound in every file that has it. The one that can be read is no reason to drop the other."""
+    for name in ("g", "h"):
+        (repo / f"src/pkg/{name}.py").write_text("def gauge(x):\n    return x * 3\n")
+    _note(repo, "Uses `src/pkg/g.py#gauge`.")
+    _commit(repo)
+    was = st.load(repo / V).latest("N.md")
+    text, (b,) = "# N\n\nUses `gauge()`.\n", was.bindings.values()
+    both = {f"src/pkg/{name}.py#gauge": b for name in ("g", "h")}
+    was = replace(was, bindings=both, mentions={t: [["gauge()", 3]] for t in both})
+    _sub(repo, "src/pkg/g.py", "x * 3", "x *")
+    p = planner.plan(Workspace.at(repo, V), "N.md", text, sy.index_worktree(repo), was, ack=True, unseen=True)
+    assert p.raws == was.mentions and p.carried == {"src/pkg/g.py#gauge": b} and not p.unresolved
+
+
+SMALL = "export const X = 1;\n\nexport function small() {\n  return X;\n}\n"
+CARD = "function Inner() {\n  return 1;\n}\n\nexport default Inner;\n"
+CLASS = "class Crate:\n    size = 1\n\n    def area(self):\n        return 2\n\n    def lid(self):\n        return 3\n"
+
+
+@pytest.mark.parametrize("before, after, change", [
+    ("`Crate.area()` counts", "`Crate.area(self)` counts", "area"), ("`Crate.area()` counts", "`Crate.area` counts", "area"),
+    ("`Crate.area()` counts", "`src/pkg/crate.py#Crate.area` counts", "area"), ("`Crate.area()` counts", "`crate.area()` counts", "area"),
+    ("`Crate` and `Crate.area()`", "`Crate` and `Crate.area`", "area"), ("`Crate.lid()` and `Crate.area()`", "`Crate.lid()` and `Crate.area`", "area"),
+    ("`Crate.area()` counts", "`Crate.area` counts", "gone"), ("All of `src/small.ts`", "All of `small.ts`", "file"),
+    ("`<Card />` counts", "`Card` counts", "card")])  # which is `Inner` in its file
+def test_a_name_that_an_edit_past_the_gate_wrote_otherwise(repo, before, after, change, capsys):
+    """It was as good as gone from the note, so its code could change, and `ack` stamped the note."""
+    (repo / "src/pkg/crate.py").write_text(CLASS)
+    (repo / "src/small.ts").write_text(SMALL)
+    (repo / "src/Card.tsx").write_text(CARD)
+    _note(repo, f"{before}.")
+    _commit(repo)
+    _sub(repo, f"{V}/N.md", before, after)
+    _git(repo, "commit", "-qam", "past the gate", "--no-verify")
+    assert _state(repo, "N.md").reasons == [ck.EDITED] and ck.classify_report(_state(repo, "N.md")) is ck.ReportDisposition.UNCOVERED
+    if change == "gone":
+        (repo / "src/pkg/crate.py").unlink()
+    else:
+        _sub(repo, *{"area": ("src/pkg/crate.py", "return 2", "return 4"), "file": ("src/small.ts", "return X", "return X + 1"),
+                     "card": ("src/Card.tsx", "return 1", "return 2")}[change])
+    capsys.readouterr()
+    _commit(repo, blocked=True)
+    assert f'"N" is {"BROKEN" if change == "gone" else "CHANGED"}' in capsys.readouterr().out
+    _git(repo, "commit", "-qm", "past the gate", "--no-verify")
+    stamps = (repo / STAMPS).read_text()
+    assert _verify() == 1 and cli.main(["ack"]) == 1 and (repo / STAMPS).read_text() == stamps
+
+
+@pytest.mark.parametrize("after", ["Nothing here", "`Case.area()` counts", "`json.area()` counts", "`foo()` counts", "`Tank.lid()` and `src/pkg/a.py`"])
+def test_a_name_that_an_edit_past_the_gate_took_out(repo, after):
+    """Its code can change. The others were there before, or have none of its names."""
+    (repo / "src/pkg/crate.py").write_text(CLASS)
+    (repo / "src/pkg/case.py").write_text(CLASS.replace("Crate", "Case"))
+    _note(repo, "`foo()`, `Case.area()` and `json.area()` count, not `Crate.area()`.")
+    _commit(repo)
+    _note(repo, f"{after}.")
+    _git(repo, "commit", "-qam", "past the gate", "--no-verify")
+    _sub(repo, "src/pkg/crate.py", "return 2", "return 4")
+    _commit(repo)
+    assert _verify() == 0 and cli.main(["ack"]) == 0
+
+
+CFG = '{"scripts": {"test": "a", "lint": "b"}}\n'
+
+
+@pytest.mark.parametrize("before, after, code", [
+    ("`Crate.area()`", "`Crate.surface()`", CLASS.replace("area", "surface")), ("`Crate.area()`", "`Crate`", CLASS.replace("area", "surface")),
+    ("`Crate.area()`", "`Case.area()`", CLASS.replace("area", "surface")), ("`cfg.json#scripts.test`", "`cfg.json#scripts.lint`", None),
+    ("`cfg.json#scripts.test`", "`other.json#scripts.test`", None), ("`src/pkg/crate.py#Crate.area`", "`src/pkg/crate.py`", CLASS.replace("area", "surface"))])
+def test_a_note_and_its_code_that_were_put_right_together_past_the_gate(repo, before, after, code):
+    """By somebody without the hook. The note is about something else now, so what it named before is no question."""
+    (repo / "src/pkg/crate.py").write_text(CLASS)
+    (repo / "src/pkg/case.py").write_text(CLASS.replace("Crate", "Case"))
+    (repo / "cfg.json").write_text(CFG)
+    (repo / "other.json").write_text(CFG)
+    _note(repo, f"See {before}.")
+    _commit(repo)
+    (repo / "src/pkg/crate.py").write_text(code or CLASS)
+    _sub(repo, "cfg.json", '"a"', '"c"')
+    _sub(repo, f"{V}/N.md", before, after)
+    _git(repo, "commit", "-qam", "past the gate", "--no-verify")
+    assert _verify() == 0 and ck.classify_report(_state(repo, "N.md")) is ck.ReportDisposition.UNCOVERED
+
+
+def test_code_that_moved_out_of_a_file_that_cannot_be_read(repo, capsys):
+    """Nothing says that it did, so the gate asks. Whoever says that the note is right has answered."""
+    code = "def gauge(x):\n    return x * 3\n"
+    (repo / "src/pkg/g.py").write_text(code)
+    _note(repo, "Uses `gauge()`.")
+    _commit(repo)
+    (repo / "src/pkg/g.py").write_text("def f(:\n    pass\n")
+    (repo / "src/pkg/moved.py").write_text(code)
+    _commit(repo, blocked=True)
+    assert cli.main(["ack", "N.md", "-m", "it moved"]) == 0
+    _commit(repo)
+    assert st.load(repo / V).latest("N.md").bindings.keys() == {"src/pkg/moved.py#gauge"} and _verify() == 0
 
 
 def test_code_that_drift_leaves_out_is_not_acked_with_the_rest(repo, monkeypatch, capsys):
