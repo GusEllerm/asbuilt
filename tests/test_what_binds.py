@@ -1248,3 +1248,162 @@ def test_verify_lists_a_note_once(repo, capsys):
     assert _verify() == 0
     out = capsys.readouterr().out
     assert "is here now, as after a merge" in out and "bound to no code" not in out and out.count("N.md") == 1
+
+
+# --- a tie stays with the code it is to (found in the ninth review)
+
+HANDLER = "export default function handler() { return 1; }\n"
+
+
+@pytest.mark.parametrize("file, was, word, now, target", [
+    # a function with the file's name appears beside the default export that went by it
+    ("src/checkout.ts", HANDLER, "checkout()", HANDLER + "export function checkout() { return 2; }\n", "src/checkout.ts#checkout"),
+    ("src/Header.tsx", "export default function Inner() { return 1; }\n", "Header", "export default function Main() { return 1; }\n", "src/Header.tsx"),
+    ("src/Header.tsx", "export default function () { return 1; }\n", "Header", "export default function Header() { return 1; }\n", "src/Header.tsx"),
+])
+@pytest.mark.parametrize("how", ["rebind", "ack", "edit"])
+def test_a_name_that_only_the_file_has_left_goes_to_what_has_it_now(repo, file, was, word, now, target, how, capsys):
+    """The tie went to the file itself, which a bare name doesn't bind, so nothing checked it, "because the code is gone"."""
+    (repo / file).write_text(was)
+    _note(repo, f"It ends in `{word}`; `foo()`.")
+    _commit(repo)
+    assert any(t.startswith(file) for t in _targets(repo))
+    (repo / file).write_text(now)
+    if how == "rebind":
+        _git(repo, "add", "-A")
+        if pre_commit.main():
+            assert cli.main(["ack", "N.md", "-m", "fine"]) == 0
+        _git(repo, "commit", "-qm", "x", "--no-verify")
+        capsys.readouterr()
+        assert cli.main(["rebind"]) == 0
+    elif how == "ack":
+        assert cli.main(["ack", "N.md", "-m", "fine"]) == 0
+    else:
+        _note(repo, f"It ends in `{word}`; `foo()`. Still.")
+        _commit(repo)
+    out = capsys.readouterr().out
+    assert target in _targets(repo) and "any more" not in out
+    before = _targets(repo)
+    assert cli.main(["rebind"]) == 0 and "rebound 0 notes" in capsys.readouterr().out and _targets(repo) == before
+
+
+def test_a_bare_file_name_that_stops_binding_means_the_code_of_that_name(repo, capsys):
+    (repo / "src/pkg/gate.py").write_text("x = 1\n")
+    (repo / ".asbuilt/config.json").write_text('{"vault": "docs/vault", "file_anchors": true}')
+    _note(repo, "The `gate` decides.")
+    _commit(repo)
+    assert _targets(repo) == {"src/pkg/gate.py"}
+    (repo / "src/pkg/gate.py").write_text("x = 1\n\n\ndef gate():\n    return 1\n")
+    (repo / ".asbuilt/config.json").write_text('{"vault": "docs/vault"}')
+    assert cli.main(["ack", "N.md", "-m", "fine"]) == 0
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "x")
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/gate.py#gate"}
+
+
+SESSION = "class Session:\n    expires: int = 15\n    user: str = ''\n\n    def touch(self):\n        return 1\n"
+
+
+@pytest.mark.parametrize("newer", [False, True])
+def test_rebind_keeps_short_names_when_the_note_is_renamed(repo, newer, capsys):
+    """They bound because the note is about their module, and only its name said so."""
+    (repo / "src/shop").mkdir()
+    (repo / "src/shop/session.py").write_text(SESSION)
+    (repo / V / "session.md").write_text("A session has `expires` and `user`; `touch()` renews it.\n")
+    _commit(repo)
+    assert _targets(repo, "session.md") == {"src/shop/session.py#Session"}
+    _git(repo, "mv", f"{V}/session.md", f"{V}/Login sessions.md")
+    _commit(repo)
+    if newer:
+        (repo / "src/pkg/log.py").write_text("def user():\n    return 0\n")
+        _commit(repo)
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0 and "rebound 0 notes" in capsys.readouterr().out
+    assert _targets(repo, "Login sessions.md") == {"src/shop/session.py#Session"}
+    _git(repo, "commit", "-qam", "rebound", "--allow-empty")
+    _sub(repo, "src/shop/session.py", "= 15", "= 60")
+    _commit(repo, blocked=True)
+
+
+def test_a_key_does_not_give_way_to_a_newer_constant_of_its_name(repo, capsys):
+    (repo / "src/theme.ts").write_text("export const settings = { colour: 1 };\n")
+    (repo / V / "theme.md").write_text("The `colour` is set once.\n")
+    _commit(repo)
+    assert st.load(repo / V).latest("theme.md").meant()["colour"] == {"src/theme.ts": {"settings.colour"}}
+    _git(repo, "mv", f"{V}/theme.md", f"{V}/Looks.md")
+    (repo / "src/theme.ts").write_text("export const settings = { colour: 1 };\nexport const colour = 2;\n")
+    _commit(repo)
+    assert cli.main(["rebind"]) == 0
+    assert st.load(repo / V).latest("Looks.md").meant()["colour"] == {"src/theme.ts": {"settings.colour"}}
+
+
+def test_a_short_name_follows_its_file(repo, capsys):
+    (repo / "src/store.py").write_text("class Store:\n    kind: int = 1\n")
+    (repo / V / "N.md").write_text("# store.py\n\nIt has a `kind`.\n")
+    _commit(repo)
+    _git(repo, "mv", "src/store.py", "src/storage.py")
+    capsys.readouterr()
+    _commit(repo)
+    assert _targets(repo) == {"src/storage.py#Store"} and "any more" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("folder", ["examples", "docs", "scripts", "tests"])
+def test_a_key_that_is_gone_from_a_file_that_is_not_read_as_code_is_called_gone(repo, folder, capsys):
+    (repo / folder / "basic").mkdir(parents=True)
+    (repo / folder / "basic/package.json").write_text('{"scripts": {"build": "vite", "dev": "vite"}}\n')
+    _note(repo, f"Run `{folder}/basic/package.json#scripts.build`, then `foo()`.")
+    _commit(repo)
+    assert f"{folder}/basic/package.json" in _targets(repo)
+    (repo / folder / "basic/package.json").write_text('{"scripts": {"dev": "vite"}}\n')
+    capsys.readouterr()
+    assert cli.main(["ack", "N.md", "-m", "fine"]) == 0
+    assert "because the code it named is gone" in capsys.readouterr().out
+    assert cli.main(["check", "N.md"]) == 0 and "which does not exist" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("symbol", ["", "#card"])
+def test_a_path_whose_alias_was_renamed_says_so(repo, symbol, capsys):
+    alias = '{"compilerOptions": {"paths": {"%s/*": ["./src/*"]}}}'
+    (repo / "tsconfig.json").write_text(alias % "@")
+    (repo / "src/ui").mkdir()
+    (repo / "src/ui/card.ts").write_text("export const card = 1;\n")
+    _note(repo, f"See `@/ui/card.ts{symbol}` and `foo()`.")
+    _commit(repo)
+    assert any(t.startswith("src/ui/card.ts") for t in _targets(repo))
+    (repo / "tsconfig.json").write_text(alias % "~")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "past the gate")
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0
+    out = capsys.readouterr().out
+    assert "the path doesn't lead there any more. Write it from the root of the repository" in out and "lines" not in out and "gone" not in out
+
+
+def test_renaming_a_note_does_not_date_its_words(repo, capsys):
+    _note(repo, "An event has a `kind`.")
+    _commit(repo)
+    (repo / "src/pkg/log.py").write_text("def kind():\n    return 1\n")
+    _commit(repo)
+    for name in ("Events.md", "Naïve events.md"):
+        _git(repo, "mv", f"{V}/N.md" if name == "Events.md" else f"{V}/Events.md", f"{V}/{name}")
+        _commit(repo)
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0 and _targets(repo, "Naïve events.md") == set()
+    assert "1 word in 1 note is also the name of code written after the note" in capsys.readouterr().out
+
+
+def test_a_word_that_goes_where_other_code_of_the_note_moved_is_announced(repo, capsys):
+    """`total` left for a file that `flush` moved to, unchanged. That is a reason to name it, not to keep quiet."""
+    (repo / "src/a.py").write_text("def flush():\n    return 1\n")
+    (repo / "src/b.py").write_text("def total():\n    return 1\n")
+    _note(repo, "First `flush()`, then `total()`.")
+    _commit(repo)
+    (repo / "src/a.py").unlink()
+    (repo / "src/b.py").unlink()
+    (repo / "src/c.py").write_text("def flush():\n    return 1\n\n\ndef total():\n    return 2\n")
+    _git(repo, "add", "-A")
+    capsys.readouterr()
+    assert cli.main(["ack", "N.md", "-m", "fine"]) == 0
+    out = capsys.readouterr().out
+    assert _targets(repo) == {"src/c.py#flush", "src/c.py#total"}
+    assert "`total()` (line 3) means the one in src/c.py from here on; it was bound to src/b.py" in out and "`flush()` (line" not in out

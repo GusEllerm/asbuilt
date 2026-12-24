@@ -228,7 +228,7 @@ class Plan:
     left: dict[str, list[str]]  # words that would bind, but only to code that was written after the note → what to write for that code
     dangling: list[str]
     carried: dict[str, st.Binding]  # target → what it was: its file doesn't parse now
-    moved_to: set[str]  # files that code the note is bound to moved to, unchanged
+    moved_to: dict[str, set[str]]  # mention → the files that the code it is bound to moved to, unchanged
 
     @property
     def bound(self) -> set[str]:
@@ -259,7 +259,7 @@ def when_written(git_repo: Path, doc: str, text: str, words: set[str]) -> dict[s
         head = gitx.blob_at(git_repo, "HEAD", doc)
         if head is None or st.note_hash(head) != st.note_hash(text):
             return None
-        written = gitx.run(git_repo, "rev-list", "-1", "HEAD", "--", doc).strip()
+        written = gitx.last_written(git_repo, doc)
         hits = [h for h in gitx.grep(git_repo, "-w", "-F", *(x for w in sorted(words) for x in ("-e", w)), written) if _hashable(h.split(":", 1)[1])]
         for h, src in gitx.blobs(git_repo, hits).items():
             path = h.split(":", 1)[1]
@@ -329,11 +329,15 @@ def _why_lost(repo: Path, m: mn.Mention, files: dict[str, set[str]], idx: sy.Sym
     by_name = m.symbol != "*" and (m.symbol or m.kind != mn.PATH)
     here = [f for f in sorted(files) if (repo / f).is_file()]
     for f in here:
+        if m.symbol and f in idx.all_files and configkeys.keyed(f):
+            continue  # a key that is written with its file is found in any that isn't ignored
         why = left_out(f) or ("git doesn't track it" if f not in idx.all_files else "can't be parsed here" if sy.is_code(f) and f not in idx.files else "")
         if why:
             return f": {why}" + (f" ({f})" if by_name else "")
     if not here:
         return GONE
+    if m.kind == mn.PATH and not (here := [f for f in here if f in idx.files_matching(m.text, whole=not by_name)]):
+        return ": the path doesn't lead there any more. Write it from the root of the repository"
     if by_name:
         means = sy.among(m, idx, {f: files[f] for f in here}, hints)
         if means.rule.startswith("name:member:weak"):
@@ -363,14 +367,14 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     before = previous.meant() if previous else {}
     bindings = previous.bindings if previous else {}
     broken = functools.cache(lambda path: _hashable(path) and (src := idx.read(path)) is not None and not astdiff.parses(src, path=path))
-    moved_to: set[str] = set()
+    moved_to: dict[str, set[str]] = defaultdict(set)
     for t, b in bindings.items():
         path = t.split("#", 1)[0]
         gone = {q for q in b.members if not broken(path) and not idx.at(path, q) and not astdiff.member_hash(idx.read(path), q, path=path)}
         dests = {dest for top, dest in (ck.moves(git_repo, doc, t, b, lambda: idx).items() if gone else ())
                  if dest and any(q == top or q.startswith(top + ".") for q in gone)}
-        moved_to |= dests
         for raw, _line in previous.mentions.get(t, []) if dests else ():
+            moved_to[raw] |= dests
             before[raw].update({dest: set(b.qualnames) for dest in dests})
     whole = {(raw, t) for t, b in bindings.items() if "#" not in t and "" in b.qualnames
              for raw, _ in previous.mentions.get(t, [])} if ack else set()
@@ -379,11 +383,12 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     unresolved: dict[str, mn.Mention] = {}
     was_text = None if ack or rules or previous is None else gitx.blob_at(git_repo, "HEAD", doc)
     could_bind = lambda r: bindable(r, file_anchors, mode=mode, idx=idx, vault_rel=vault_rel)  # noqa: E731
-    rs = sy.resolve_note(doc, text, idx, ms, before, keep=sys.maxsize if ack else 1, was_text=was_text)
+    files = file_anchors or mode == "file"
+    rs = sy.resolve_note(doc, text, idx, ms, before, keep=sys.maxsize if ack else 1, files=files, was_text=was_text)
     as_written = _AsWritten(git_repo, doc, text, idx, [r for r in rs if not _names_code(r.mention) and could_bind(r)
                                                        and r.mention.raw not in {*before, *awaited}]) if rules and previous is not None else None
     if as_written:
-        rs = sy.resolve_note(doc, text, idx, ms, before, keep=1, weigh=as_written)
+        rs = sy.resolve_note(doc, text, idx, ms, before, keep=1, files=files, weigh=as_written)
     for r in rs:
         raw = r.mention.raw
         if as_written and (later := as_written.newer.get(id(r.mention))) and not could_bind(r):
@@ -533,12 +538,12 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
                        _turned(previous, s, p.moved_to), p.left)
 
 
-def _turned(before: st.Stamp | None, now: st.Stamp, moved_to: set[str]) -> list[tuple[str, int, str, str]]:
+def _turned(before: st.Stamp | None, now: st.Stamp, moved_to: dict[str, set[str]]) -> list[tuple[str, int, str, str]]:
     """Mentions that mean code in another file than they did, other than by following it there."""
     was, means = before.meant() if before else {}, now.meant()
     first = {raw: line for raws in now.mentions.values() for raw, line in reversed(raws)}
     return [(raw, first[raw], *(", ".join(sorted(files)) for files in (was[raw], means[raw]))) for raw in sorted(was.keys() & means.keys())
-            if not was[raw].keys() & means[raw].keys() and not means[raw].keys() & moved_to]
+            if not was[raw].keys() & means[raw].keys() and not means[raw].keys() & moved_to.get(raw, set())]
 
 
 def said(r: StampResult) -> list[str]:

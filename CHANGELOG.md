@@ -22,8 +22,11 @@ Fixes from moving eleven projects off livedocs.
 
 **Reasons that are right**
 
-- A path that stops being checked because its file grew past 600 lines, or because the settings leave it out, is no longer
-  called "gone".
+- A path that stops being checked because its file grew past 600 lines, because the settings leave it out, or because its
+  `tsconfig` alias was renamed, is no longer called "gone".
+- A name that meant a file's default export (`Header`, for `Header.tsx`) goes to the function that has the name now, when the
+  export is renamed or another takes over its name. Until now `ack` and `rebind` dropped it as "gone". A short field name
+  (`kind`) stays bound when its file, or the note about it, is renamed.
 - `rebind` says what nothing checks any more, and why. Until now it dropped those without a word. `check` no longer says of a
   file that is there that it doesn't exist.
 - `ack` without a note no longer says that every note is reconciled when some were never stamped, or have a merge conflict that

@@ -134,6 +134,18 @@ def lock_block(doc: str, target: str, sig: str) -> str:
     return f'doc = "{doc}"\ntarget = "{target}"\nsig = "{sig}"'
 
 
+def last_written(repo: str | Path, path: str) -> str:
+    """The commit that last changed what a file says: not one that only renamed it."""
+    at = "HEAD"
+    while commit := run(repo, "rev-list", "-1", at, "--", path).strip():
+        renames = paths(repo, "diff-tree", "-r", "-M100%", "--diff-filter=R", "--name-status", "--no-commit-id", commit)
+        was = next((old for _, old, new in zip(renames[::3], renames[1::3], renames[2::3]) if new == path), None)
+        if was is None:
+            return commit
+        path, at = was, f"{commit}^"
+    return at
+
+
 def blob_bytes(repo: str | Path, ref: str, path: str) -> bytes | None:
     """`blob_at`, exactly as stored."""
     p = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"{ref}:{path}"], capture_output=True, timeout=60)
