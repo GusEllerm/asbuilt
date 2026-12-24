@@ -563,16 +563,9 @@ def resolve(m: Mention, idx: SymbolIndex, hints: list[str] = ()) -> Resolution:
     return _finish(m, cands, hints, rule)
 
 
-def among(m: Mention, idx: SymbolIndex, names: dict[str, set[str]], hints: list[str]) -> Resolution:
-    """What a mention means if there were only these names, in these files."""
+def among(m: Mention, idx: SymbolIndex, names: dict[str, set[str] | None], hints: list[str]) -> Resolution:
+    """What a mention means if there were only these names, in these files (None: all of a file's)."""
     return resolve(m, _FilesView(idx, names), hints)  # type: ignore[arg-type]
-
-
-def exactly(m: Mention, idx: SymbolIndex, names: dict[str, set[str]]) -> Resolution:
-    """The mention, meaning these names in these files, whatever the rules would make of it: each of them, though by the
-    rules a constant gives way to anything else of that name."""
-    cands = tuple(c for f, qs in names.items() for q in sorted(qs) if (c := idx.at(f, q)))
-    return Resolution(m, RESOLVED if len({c.drift_target for c in cands}) == 1 else SUPERSET if cands else UNRESOLVED, cands, "name" + KEPT)
 
 
 def _finish(m: Mention, cands: list[Symbol], hints: list[str], rule: str) -> Resolution:
@@ -662,13 +655,15 @@ def note_language(idx: SymbolIndex, hints: list[str], first_pass: list[Resolutio
 
 def resolve_note(note_path: str, note_text: str, idx: SymbolIndex, ms: list[Mention],
                  before: dict[str, dict[str, set[str]]] | None = None, *, keep: int = 0, was_text: str | None = None,
-                 weigh: Callable[[Resolution], Resolution] = lambda r: r) -> list[Resolution]:
+                 weigh: Callable[[Resolution], Resolution] | None = None) -> list[Resolution]:
     """`before`: what each mention meant when the note was last stamped (`Stamp.meant()`). `keep`: a mention
     still means that, as long as the code is there, if it was in at most so many files. `was_text`: the note
     before the edit that is being stamped; what the edit says about where a name is comes first. `weigh`:
-    what a mention means, from what the rules make of it by itself."""
+    what a mention means that was bound to nothing, from what the rules make of it."""
     before = _respelled(ms, before or {})
-    rs = [weigh(r) for r in _resolve_note(note_path, note_text, idx, ms)]
+    rs = _resolve_note(note_path, note_text, idx, ms)
+    if weigh:
+        rs = [r if r.mention.raw in before else weigh(r) for r in rs]
     if keep:
         hints = module_hints(note_path, note_text)
         pointed = _pointed(note_path, note_text, was_text, idx, ms) if was_text is not None else {}

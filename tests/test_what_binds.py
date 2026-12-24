@@ -556,30 +556,18 @@ def _past_the_gate(repo, **files):
 FLUSH = "def flush():\n    return 0\n"
 
 
-def test_rebind_drops_a_word_that_was_bound_to_newer_code_in_several_files(repo, capsys):
-    _note(repo, "Call `foo()` after a `flush`.")
-    _commit(repo)
-    _past_the_gate(repo, log=FLUSH, out=FLUSH)
-    _bind(repo, "flush", log="flush", out="flush")
-    _git(repo, "commit", "-qam", "bound by an old version")
-    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/a.py#foo"}
-    out = capsys.readouterr().out
-    assert "1 word in 1 note is also the name of code" in out and "is gone" not in out
-    assert "Nothing checks these any more, because it was code written after the note that they were bound to" in out and "  N.md: `flush` (line 3)" in out
-    assert st.load(repo / V).latest("N.md").dangling == []  # the word is code's name still
-    assert cli.main(["rebind"]) == 0
-    assert "rebound 0 notes" in capsys.readouterr().out
-
-
-def test_rebind_names_a_word_that_is_bound_to_the_older_code_alone_now(repo, capsys):
+def test_a_name_in_several_files_goes_by_the_rules(repo, capsys):
+    """A function comes before a method. Nothing says which of the two methods was meant, so that is said."""
     (repo / "src/pkg/tool.py").write_text(STORE)
-    _note(repo, "Rows are kept; `flush` writes them all.")
+    _note(repo, "Rows are kept; `flush()` writes them all.")
     _commit(repo)
-    _past_the_gate(repo, log=FLUSH)
-    _bind(repo, "flush", log="flush")
+    _past_the_gate(repo, buf=STORE.replace("Store", "Buf"), log=FLUSH)
+    _bind(repo, "flush()", buf="Buf.flush")
     _git(repo, "commit", "-qam", "bound by an old version")
-    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/tool.py#Store"}
-    assert "N.md: `flush` (line 3): src/pkg/tool.py, was src/pkg/log.py, src/pkg/tool.py" in capsys.readouterr().out
+    assert _targets(repo) == {"src/pkg/tool.py#Store", "src/pkg/buf.py#Buf"}
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/log.py#flush"}
+    assert "N.md: `flush()` (line 3): src/pkg/log.py, was src/pkg/buf.py, src/pkg/tool.py" in capsys.readouterr().out
+    assert cli.main(["rebind"]) == 0 and "rebound 0 notes" in capsys.readouterr().out
 
 
 STORE = "class Store:\n    def flush(self):\n        return 1\n"
@@ -632,16 +620,16 @@ def test_a_word_stays_with_code_that_moved_when_a_shim_takes_its_place(repo, cap
     assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/loader.py#load"}
 
 
-def test_rebind_names_code_that_a_name_goes_to_in_the_same_file(repo, capsys):
-    """By the rules a function comes before a method. Found in review: nobody was told."""
+def test_a_name_stays_with_a_method_when_the_file_gets_a_function(repo, capsys):
+    """By the rules a function comes before a method. Found in review: the tie went there, and nobody was told."""
     method = "class Config:\n    def load_config(self):\n        return 1\n"
     (repo / "src/pkg/conf.py").write_text(method)
     _note(repo, "It starts with `load_config`.")
     _commit(repo)
     _past_the_gate(repo, conf=method + "\n\ndef load_config():\n    return Config().load_config()\n")
     capsys.readouterr()
-    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/conf.py#load_config"}
-    assert "N.md: `load_config` (line 3): src/pkg/conf.py#load_config, was src/pkg/conf.py#Config.load_config" in capsys.readouterr().out
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/conf.py#Config"}
+    assert "rebound 0 notes" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("file, code", [
@@ -675,24 +663,18 @@ def test_a_word_that_the_rules_read_as_a_file_now(repo, mention, capsys):
     _past_the_gate(repo, load="x = 1\n")
     capsys.readouterr()
     assert cli.main(["rebind"]) == 0
-    out = capsys.readouterr().out
-    if mention == "load":
-        assert "src/load.ts#load" in _targets(repo) and "Nothing checks" not in out
-    else:  # by the rules, as in 0.5.0, but with the reason
-        assert "Nothing checks these any more: the name alone no longer says that it is the one in src/load.ts. Name the code" in out
+    assert "src/load.ts#load" in _targets(repo) and "Nothing checks" not in capsys.readouterr().out
 
 
-def test_a_move_of_other_code_does_not_hide_that_a_name_moved(repo, capsys):
-    """Found in review: `parse_it` went to the file that `reload()` was moved to, so nothing was said of `reload()`."""
+def test_a_name_does_not_go_along_with_other_code_that_moves(repo, capsys):
+    """Found in review: `parse_it` moved to a file with a `reload`, and `reload()` went with it. Nobody was told."""
     (repo / "src/pkg/a1.py").write_text("class A:\n    def reload(self):\n        return 1\n")
     (repo / "src/pkg/b1.py").write_text("def parse_it():\n    return 1\n")
     _note(repo, "First `reload()`, then `parse_it()`.")
     _commit(repo)
     _past_the_gate(repo, b1="", c1="def parse_it():\n    return 1\n\n\ndef reload():\n    return 2\n")
     capsys.readouterr()
-    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/c1.py#parse_it", "src/pkg/c1.py#reload"}
-    out = capsys.readouterr().out
-    assert "N.md: `reload()` (line 3): src/pkg/c1.py, was src/pkg/a1.py" in out and "parse_it" not in out
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/c1.py#parse_it", "src/pkg/a1.py#A"}
 
 
 def test_a_constant_named_like_its_file_stays_bound(repo):
@@ -720,24 +702,20 @@ def test_a_dropped_path_whose_file_is_there_is_not_called_missing(repo, capsys):
     assert cli.main(["rebind"]) == 0 and "rebound 0 notes" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("mention, old, new, full", [
-    ("flush()", STORE, FLUSH, "Store.flush"),
-    ("Point", "from collections import namedtuple\n\nPoint = namedtuple('Point', 'x y')\n", "class Point:\n    x = 1\n", "Point"),
+@pytest.mark.parametrize("mention, old, new", [
+    ("flush()", STORE, FLUSH),
+    ("Point", "from collections import namedtuple\n\nPoint = namedtuple('Point', 'x y')\n", "class Point:\n    x = 1\n"),
 ])
-def test_rebind_names_a_tie_it_drops_since_several_files_define_the_name(repo, mention, old, new, full, capsys):
-    """Found in review: it was one more in a count, and the next change to the code passed."""
+def test_a_name_stays_when_several_other_files_define_it_too(repo, mention, old, new, capsys):
+    """Found in review: `rebind` dropped the tie, with one more in a count, and the next change to the code passed."""
     (repo / "src/pkg/tool.py").write_text(old)
     _note(repo, f"`{mention}` is used, and so is `foo()`.")
     _commit(repo)
     _past_the_gate(repo, log=new, net=new)
+    was = _targets(repo)
     capsys.readouterr()
-    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/a.py#foo"}
-    out = capsys.readouterr().out
-    assert ("Nothing checks these any more, because several files define that name now. If the note still means this one, write it so: "
-            f"`src/pkg/tool.py#{full}`:\n  N.md: `{mention}` (line 3)") in out
-    _note(repo, f"`src/pkg/tool.py#{full}` is used, and so is `foo()`.")  # what it says to write works
-    _commit(repo)
-    assert any("tool.py" in t for t in _targets(repo))
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == was and any("tool.py" in t for t in was)
+    assert "rebound 0 notes" in capsys.readouterr().out
 
 
 def test_a_path_whose_code_moved_is_told_so(repo, capsys):
@@ -768,7 +746,7 @@ def test_a_word_for_a_default_export_or_an_alias_stays(repo, older, newer, capsy
     assert "Nothing checks" not in capsys.readouterr().out
 
 
-def test_a_setting_that_no_longer_binds_files_by_name_says_so(repo, capsys):
+def test_a_dropped_file_name_gets_its_real_reason(repo, capsys):
     (repo / ".asbuilt/config.json").write_text('{"vault": "docs/vault", "path_anchors": "file"}')
     (repo / "src/pkg/server.py").write_text("x = 1\n")
     _note(repo, "Requests go to the `server`.")
@@ -777,7 +755,85 @@ def test_a_setting_that_no_longer_binds_files_by_name_says_so(repo, capsys):
     _git(repo, "commit", "-qam", "settings")
     capsys.readouterr()
     assert cli.main(["rebind"]) == 0 and _targets(repo) == set()
-    assert "a file's name alone no longer binds the file. Write its path, as `src/pkg/server.py#*`:" in capsys.readouterr().out
+    assert "Nothing checks these any more: by itself it is only the name of a file (src/pkg/server.py), which binds nothing." in capsys.readouterr().out
+
+
+def test_a_word_for_a_function_and_its_alias_stays_with_both(repo):
+    """Found in review: `rebind` kept the function alone, and the next change to what is exported passed."""
+    (repo / "src/entry.ts").write_text("function handler(x) {\n  return x + 1;\n}\nfunction traced(x) {\n  return handler(x) * 2;\n}\nexport { traced as handler };\n")
+    _note(repo, "Every request goes to the `handler`.")
+    _commit(repo)
+    assert _targets(repo) == {"src/entry.ts#handler", "src/entry.ts#traced"}
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/entry.ts#handler", "src/entry.ts#traced"}
+    _sub(repo, "src/entry.ts", "* 2", "* 3")
+    _commit(repo, blocked=True)
+
+
+@pytest.mark.parametrize("file, code, mention, newer", [
+    ("ui/Header.tsx", "const Inner = { a: 1 };\nexport default Inner;\n", "Header", "export function Header() {\n  return 1;\n}\n"),
+    ("status.ts", "export default function handler() {\n  return 1;\n}\n", "status()", "export function status() {\n  return 2;\n}\n"),
+    ("status.ts", "export default function handler() {\n  return 1;\n}\n", "status", "export function status() {\n  return 2;\n}\n"),
+])
+def test_a_name_for_a_default_export_stays_when_others_get_that_name(repo, file, code, mention, newer, capsys):
+    (repo / "src" / file).parent.mkdir(exist_ok=True)
+    (repo / "src" / file).write_text(code)
+    _note(repo, f"The page starts with `{mention}`.")
+    _commit(repo)
+    was = _targets(repo)
+    for f in ("one.ts", "two.ts"):
+        (repo / "src" / f).write_text(newer)
+    _past_the_gate(repo)
+    capsys.readouterr()
+    assert was and cli.main(["rebind"]) == 0 and _targets(repo) == was
+    assert "rebound 0 notes" in capsys.readouterr().out
+
+
+def test_a_name_stays_with_code_that_moved_when_others_define_it(repo):
+    (repo / "src/pkg/tool.py").write_text(STORE)
+    _note(repo, "`flush()` writes them all.")
+    _commit(repo)
+    _git(repo, "mv", "src/pkg/tool.py", "src/pkg/store.py")
+    _past_the_gate(repo, log=FLUSH, net=FLUSH)
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/pkg/store.py#Store"}
+
+
+def test_a_name_that_is_gone_is_called_gone_next_to_a_path_to_its_file(repo, capsys):
+    """Found in review: it said that a file's name binds nothing, and `check` no longer said that `NavItem` doesn't exist."""
+    code = "export function Header() {\n  return <b/>;\n}\n\nexport function NavItem() {\n  return <i/>;\n}\n"
+    (repo / "src/Header.tsx").write_text(code)
+    _note(repo, "`src/Header.tsx` has `Header`, which draws `NavItem`.")
+    _commit(repo)
+    (repo / "src/Header.tsx").write_text(code.replace("NavItem", "Entry"))
+    _git(repo, "add", "-A")
+    capsys.readouterr()
+    assert cli.main(["ack", "N.md", "-m", "still right"]) == 0
+    assert "nothing checks `NavItem` (line 3) any more, because the code it named is gone" in capsys.readouterr().out
+    assert st.load(repo / V).latest("N.md").dangling == ["NavItem"]
+
+
+@pytest.mark.parametrize("file, path", [("Header.tsx", "src/Header.tsx"), ("api.py", "src/api.py#*")])
+def test_a_path_to_a_file_that_was_renamed_is_called_gone(repo, file, path, capsys):
+    """Found in review: it was called a module of over 600 lines."""
+    (repo / "src" / file).write_text("export const Header = 1;\n" if file.endswith("x") else "Header = 1\n")
+    _note(repo, f"The top of the page is `{path}`.")
+    _commit(repo)
+    _git(repo, "mv", f"src/{file}", f"src/other{file[-4:]}")
+    capsys.readouterr()
+    assert cli.main(["ack", "N.md", "-m", "still right"]) == 0
+    assert f"nothing checks `{path}` (line 3) any more, because the code it named is gone" in capsys.readouterr().out
+    assert st.load(repo / V).latest("N.md").dangling == [path]
+
+
+@pytest.mark.parametrize("file, code", [("web.ts", "const inner = { a: 1 };\nexport { inner as kind };\n"), ("kind.ts", "const inner = { a: 1 };\nexport default inner;\n")])
+def test_rebind_leaves_a_word_that_newer_code_has_as_an_alias(repo, file, code, capsys):
+    _note(repo, "An event has a `kind`.")
+    _commit(repo)
+    (repo / "src" / file).write_text(code)
+    _past_the_gate(repo)
+    capsys.readouterr()
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == set()
+    assert "1 word in 1 note is also the name of code written after the note" in capsys.readouterr().out
+    assert cli.main(["coverage"]) == 0 and f"`kind` → `src/{file}#inner`" in capsys.readouterr().out
 
 
 def test_the_order_of_names_is_no_news(repo, capsys):
@@ -791,7 +847,7 @@ def test_the_order_of_names_is_no_news(repo, capsys):
     assert cli.main(["rebind"]) == 0 and "rebound 0 notes" in capsys.readouterr().out
 
 
-def test_rebind_names_an_alias_that_a_name_goes_to_in_the_same_file(repo, capsys):
+def test_a_name_stays_with_a_member_when_the_file_gets_an_alias(repo, capsys):
     props = "export interface Props {\n  load_config: string;\n}\n"
     (repo / "src/c.ts").write_text(props)
     _note(repo, "It starts with `load_config`.")
@@ -799,8 +855,7 @@ def test_rebind_names_an_alias_that_a_name_goes_to_in_the_same_file(repo, capsys
     (repo / "src/c.ts").write_text(props + "const inner = { a: 1 };\nexport { inner as load_config };\n")
     _past_the_gate(repo)
     capsys.readouterr()
-    assert cli.main(["rebind"]) == 0
-    assert "N.md: `load_config` (line 3): src/c.ts#inner, was src/c.ts#Props.load_config" in capsys.readouterr().out
+    assert cli.main(["rebind"]) == 0 and _targets(repo) == {"src/c.ts#Props"}
 
 
 def test_a_word_that_a_note_waits_for_is_ambiguous_like_any_other(repo, capsys):

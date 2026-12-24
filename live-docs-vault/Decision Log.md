@@ -4,7 +4,7 @@ status: active
 authority: specifies
 summary: "Every project decision, with date, who made it (user or agent), and status (accepted, proposed, contested or superseded)."
 created: 2026-09-21
-updated: 2026-12-23
+updated: 2026-12-24
 reviewed: 2026-10-24
 tags: [live-docs, decisions]
 ---
@@ -48,6 +48,7 @@ For a decision that needs more than one row, write a note from the [[Decision]] 
 | D30 | 2026-12-23 | **The personal website's branch is pushed, with a pull request into its `main`.** Merging it is the user's step. | user | [[2026-12-23 Building the Roadmap]] |
 | D31 | 2026-12-23 | **The personal website's move is merged into its `main`,** with the site's other open pull requests after it. | user | [[2026-12-23 Building the Roadmap]] |
 | D32 | 2026-12-23 | **Every project moves to asbuilt, and the moved ones are pushed; a 0.5.1 follows once that is stable.** In the private service that means a pull request, which its owners merge. | user | [[2026-12-23 Moving the Rest and 0.5.1]] |
+| D33 | 2026-12-24 | **0.5.1 stays a finished local branch,** `fix/0.5.1`, for the user to merge and release, as the version to upgrade through to 0.6.0. **0.6.0 is a consolidation of the code by a blueprint that the user handed over.** Its stages 1 to 3 (lint and types, fewer commands, typed settings and language backends) are to be built as stacked local branches. Nothing is pushed, and nothing after stage 3 is started. | user | [[2026-12-23 Moving the Rest and 0.5.1]] |
 | D23 | 2026-10-24 | **Release 0.2.2:** `livedocs coverage` reports mentions that resolve only against files not yet `git add`ed apart from dangling ones, naming the files (from the personal-website session's adoption of 0.2.1). | user | [[2026-10-24 Doc Staleness Review]] |
 | D22 | 2026-10-24 | **The repository `GusEllerm/vault-drift` is public.** GitHub's event log shows it made public on 2026-09-23 at 00:10 UTC by the user, the minute its remote was recorded (`51ebc9b`), so D17's "stays private" (2026-09-24) rested on a mistaken premise; the vault had called it private since. Recorded on 2026-10-24 when the ellerm.com page, which links here, found the discrepancy. Supersedes D17's visibility half. | user | [[2026-10-24 Doc Staleness Review]] |
 | D21 | 2026-10-23 | **Release 0.2.1:** the Obsidian/GUI hook fixes and path rules (P33–P35) and `livedocs signatures` (P36), whose request the user confirmed in this session. | user | [[2026-10-23 TypeScript Support]] |
@@ -159,7 +160,7 @@ Agent-written, checked against the code at 0.1.4. **Nothing here changes a propo
 | P43 | Built for 0.4.0. A name that several files define binds none of them, and the commit says what to write. A note's own module, the files it names and what it was bound to before settle most of them first. | D25 |
 | P44 | Built for 0.4.0. The commit that adds the code binds the notes that already name it and says so. `verify` lists what a merge brought together, and `ack` binds it. | D25 |
 | P45 | Built for 0.4.0: `asbuilt ack <note> … -m "<why>"`, any number of groups; the records are staged. Without notes it settles what can't matter and lists the rest. | D25 |
-| P46 | Built for 0.4.0 as a setting, `"gate": "branch"`. The default is still every commit: see [[#Open for the user (2026-12-23)]]. | D25 |
+| P46 | Built for 0.4.0 as a setting, `"gate": "branch"`. The default is still every commit: see [[#Open for the user (2026-12-24)]]. | D25 |
 | P47 | Built for 0.5.0: `asbuilt brief`, 1,150–2,000 tokens on five vaults; `asbuilt brief <words or paths>` for a task. | D25 |
 | P48 | Built for 0.5.0 in `new-vault`: Decision Log, dated status, reading order, session protocol. `brief` warns when the home note passes 2,000 words. | D25 |
 | P49 | Built for 0.5.0: "no export yet, until `run_export()`" is asked about by the commit that adds the name. Only the word *until* followed by a name does this. | D25 |
@@ -183,7 +184,7 @@ Made by agents under D25, within the roadmap. The user can overrule any of them.
 | `stamp --all` vouches for nothing | It binds the notes that were there before asbuilt and records that nobody checked them; `brief` says so. Found on 2026-12-23: a vault committed before `init` was never bound, and `verify` passed on it. |
 | Plain words don't bind late | `result` in an old note doesn't bind when some later commit defines a `result`. Names with a dot, an underscore, a capital or brackets do. |
 | Every definition counts | A Python name defined more than once (overloads, `if`/`else`) hashes all of them: scheme `py3:`. Older stamps hashed only the first. They stay good until one of the definitions changes, but can miss a second definition that a merge brings; `rebind` replaces them, except in notes that wait for a reader. |
-| Plain words don't move late either (0.5.1) | `rebind` leaves a word with the one place it is bound to, as long as that code is there, and binds an unbound one only to code that was there when the note was last committed. A rule that also took back the ties 0.5.0 had made wrongly was tried in three forms. Each took a right tie away somewhere: git's history doesn't say whether a tie to newer code is a mistake, or an ack that followed the code. Those ties are put right once, by hand. |
+| Plain words don't move late either (0.5.1) | `rebind` leaves any name with the one file it is bound to, as long as that code is there, by the same rule as a commit. It binds an unbound plain word only to code that was there when the note was last committed. A rule that also took back the ties 0.5.0 had made wrongly was tried in three forms, and a rule of its own for keeping ties in three more. Each took a right tie away somewhere: git's history doesn't say whether a tie to newer code is a mistake, or an ack that followed the code. Those ties are put right once, by hand. |
 | Other versions of an action pass only by a setting (0.5.1) | `"action_versions": "pass"`, off by default. Reading from a note's words whether it speaks of versions was tried three times, and ordinary sentences got through each time. The project's owner can know that its notes don't; a rule can't. |
 | "Until the `x`" is no claim | Only *until* directly followed by the name is. With an article it is as often plain prose about the thing. |
 | 0.2.3 doesn't get the last fixes | What the three reviews of 23 December found is fixed in 0.5.0 only. 0.2.2 has the same faults, and 0.2.3 is there so that adopters can move from it. |
@@ -194,9 +195,9 @@ Made by agents under D25, within the roadmap. The user can overrule any of them.
 | Hook managers keep their hooks | `init` recognises husky, pre-commit and lefthook, and names the file that each reads. It doesn't edit that file. |
 | Machine paths stay out of git | `init` git-ignores `.claude/settings.local.json`, which holds the path of the user's home. |
 
-## Open for the user (2026-12-23)
+## Open for the user (2026-12-24)
 
-1. **The release of 0.5.1,** and the private service's pull request. (The other moves are done and pushed: D32.) Steps in [[2026-12-23 Moving the Rest and 0.5.1]].
+1. **The merge and release of 0.5.1** (D33), and the private service's pull request. (The other moves are done and pushed: D32.) Steps in [[2026-12-23 Moving the Rest and 0.5.1]].
 2. **Should `"gate": "branch"` be the default,** or recommended for projects that merge through pull requests? 65% of hand acks repeat a note acked the same day. The agent kept every commit as the default, because without a required CI job the branch mode checks nothing.
 3. **Should `init` add a Claude Code SessionStart hook that runs `brief`?** Now `AGENTS.md` asks the agent to run it.
 4. **Should this vault be gated by its own tool?** It isn't stamped today.

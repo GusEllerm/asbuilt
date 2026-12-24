@@ -54,14 +54,14 @@ def test_a_method_is_not_the_function_that_appears_later(repo, where, edit):
     _commit(repo, blocked=True)
 
 
-def test_rebind_still_goes_by_the_rules(repo):
+def test_rebind_keeps_what_a_name_means_too(repo):
     _write(repo, "src/pkg/c.py", STORE)
     _note(repo, "It calls `load()`.")
     _commit(repo)
     _write(repo, "src/pkg/d.py", "def load():\n    return 2\n")
     _commit(repo)
     stp.rebind(repo, V, reason="rebind: test")
-    assert _targets(repo) == {"src/pkg/d.py#load"}
+    assert _targets(repo) == {"src/pkg/c.py#C"}
 
 
 def test_a_class_that_moves_takes_its_mentions_along(repo, capsys):
@@ -404,6 +404,7 @@ def test_rebind_says_which_names_mean_something_else_now(repo, capsys):
     _note(repo, "It calls `load()`.")
     _commit(repo)
     _write(repo, "src/pkg/d.py", "def load():\n    return 2\n")
+    _write(repo, ".asbuilt/config.json", '{"vault": "docs/vault", "ignore_paths": ["src/pkg/c.py"]}')
     _commit(repo)
     capsys.readouterr()
     assert cli.main(["rebind"]) == 0
