@@ -65,20 +65,6 @@ def _stamp_staged_notes(repo: Path, snap: Path, vault_rel: str, staged: list[str
     return done, changed or bool(done), known
 
 
-def _audit(repo: Path, vault_rel: str, staged: list[str], reports) -> None:
-    """Untracked audit line per gate run (.asbuilt/cache/precommit.jsonl): a commit that has no
-    matching line was made with --no-verify. Used by experiments; harmless in production."""
-    import json
-    import time
-    try:
-        p = names.cache(repo / vault_rel) / "precommit.jsonl"
-        with p.open("a") as f:
-            f.write(json.dumps({"ts": int(time.time()), "staged": staged,
-                                "notes": {r.note: r.state for r in reports}}) + "\n")
-    except OSError:
-        pass
-
-
 def main() -> int:
     try:
         repo = repo_root(None)
@@ -191,7 +177,6 @@ def _check(repo: Path, snap: Path, vault_rel: str, changed: list[str], waiting: 
     touched = {*af.affected_notes(snap, vault_rel, changed), *known}
     late = {n: raws for n, raws in waiting.items() if n not in mine and (snap / vault_rel / n).exists()}
     reports = af.reports(repo, vault_rel, sorted({*touched, *late}), snapshot=snap)
-    _audit(repo, vault_rel, changed, reports)
     if failed := af.check_failed(reports):
         print(f"asbuilt: commit blocked: the check could not run ({failed}). "
               "Commit with --no-verify to skip it; CI's asbuilt verify still checks.")

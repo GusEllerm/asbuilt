@@ -314,11 +314,11 @@ def test_init_keeps_the_claude_hooks_a_project_chose(tmp_path):
     install.install_claude(tmp_path, shared=True)
     install.install_claude(tmp_path)  # a plain re-run, as after an upgrade
     assert _claude(tmp_path, "settings.json") == ["stop"] and _claude(tmp_path, "settings.local.json") is None
-    install.install_claude(tmp_path, read_gate=True, bypass_log=True)  # for this machine only
+    install.install_claude(tmp_path, read_gate=True)  # for this machine only
     install.install_claude(tmp_path)
-    assert _claude(tmp_path, "settings.json") == ["stop"] and _claude(tmp_path, "settings.local.json") == ["bypass-log", "read-gate"]
+    assert _claude(tmp_path, "settings.json") == ["stop"] and _claude(tmp_path, "settings.local.json") == ["read-gate"]
     install.install_claude(tmp_path, shared=True)
-    assert _claude(tmp_path, "settings.json") == ["bypass-log", "read-gate", "stop"] and _claude(tmp_path, "settings.local.json") == []
+    assert _claude(tmp_path, "settings.json") == ["read-gate", "stop"] and _claude(tmp_path, "settings.local.json") == []
 
 
 @pytest.mark.unit
@@ -391,8 +391,8 @@ def test_init_names_the_code_that_builds_the_old_paths_or_imports_the_old_packag
 
 @needs_drift
 def test_the_cache_follows_a_move_that_arrived_by_a_merge(old_repo, monkeypatch, capsys):
-    """Git moves what it tracks. The gate's log stayed in the old folder, whose ignore rule had moved, so the next
-    `git add -A` staged it."""
+    """Git moves what it tracks. The log that the gate kept before 0.6 stayed in the old folder, whose ignore rule had
+    moved, so the next `git add -A` staged it."""
     monkeypatch.chdir(old_repo)
     _commit(old_repo, "old")
     log = lambda folder: old_repo / "vault" / folder / "cache" / "precommit.jsonl"
@@ -411,7 +411,7 @@ def test_the_cache_follows_a_move_that_arrived_by_a_merge(old_repo, monkeypatch,
     out = capsys.readouterr().out
     assert "left asbuilt's cache out of this commit (vault/.livedocs/cache/precommit.jsonl)" in out and "nothing else is staged" in out
     assert _git(old_repo, "status", "--porcelain") == ""
-    assert log(".asbuilt").read_text().startswith("3\n") and not (old_repo / "vault/.livedocs").exists()
+    assert log(".asbuilt").read_text() == "3\n" and not (old_repo / "vault/.livedocs").exists()
     assert (old_repo / "vault/.asbuilt/cache/.gitignore").read_text() == "*\n"  # also for a branch that has no rule for it
     assert (old_repo / "vault/.asbuilt/cache/precommit.before-1.jsonl").read_text() == "2\n"  # another process may write to the live one
 

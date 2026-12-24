@@ -65,4 +65,4 @@ For `episode` + `wrong` (a real catch) use `real`. For `at_risk`/`pre_edit_fresh
 1. An agent grades **every** item against this rubric, `"by": "agent"`.
 2. The user grades every item the agent marked as a miss (`at_risk`/`pre_edit_fresh` + `wrong`), plus 25 random
    `episode` items, `"by": "user"`. If user/agent agreement on those 25 is below 85%, the user grades 25 more.
-3. `livedocs grade summarize` uses the user's verdict where both exist.
+3. `eval/grade.py summarize` uses the user's verdict where both exist.

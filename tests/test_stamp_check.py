@@ -75,8 +75,6 @@ def test_constant_anchor_and_member_annotation(mini_repo):
     assert rep.state == ck.CHANGED and all(f.kind == "unchanged" for f in rep.findings)
     assert ck.mechanically_benign(rep)
     assert any("changed elsewhere" in f.detail for f in rep.findings)
-    # and with refine=True the same edit is suppressed entirely
-    assert ck.check(repo, vault, "Modules/a.md", refine=True).state == ck.FRESH
 
     # Ack rules: ack needs a reason; update on an unchanged body is refused.
     with pytest.raises(stp.StampError):

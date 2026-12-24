@@ -40,14 +40,13 @@ class Report:
     findings: list[Finding] = field(default_factory=list)
     stamp: st.Stamp | None = None
     warnings: list[str] = field(default_factory=list)  # state-independent: dangling mentions etc.
-    refined: list[str] = field(default_factory=list)  # anchors drift flagged but the mentioned members are unchanged
 
     def to_dict(self) -> dict:
         return {
             "note": self.note, "state": self.state, "reasons": self.reasons,
             "findings": [f.__dict__ for f in self.findings],
             "stamped": self.stamp.stamped if self.stamp else None,
-            "warnings": self.warnings, "refined": self.refined,
+            "warnings": self.warnings,
         }
 
 
@@ -72,12 +71,10 @@ def _note_lines(text: str, raws: list[list]) -> list[int]:
 
 def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None = None,
           text: str | None = None, all_stamps: st.Stamps | None = None, idx=None,
-          refine: bool = False, git_repo: str | Path | None = None, compare_edited: bool = False) -> Report:
-    """`text` overrides the note's on-disk content (the replay harness passes the pre-edit text
-    to ask whether the old note was wrong about the new code).
-    `refine=True` suppresses a drift flag when none of the mentioned members changed (run-2 mode:
-    −40% flags, −25% real catches). Default is annotation: the flag stands, the findings say which
-    mentioned members changed, or that the change is elsewhere in the class (D13).
+          git_repo: str | Path | None = None, compare_edited: bool = False) -> Report:
+    """A flag stands also when none of the mentioned members changed, and the findings then say that the change is
+    elsewhere in the class (D13): without those there were 40% fewer flags, and 25% fewer real catches.
+    `text` overrides the note's on-disk content, to ask whether an earlier text is wrong about this code.
     `idx`: the tree's symbol index, or a function that makes it, called only for notes that need it.
     `git_repo` points at the repository for git operations when `repo` is a snapshot without .git
     (the pre-commit index snapshot).
@@ -134,7 +131,6 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
     state = CHANGED if arrived else FRESH
     reasons: list[str] = []
     findings: list[Finding] = arrived
-    refined: list[str] = []
     cfg = config.load(git_repo)
     for target, binding in stamp.bindings.items():
         a = by_target.get(target)
@@ -206,17 +202,13 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
         if by_key and not changed_members and all(q in binding.members for q in binding.qualnames if q):
             continue  # another key changed
         if a["result"] != "fresh" or deco_now != binding.deco or changed_members:
-            if binding.members and not changed_members:
-                refined.append(target)
-                if refine:
-                    continue
             found = _findings_for(repo, doc, target, binding, text, stamp, current_text, git_repo)
             if a["result"] == "fresh" and deco_now == binding.deco and all(f.kind == astdiff.UNCHANGED for f in found):
                 continue  # an old hash couldn't tell, and the text it was made from is the same
             state = _worse(state, CHANGED)
             findings.extend(found)
     warnings = [f"mentions `{d}`, which does not exist in src" for d in stamp.dangling]
-    report = Report(note, state, reasons, findings, stamp, warnings, refined)
+    report = Report(note, state, reasons, findings, stamp, warnings)
     if edited:
         if state not in (CHANGED, BROKEN) or mechanically_benign(report):
             return Report(note, UNKNOWN, [EDITED], stamp=latest)

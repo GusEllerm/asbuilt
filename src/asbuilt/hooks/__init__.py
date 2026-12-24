@@ -1,7 +1,7 @@
 """Claude Code hook entry points and the git pre-commit gate.
 
 Every hook fails closed: any exception or timeout inside produces an explicit `unknown` line for
-the agent instead of silence. The shell wrapper installed by `asbuilt install-hooks` adds a second
+the agent instead of silence. The shell wrapper installed by `asbuilt init` adds a second
 layer for a missing launcher, import errors and interpreter crashes (see install._cmd).
 """
 

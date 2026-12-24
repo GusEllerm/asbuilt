@@ -8,48 +8,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from . import mentions as mn
 from . import names
-from . import symbols as sy
-
-
-def cmd_survey(args: argparse.Namespace) -> int:
-    """Resolve every mention in every note of a vault; print per-note counts (M1 proof)."""
-    repo = Path(args.repo).resolve()
-    vault = repo / args.vault
-    from . import gitx
-    if args.ref == "HEAD" and not gitx.has_head(repo):  # a new repository: survey what is on disk
-        print("no commits yet: surveying the working tree (including files not yet added)")
-        idx = sy.index(repo, "WORKTREE", untracked=True)
-    else:
-        idx = sy.index(repo, args.ref)
-    notes = sorted(p for p in vault.rglob("*.md") if not names.in_hidden(p.relative_to(vault)))
-    total: Counter[str] = Counter()
-    rows = []
-    for p in notes:
-        text = p.read_text(encoding="utf-8")
-        rel = str(p.relative_to(repo))
-        ms = mn.mentions(text)
-        res = sy.resolve_note(rel, text, idx, ms)
-        c = Counter(r.status for r in res)
-        c["mentions"] = len(ms)
-        c["targets"] = len({t for r in res for t in r.targets})
-        total.update(c)
-        rows.append((rel, c, res))
-        if args.verbose:
-            for r in res:
-                print(f"{rel}:{r.mention.line}\t{r.status}\t{r.mention.raw!r}\t{r.rule}\t{','.join(r.targets)}")
-    print(f"{'ment':>5} {'res':>4} {'sup':>4} {'const':>5} {'unres':>5} {'targets':>7}  note")
-    for rel, c, _ in rows:
-        print(f"{c['mentions']:5} {c[sy.RESOLVED]:4} {c[sy.SUPERSET]:4} {c[sy.CONSTANT_ONLY]:5} {c[sy.UNRESOLVED]:5} {c['targets']:7}  {rel}")
-    print(f"{total['mentions']:5} {total[sy.RESOLVED]:4} {total[sy.SUPERSET]:4} {total[sy.CONSTANT_ONLY]:5} {total[sy.UNRESOLVED]:5} {'':7}  TOTAL")
-    print(f"symbols indexed: {len(idx.symbols)} in {len(idx.files)} files at {args.ref}")
-    if args.json:
-        Path(args.json).write_text(json.dumps(
-            [{"note": rel, "counts": dict(c), "resolutions": [
-                {"line": r.mention.line, "raw": r.mention.raw, "status": r.status, "rule": r.rule, "targets": r.targets}
-                for r in res]} for rel, c, res in rows], indent=1))
-    return 0
 
 
 def cmd_stamp(args: argparse.Namespace) -> int:
@@ -238,13 +197,6 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("about", nargs="*", help="the task's words, or paths: list the notes about them instead of the reading order")
     s.set_defaults(fn=cmd_brief)
 
-    s = sub.add_parser("survey", help="resolve mentions across a vault and report counts")
-    _common(s)
-    s.add_argument("--ref", default="HEAD")
-    s.add_argument("--json", help="write per-note resolutions here")
-    s.add_argument("-v", "--verbose", action="store_true")
-    s.set_defaults(fn=cmd_survey)
-
     s = sub.add_parser("stamp", help="bind a note's code mentions with drift and record a stamp")
     _common(s)
     s.add_argument("note", nargs="?", help="the note's path, from the vault, the repository root or here")
@@ -289,17 +241,6 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_check)
 
-    s = sub.add_parser("replay", help="1a harness: replay history, stamping and checking notes")
-    _common(s)
-    s.add_argument("--from", dest="start", required=True)
-    s.add_argument("--to", dest="end", default="HEAD")
-    s.add_argument("--out", required=True)
-    s.add_argument("--limit", type=int)
-    s.add_argument("--file-anchors", action="store_true")
-    s.add_argument("--refine", action="store_true", help="suppress flags when mentioned members are unchanged (run-2 mode)")
-    s.add_argument("--gate", action="store_true", help="simulate the pre-commit gate: ack what each commit flags (overhead runs)")
-    s.set_defaults(fn=cmd_replay)
-
     s = sub.add_parser("affected", help="notes bound to files changed in the working tree (or --cached: the index)")
     _common(s)
     s.add_argument("--cached", action="store_true")
@@ -316,13 +257,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_coverage)
 
-    s = sub.add_parser("init", aliases=["install-hooks"],
-                       help="set up the git gate (.githooks + core.hooksPath), .asbuilt/config.json, and the Claude Code Stop heads-up")
+    s = sub.add_parser("init", help="set up the git gate (.githooks + core.hooksPath), .asbuilt/config.json, and the Claude Code Stop heads-up")
     _common(s)
     s.add_argument("--no-claude", action="store_true", help="skip the Claude Code adapter")
     s.add_argument("--shared", action="store_true", help="write .claude/settings.json (project) instead of settings.local.json")
     s.add_argument("--read-gate", action="store_true", help="also install the read-time gate (Tier 2, opt-in)")
-    s.add_argument("--bypass-log", action="store_true", help="also log reads that bypass the gate (measurement only)")
     s.add_argument("--gate", choices=["commit", "branch"], help="ask at every commit (the default), or once per branch: "
                    "feature-branch commits only list the notes that wait, and CI's `asbuilt verify` stops the merge")
     s.add_argument("--no-agents-block", action="store_true", help="don't append the instruction block to AGENTS.md/CLAUDE.md")
@@ -338,17 +277,8 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_new_vault)
 
     s = sub.add_parser("hook", help="hook entry points (called by git and by the harness adapters)")
-    s.add_argument("name", choices=["pre-commit", "stop", "read-gate", "bypass-log"])
+    s.add_argument("name", choices=["pre-commit", "stop", "read-gate"])
     s.set_defaults(fn=cmd_hook)
-
-    s = sub.add_parser("grade", help="export grading items from a replay run, or summarise verdicts")
-    s.add_argument("action", choices=["export", "pregrade", "reuse", "split", "summarize"])
-    s.add_argument("--repo")
-    s.add_argument("--vault")
-    s.add_argument("--out", required=True, help="the replay output directory")
-    s.add_argument("--batch-size", type=int, default=80)
-    s.add_argument("--from-run", help="reuse: the earlier run directory to carry verdicts from")
-    s.set_defaults(fn=cmd_grade)
 
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["ack"]:
@@ -366,32 +296,6 @@ def main(argv: list[str] | None = None) -> int:
     except (ConfigError, DriftError, Unreadable, SetupError) as e:
         print(f"asbuilt: {e}", file=sys.stderr)
         return 2
-
-
-def cmd_grade(args: argparse.Namespace) -> int:
-    from . import grade
-    if args.action == "export":
-        if not (args.repo and args.vault):
-            print("grade export needs --repo and --vault", file=sys.stderr)
-            return 2
-        grade.export(Path(args.repo), args.vault, args.out)
-    elif args.action == "pregrade":
-        grade.pregrade(args.out)
-    elif args.action == "reuse":
-        grade.reuse(args.from_run, args.out)
-    elif args.action == "split":
-        grade.split(args.out, args.batch_size)
-    else:
-        grade.summarize(args.out)
-    return 0
-
-
-def cmd_replay(args: argparse.Namespace) -> int:
-    from . import replay
-    summ = replay.run(Path(args.repo), args.vault, args.start, args.end, args.out, limit=args.limit,
-                      file_anchors=args.file_anchors, refine=args.refine, gate=args.gate)
-    print(json.dumps(summ.__dict__, indent=1))
-    return 0
 
 
 def cmd_affected(args: argparse.Namespace) -> int:
@@ -490,7 +394,7 @@ def cmd_install(args: argparse.Namespace) -> int:
         install.install_git(repo, w)
         install.install_gitguardian(repo, args.vault, w=w)
         if not args.no_claude:
-            install.install_claude(repo, shared=args.shared, read_gate=args.read_gate, bypass_log=args.bypass_log, w=w)
+            install.install_claude(repo, shared=args.shared, read_gate=args.read_gate, w=w)
         if not args.no_agents_block and install.install_agents_block(repo, args.vault, w=w) is None:
             w.say("skip the agents block: no AGENTS.md or CLAUDE.md here (add one, then run this again)")
 
@@ -535,7 +439,7 @@ def cmd_new_vault(args: argparse.Namespace) -> int:
 
 
 def cmd_hook(args: argparse.Namespace) -> int:
-    mod = {"pre-commit": "pre_commit", "stop": "stop_heads_up", "read-gate": "read_gate", "bypass-log": "bypass_log"}[args.name]
+    mod = {"pre-commit": "pre_commit", "stop": "stop_heads_up", "read-gate": "read_gate"}[args.name]
     import importlib
     return importlib.import_module(f"asbuilt.hooks.{mod}").main()
 

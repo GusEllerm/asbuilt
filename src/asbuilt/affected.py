@@ -34,8 +34,7 @@ def bound_files(repo: Path, vault_rel: str, all_stamps: st.Stamps, lock: dict) -
 
 
 def affected(repo: str | Path, vault_rel: str, *, cached: bool = False, base: str = "HEAD",
-             changed: list[str] | None = None, snapshot: str | Path | None = None,
-             refine: bool = False) -> list[ck.Report]:
+             changed: list[str] | None = None, snapshot: str | Path | None = None) -> list[ck.Report]:
     """Reports for every note bound to a changed file. `snapshot` runs the checks against a
     checkout-index copy (the pre-commit gate) while git operations use `repo`; the gate has stamped the
     notes this commit edits, so any other edited note there was committed without a stamp."""
@@ -43,13 +42,13 @@ def affected(repo: str | Path, vault_rel: str, *, cached: bool = False, base: st
     if changed is None:
         changed = gitx.changed_files(repo, cached=cached, base=base)
     if snapshot:
-        return reports(repo, vault_rel, affected_notes(snapshot, vault_rel, changed), snapshot=snapshot, refine=refine)
+        return reports(repo, vault_rel, affected_notes(snapshot, vault_rel, changed), snapshot=snapshot)
     with staged.complete(repo, vault_rel) as root:
-        return reports(repo, vault_rel, affected_notes(root, vault_rel, changed), snapshot=root, refine=refine, compare_edited=False)
+        return reports(repo, vault_rel, affected_notes(root, vault_rel, changed), snapshot=root, compare_edited=False)
 
 
 def reports(repo: Path, vault_rel: str, notes: list[str], *, snapshot: str | Path | None = None,
-            refine: bool = False, compare_edited: bool = True) -> list[ck.Report]:
+            compare_edited: bool = True) -> list[ck.Report]:
     """`affected`, for notes already picked."""
     files_root = Path(snapshot) if snapshot else repo
     if not notes:
@@ -60,7 +59,7 @@ def reports(repo: Path, vault_rel: str, notes: list[str], *, snapshot: str | Pat
         return [ck.Report(n, ck.UNKNOWN, [f"{ck.CHECKER_ERROR}: {e}"]) for n in notes]
     all_stamps = st.load(files_root / vault_rel)
     idx = functools.cache(lambda: ck._index(files_root))
-    return [ck.check(files_root, vault_rel, n, drift_json=dj, all_stamps=all_stamps, refine=refine, git_repo=repo, idx=idx,
+    return [ck.check(files_root, vault_rel, n, drift_json=dj, all_stamps=all_stamps, git_repo=repo, idx=idx,
                      compare_edited=snapshot is not None and compare_edited) for n in notes]
 
 
@@ -91,13 +90,13 @@ def two_folders(vault: Path, vault_rel: str) -> str | None:
             f"`asbuilt init --vault {vault_rel}` puts them together")
 
 
-def verify(repo: str | Path, vault_rel: str, *, refine: bool = False, git_repo: str | Path | None = None) -> list[ck.Report]:
+def verify(repo: str | Path, vault_rel: str, *, git_repo: str | Path | None = None) -> list[ck.Report]:
     """CI check: every stamped, non-snapshot note against the tree as checked out. Catches commits
     made with --no-verify, merges and rebases, which pre-commit never sees. `git_repo` as in `check`."""
     repo = Path(repo)
     if git_repo is None and gitx.sparse(repo):  # code that isn't checked out isn't gone
         with staged.complete(repo, vault_rel) as root:
-            return verify(root, vault_rel, refine=refine, git_repo=repo)
+            return verify(root, vault_rel, git_repo=repo)
     vault = repo / vault_rel
     if not vault.is_dir():
         raise CannotVerify(f"there is no vault at {vault_rel}")
@@ -121,7 +120,7 @@ def verify(repo: str | Path, vault_rel: str, *, refine: bool = False, git_repo: 
     except drift_io.DriftError as e:
         return [ck.Report(n, ck.UNKNOWN, [f"{ck.CHECKER_ERROR}: {e}"]) for n in notes]
     idx = functools.cache(lambda: ck._index(repo))
-    return [ck.check(repo, vault_rel, n, drift_json=dj, all_stamps=all_stamps, refine=refine,
+    return [ck.check(repo, vault_rel, n, drift_json=dj, all_stamps=all_stamps,
                      compare_edited=f"{vault_rel}/{n}" not in editing, git_repo=git_repo, idx=idx) for n in notes]
 
 

@@ -14,10 +14,13 @@ BROKEN is re-stamped as an ack, mechanically when the report is provably benign 
 hand ack otherwise, so each commit's flags are the reconciliations that commit would have demanded.
 The per-commit counts go to gate.jsonl. (1a recall runs leave it off: there a real catch stays flagged
 until the author edits the note.)
+
+    uv run python eval/replay.py --repo ../project --vault docs/vault --from <commit> --out results/<run> [--gate]
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import shutil
 import subprocess
@@ -26,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import check as ck, drift_io, gitx, mentions as mn, names, stamp as stp, stamps as st, symbols as sy
+from asbuilt import check as ck, drift_io, gitx, mentions as mn, names, stamp as stp, stamps as st, symbols as sy
 
 LOCK = "drift.lock"
 
@@ -103,7 +106,7 @@ def _has_mentions(text: str) -> bool:
 
 
 def run(repo: str | Path, vault_rel: str, start: str, end: str, out_dir: str | Path, *,
-        limit: int | None = None, file_anchors: bool = False, refine: bool = False, gate: bool = False,
+        limit: int | None = None, file_anchors: bool = False, gate: bool = False,
         log=print) -> Summary:
     repo = Path(repo).resolve()
     out_dir = Path(out_dir).resolve()
@@ -166,9 +169,9 @@ def run(repo: str | Path, vault_rel: str, start: str, end: str, out_dir: str | P
                 if prev is None:
                     continue
                 phase, text = "pre_edit", prev
-            rep = ck.check(wt, vault_rel, note, drift_json=drift_json, text=text, all_stamps=all_stamps, idx=idx, refine=refine)
+            rep = ck.check(wt, vault_rel, note, drift_json=drift_json, text=text, all_stamps=all_stamps, idx=idx)
             bound = sorted({t.split("#", 1)[0] for t in (rep.stamp.bindings if rep.stamp else {})} & changed)
-            row = Row(c, seq, note, phase, rep.state, rep.reasons + [f"refined:{t}" for t in rep.refined],
+            row = Row(c, seq, note, phase, rep.state, rep.reasons,
                       [f.__dict__ | {"was": None, "now": None} for f in rep.findings],  # sources are recoverable from git; keep rows small
                       f"{rep.stamp.stamped}|{rep.stamp.note_hash[:12]}" if rep.stamp else None,
                       bound, rep.state == ck.FRESH and phase == "check" and bool(bound))
@@ -270,3 +273,23 @@ def _episodes(rows_path: Path, out_path: Path) -> int:
         for e in seen.values():
             f.write(json.dumps(e, separators=(",", ":")) + "\n")
     return len(seen)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Replay a repository's history, stamping and checking its notes.")
+    ap.add_argument("--repo", required=True)
+    ap.add_argument("--vault", required=True)
+    ap.add_argument("--from", dest="start", required=True)
+    ap.add_argument("--to", dest="end", default="HEAD")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--limit", type=int)
+    ap.add_argument("--file-anchors", action="store_true")
+    ap.add_argument("--gate", action="store_true", help="simulate the pre-commit gate: ack what each commit flags (overhead runs)")
+    args = ap.parse_args()
+    summ = run(args.repo, args.vault, args.start, args.end, args.out, limit=args.limit, file_anchors=args.file_anchors, gate=args.gate)
+    print(json.dumps(summ.__dict__, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
