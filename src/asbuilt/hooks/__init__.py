@@ -12,36 +12,57 @@ import json
 import os
 import signal
 import sys
+import threading
+from collections.abc import Iterator
 from pathlib import Path
+from types import FrameType
+from typing import Any
 
 DEADLINE_S = 15
 UNKNOWN_CONTEXT = "asbuilt: freshness check failed to run ({why}). Treat any vault note you read as UNVERIFIED."
 
 
-def read_input() -> dict:
+def read_input() -> dict[str, Any]:
     try:
-        return json.loads(sys.stdin.read() or "{}")
+        given = json.loads(sys.stdin.read() or "{}")
     except json.JSONDecodeError:
         return {}
+    return given if isinstance(given, dict) else {}
+
+
+def _answer(event: str, context: str) -> str:
+    return json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}})
 
 
 def emit(event: str, context: str) -> None:
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}}))
+    print(_answer(event, context))
 
 
 @contextlib.contextmanager
-def deadline(event: str):
-    """Answer `unknown` and end the process if the hook takes longer than DEADLINE_S."""
-    def _timeout(signum, frame):
-        emit(event, UNKNOWN_CONTEXT.format(why=f"timed out after {DEADLINE_S}s"))
-        sys.stdout.flush()
-        os._exit(0)
-    signal.signal(signal.SIGALRM, _timeout)
-    signal.alarm(DEADLINE_S)
+def deadline(event: str) -> Iterator[None]:
+    """Answer `unknown` and end the process if the hook takes longer than DEADLINE_S. The process ends where it happens to
+    be, so this is for hooks that only read: never for the gate, or anything that writes records or waits for their lock.
+    Only the main thread can do this, and only where there is such a signal (not on Windows); elsewhere there is no deadline."""
+    if not hasattr(signal, "SIGALRM") or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    answer = (_answer(event, UNKNOWN_CONTEXT.format(why=f"timed out after {DEADLINE_S}s")) + "\n").encode()
+
+    def _timeout(_signum: int, _frame: FrameType | None) -> None:
+        try:
+            os.write(1, answer)  # not print(): the signal may have come in the middle of one
+        finally:
+            os._exit(0)
+
+    before = signal.signal(signal.SIGALRM, _timeout)
+    theirs = signal.alarm(DEADLINE_S)
     try:
         yield
     finally:
         signal.alarm(0)  # left armed, it ends whatever process called the hook as a function: a test run
+        signal.signal(signal.SIGALRM, signal.SIG_DFL if before is None else before)
+        if theirs:  # there is one alarm, and whoever called had set it
+            signal.alarm(theirs)
 
 
 def repo_root(cwd: str | None) -> Path:
@@ -54,10 +75,7 @@ def vault_rel_for(repo: Path) -> str | None:
     """The vault path, from ASBUILT_VAULT or the repository's config.json."""
     from .. import config, names
     vault = names.env("VAULT") or config.load(repo).vault
-    vault = config.vault_path(repo, vault) if vault else None
-    if vault:
-        names.take_cache(repo / vault)
-    return vault
+    return config.vault_path(repo, vault) if vault else None
 
 
 def in_vault(path: str, repo: Path, vault_rel: str) -> str | None:

@@ -30,6 +30,7 @@ from datetime import datetime
 from pathlib import Path
 
 from asbuilt import check as ck, drift_io, gitx, mentions as mn, names, stamp as stp, stamps as st, symbols as sy
+from asbuilt.workspace import RecordStore
 
 LOCK = "drift.lock"
 
@@ -153,7 +154,7 @@ def run(repo: str | Path, vault_rel: str, start: str, end: str, out_dir: str | P
         gone = set(ev["D"]) | {old for old, _ in ev["R"]}
 
         # 2. check every stamped note (edited ones with their pre-edit text)
-        all_stamps = st.load(vault)
+        records = RecordStore.at(wt, vault_rel)
         drift_json = None
         idx = sy.index(wt, "WORKTREE")  # one symbol index per commit, shared by check (moves) and stamp
         if stamped_notes:
@@ -169,7 +170,7 @@ def run(repo: str | Path, vault_rel: str, start: str, end: str, out_dir: str | P
                 if prev is None:
                     continue
                 phase, text = "pre_edit", prev
-            rep = ck.check(wt, vault_rel, note, drift_json=drift_json, text=text, all_stamps=all_stamps, idx=idx)
+            rep = ck.check(wt, vault_rel, note, drift_json=drift_json, text=text, records=records, idx=idx)
             bound = sorted({t.split("#", 1)[0] for t in (rep.stamp.bindings if rep.stamp else {})} & changed)
             row = Row(c, seq, note, phase, rep.state, rep.reasons,
                       [f.__dict__ | {"was": None, "now": None} for f in rep.findings],  # sources are recoverable from git; keep rows small

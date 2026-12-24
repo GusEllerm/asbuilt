@@ -7,7 +7,7 @@ import pytest
 
 from asbuilt import ack, check as ck, cli, gitx, stamps as st
 from asbuilt.hooks import pre_commit
-from _helpers import V, _commit, _git, _state, _sub, _verify
+from _helpers import STAMPS, V, _commit, _git, _state, _sub, _verify
 
 
 def _staged(r):
@@ -82,6 +82,22 @@ def test_without_notes_it_acks_the_harmless_and_lists_the_rest(repo, capsys):
     assert _last(repo, "A.md").reason == "mechanical: comment-only" or _last(repo, "A.md").reason.startswith("mechanical: ")
     assert cli.main(["ack", "B.md", "-m", "fine"]) == 0
     assert cli.main(["ack"]) == 0 and "every note is reconciled" in capsys.readouterr().out
+
+
+def test_an_ack_stays_when_other_notes_still_wait_and_the_gates_stamps_do_not(repo, capsys):
+    """Both make records in a copy of what is staged. The commit that passes makes the gate's again; nobody would make the ack again."""
+    _sub(repo, "src/pkg/a.py", "# c1", "# another comment")
+    _sub(repo, "src/pkg/a.py", "return y", "return y + 1")
+    (repo / V / "N.md").write_text("# N\n\nUses `foo()`.\n")
+    _git(repo, "add", "-A")
+    before = (repo / "drift.lock").read_bytes(), (repo / STAMPS).read_bytes()
+    assert pre_commit.main() == 1 and 'asbuilt ack B.md -m "<why>"' in capsys.readouterr().out
+    assert before == ((repo / "drift.lock").read_bytes(), (repo / STAMPS).read_bytes()) and STAMPS not in _staged(repo)
+    assert cli.main(["ack"]) == 1  # B needs somebody
+    assert _last(repo, "A.md").reason.startswith("mechanical: ") and STAMPS in _staged(repo) and not gitx.unstaged_files(repo)
+    assert cli.main(["ack", "B.md", "-m", "fine"]) == 0
+    _commit(repo)
+    assert st.load(repo / V).notes() == ["A.md", "B.md", "N.md"] and _verify() == 0
 
 
 def test_a_note_that_was_never_stamped_is_not_called_reconciled(repo, capsys):

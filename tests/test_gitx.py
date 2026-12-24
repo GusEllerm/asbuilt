@@ -1,6 +1,10 @@
 import subprocess
+import tomllib
 
-from asbuilt import gitx
+import pytest
+
+from asbuilt import drift_io, gitx
+from _helpers import V, _commit, _git, _note, needs_drift
 
 
 def _commit_lock(repo, content, msg):
@@ -28,3 +32,30 @@ def test_diff_base_survives_shared_and_recurring_sigs(tmp_path):
     assert gitx.diff_base(repo, "a.md", "x.py#f", "zzzz") is None
     assert gitx.blob_at(repo, c1, "drift.lock").startswith("version = 1")
     assert gitx.blob_at(repo, c1, "nope") is None
+
+
+NAMES = ['a.md', 'Café "x" \\y.md', 'ends in \\', '\\"', "it's.md", "tab\there", "a\u2028b", "日本.md", "\x07 bell", "\x7f"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", NAMES)
+def test_a_name_comes_back_from_toml_as_it_was(name):
+    block = gitx.lock_block(name, name + "#T", "ab")
+    assert drift_io.parse_lock(f"[[bindings]]\n{block}\n") == {(name, name + "#T"): "ab"}
+    assert tomllib.loads(f"x = {gitx.toml(name)}") == {"x": name} and len(block.split("\n")) == 3
+
+
+@needs_drift
+def test_the_history_of_a_binding_is_found_whatever_its_names(repo):
+    """`git log -S` looked for the names without TOML's backslashes, found no commit, and `check` had no diff to show."""
+    note, code = 'Café "x" \\y.md', 'src/pkg/we"ird\\é.py'
+    (repo / code).write_text("def odd():\n    return 1\n")
+    _note(repo, "Uses `odd()`.", name=note)
+    _commit(repo)
+    first = gitx.head(repo)
+    assert gitx.lock_block(f"{V}/{note}", f"{code}#odd", drift_io.lock(repo)[f"{V}/{note}", f"{code}#odd"]) in (repo / "drift.lock").read_text()
+    (repo / code).write_text("def odd():\n    return 2\n")
+    _git(repo, "commit", "-qam", "past the gate")
+    sig = drift_io.lock(repo)[f"{V}/{note}", f"{code}#odd"]
+    assert gitx.diff_base(repo, f"{V}/{note}", f"{code}#odd", sig) == first
+    assert list(gitx.diff_bases(repo, f"{V}/{note}", f"{code}#odd", sig)) == [first]

@@ -1,15 +1,33 @@
-"""The one place `init` and `new-vault` change a repository, so `--dry-run` lists what a real run writes."""
+"""The one place `init` and `new-vault` change a repository, so `--dry-run` lists what a real run writes. And how the records
+(drift.lock and the stamps) are written: `replace_file`."""
 
 from __future__ import annotations
 
 import os
 import subprocess
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
 
 class SetupError(RuntimeError):
     """Why a setup can't be done, or where it stopped and what it had done by then."""
+
+
+def replace_file(path: Path, data: bytes) -> None:
+    """Write a file whole or not at all. Whoever reads it meanwhile gets the old text or the new one, and an interrupted write
+    leaves the old one. The file keeps its mode, and a link stays a link to it."""
+    p = Path(os.path.realpath(path))
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=p.name, dir=p.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, p.stat().st_mode & 0o777 if p.exists() else 0o644)  # mkstemp makes it private
+        os.replace(tmp, p)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def carry_out(repo: Path, steps: Callable[[Writer], object], dry: bool = False) -> list[str]:
@@ -51,8 +69,9 @@ class Writer:
         p = Path(os.path.realpath(path.parent)) / path.name
         return p.relative_to(self.repo).as_posix() if p.is_relative_to(self.repo) else str(p)
 
-    def write(self, path: Path, text: str, *, executable: bool = False) -> bool:
-        """Write the file if its text (or its executable bit) would change. Returns whether it did."""
+    def write(self, path: Path, text: str, *, executable: bool = False, record: bool = False) -> bool:
+        """Write the file if its text (or its executable bit) would change. Returns whether it did. `record`: other commands may be
+        reading it (`replace_file`)."""
         old = self.read(path)
         if old == text:
             if executable and path.exists() and not os.access(path, os.X_OK):  # git skips such a hook
@@ -66,7 +85,11 @@ class Writer:
             self._pending[path] = text
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(text.encode("utf-8", "surrogateescape"))
+            data = text.encode("utf-8", "surrogateescape")
+            if record:
+                replace_file(path, data)
+            else:
+                path.write_bytes(data)
             if executable:
                 path.chmod(path.stat().st_mode | 0o111)
         rel = self.rel(path)

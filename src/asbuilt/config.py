@@ -175,11 +175,11 @@ def ignored(repo: str | Path, path: str, cfg: Config | None = None) -> bool:
 _FLAG = re.compile(r"^(?:asbuilt|livedocs):\s*snapshot\s*$", re.M)
 
 
-def is_snapshot(repo: str | Path, note: str, text: str | None = None) -> bool:
+def is_snapshot(repo: str | Path, note: str, text: str | None = None, cfg: Config | None = None) -> bool:
     """Snapshot notes (P25) are dated records — reviews, reports, logs — that describe the code as it
     was, not as it is. They bind nothing and never block. Declared per note (`asbuilt: snapshot` in
     the frontmatter) or in bulk (`snapshot_globs` in config, matched against the vault-relative path)."""
-    for g in load(repo).snapshot_globs:
+    for g in (load(repo) if cfg is None else cfg).snapshot_globs:
         if fnmatch.fnmatch(note, g):
             return True
     if text:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 
@@ -94,7 +95,9 @@ _SQUASHED = re.compile(r"^commit ([0-9a-f]{40,64})$", re.M)
 
 def merging(repo: str | Path) -> list[str]:
     """The commits being merged into HEAD, while a merge (or a `merge --squash`) waits to be committed."""
-    there = lambda name: Path(repo) / run(repo, "rev-parse", "--git-path", name).strip()
+    def there(name: str) -> Path:
+        return Path(repo) / run(repo, "rev-parse", "--git-path", name).strip()
+
     if (p := there("MERGE_HEAD")).is_file():
         return p.read_text().split()
     # A squash leaves only the message it proposes: the branch's commits, newest first.
@@ -129,9 +132,18 @@ def changed_files(repo: str | Path, cached: bool = False, base: str = "HEAD") ->
     return paths(repo, "diff", "--name-only", "--no-renames", *(["--cached"] if cached else []), base)
 
 
+_TO_ESCAPE = re.compile(r'[\\"\x00-\x1f\x7f]')
+_ESCAPES = {"\\": "\\\\", '"': '\\"', "\b": "\\b", "\t": "\\t", "\n": "\\n", "\f": "\\f", "\r": "\\r"}
+
+
+def toml(name: str) -> str:
+    """A string the way drift writes it in drift.lock, which is one of the ways TOML has. `é` stays `é`: drift stops at `\\u00e9`."""
+    return '"' + _TO_ESCAPE.sub(lambda m: _ESCAPES.get(m[0], f"\\u{ord(m[0]):04X}"), name) + '"'
+
+
 def lock_block(doc: str, target: str, sig: str) -> str:
     """The exact three lines drift writes for one binding."""
-    return f'doc = "{doc}"\ntarget = "{target}"\nsig = "{sig}"'
+    return f"doc = {toml(doc)}\ntarget = {toml(target)}\nsig = {toml(sig)}"
 
 
 def last_written(repo: str | Path, path: str) -> str:
@@ -157,7 +169,7 @@ def diff_base(repo: str | Path, doc: str, target: str, sig: str, lock_path: str 
     return next(diff_bases(repo, doc, target, sig, lock_path), None)
 
 
-def diff_bases(repo: str | Path, doc: str, target: str, sig: str, lock_path: str = "drift.lock"):
+def diff_bases(repo: str | Path, doc: str, target: str, sig: str, lock_path: str = "drift.lock") -> Iterator[str]:
     """Commits that brought this exact binding into drift.lock, newest first: on the first-parent line, then
     on the branches merged into it, those too whose version a merge left out. A merge that brings a binding in
     may hold the other branch's code, so the caller has to check that a commit's code is what the binding was

@@ -19,6 +19,34 @@ What changed for people who use asbuilt. How to upgrade is in
 - `coverage` also says of a mention that it waits for a `.toml` file which isn't `git add`ed yet, as it did for `.json` and code.
 - Names in a file with a line break in its path are found.
 
+**Commands that run at the same time**
+
+- One lock for the whole checkout. The old one was the vault's, though `drift.lock` belongs to all of them, and `ack`, `compact`,
+  `rebind` and the gate read the records, or staged them, outside it: what another command wrote in between could be lost. Now each
+  holds the lock from its first look to its last write. An `ack` made while a commit is being checked waits, where the commit used to undo it.
+- The lock doesn't depend on how the folder is written. Reached through a link (`/var/…` and `/private/var/…` on a Mac), a process
+  waited a minute for itself and gave up. Threads of one process wait for each other too.
+- It is `asbuilt-write.lock` in git's own folder. Each worktree has its own. **0.5 and 0.6 don't wait for each other,** so
+  upgrade everything that works in a checkout together.
+- A command that finds the records busy for a minute says so and ends with 2. `compact` ended in a traceback.
+- `drift.lock` and the stamps are replaced whole. The gate and `ack` wrote over them, so an interruption could leave half a file.
+  And where drift itself fails or is killed halfway, `drift.lock` is put back as it was.
+
+**The gate goes by what is in the commit**
+
+- That holds for the settings too now: a change to `.asbuilt/config.json` that isn't staged no longer decides what a commit is asked
+  about. With `ignore_paths` widened but not staged, commits passed that should have asked.
+- `check` and the gate asked what an edited note binds by the settings of the checkout, where the stamp then went by the staged ones.
+
+**Records**
+
+- Notes and files with `"` or `\` in their name keep their records when a note is renamed or a merge conflict is settled, and
+  `check` finds their history. A name with a control character, which drift can't write, is refused. Trying it emptied `drift.lock`.
+- When drift takes too long or is killed while a note is stamped, the command stops. The note was stamped without that binding, and a
+  change to that code passed from then on. A fingerprint that timed out once is asked for again, too.
+- `git config asbuilt.drift` counts for its own repository only, also when one process works in several.
+- A stamp whose note is gone no longer makes a command read the whole vault again each time it looks at the stamps.
+
 **Gone**
 
 What was only there for the experiments behind the design:

@@ -6,12 +6,15 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
+import sys
+import threading
 from pathlib import Path
 
 import pytest
 
-from asbuilt import cli, config, githook, install
+from asbuilt import cli, config, drift_io, githook, hooks, install
 
 BARE_PATH = "/usr/bin:/bin"
 
@@ -448,3 +451,109 @@ def test_a_hook_that_runs_the_gate_from_gits_own_folder_is_active(project):
     _hook_file(project / ".git/hooks/pre-commit", f"#!/bin/sh\n{githook.HOOK_LINE}\nmake lint\n")
     log = "\n".join(_init(project).log)
     assert "keep .git/hooks: its pre-commit hook runs asbuilt" in log and "NOT ACTIVE" not in log
+
+
+# --- finding drift, for each repository
+
+
+def _drift(folder: Path) -> str:
+    folder.mkdir(parents=True)
+    exe = folder / "drift"
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    return str(exe)
+
+
+def test_each_repository_has_the_drift_that_its_git_settings_name(tmp_path, monkeypatch):
+    """The setting of the first repository that a process asked about was used for every other."""
+    monkeypatch.setenv("PATH", BARE_PATH)
+    monkeypatch.delenv("ASBUILT_DRIFT", raising=False)
+    monkeypatch.setattr(drift_io, "_DIRS", (str(tmp_path / "usual"),))
+    repos = []
+    for name in ("one", "two", "none"):
+        r = tmp_path / name
+        subprocess.run(["git", "init", "-q", str(r)], check=True)
+        exe = _drift(tmp_path / f"drift-{name}")
+        if name != "none":
+            subprocess.run(["git", "-C", str(r), "config", "asbuilt.drift", exe], check=True)
+        repos.append((r, exe))
+    (one, its), (two, others), (none, _) = repos
+    monkeypatch.chdir(one)
+    assert [drift_io.binary(), drift_io.binary(one), drift_io.binary(two), drift_io.binary(str(one))] == [its, its, others, its]
+    with pytest.raises(drift_io.DriftMissing):
+        drift_io.binary(none)
+    usual = _drift(tmp_path / "usual")  # it may be installed while an editor's process runs on
+    assert drift_io.binary(none) == usual and drift_io.binary(two) == others
+    on_path = _drift(tmp_path / "bin")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{BARE_PATH}")
+    assert drift_io.binary(two) == on_path
+    monkeypatch.setenv("ASBUILT_DRIFT", others)
+    assert drift_io.binary(one) == others
+    monkeypatch.setenv("ASBUILT_DRIFT", str(tmp_path / "gone"))
+    assert drift_io.binary(one) == on_path
+
+
+# --- a hook that takes too long
+
+SLOW = """
+import sys, time
+from asbuilt import hooks
+hooks.DEADLINE_S = 1
+print("half a li", end="")
+with hooks.deadline("PostToolUse"):
+    time.sleep(30)
+print("ne")
+"""
+
+
+def test_a_hook_that_takes_too_long_answers_that_it_knows_nothing(tmp_path):
+    p = subprocess.run([sys.executable, "-c", SLOW], capture_output=True, text=True, timeout=20, cwd=tmp_path)
+    assert p.returncode == 0 and p.stderr == ""
+    said = json.loads(p.stdout)["hookSpecificOutput"]  # and nothing of what the hook was about to print
+    assert said["hookEventName"] == "PostToolUse" and "timed out after 1s" in said["additionalContext"] and "UNVERIFIED" in said["additionalContext"]
+
+
+@pytest.fixture
+def alarm():
+    before = signal.getsignal(signal.SIGALRM)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, before)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("raises", [False, True])
+def test_a_deadline_leaves_the_alarm_as_it_was(alarm, raises):
+    rang = []
+    theirs = lambda *_: rang.append(1)
+    signal.signal(signal.SIGALRM, theirs)
+    signal.alarm(100)
+    try:
+        with hooks.deadline("Stop"):
+            assert signal.getsignal(signal.SIGALRM) is not theirs and 0 < signal.alarm(hooks.DEADLINE_S) <= hooks.DEADLINE_S
+            if raises:
+                raise ValueError
+    except ValueError:
+        assert raises
+    assert signal.getsignal(signal.SIGALRM) is theirs and signal.alarm(0) > hooks.DEADLINE_S
+    with hooks.deadline("Stop"):
+        pass
+    assert signal.alarm(0) == 0 and not rang
+
+
+@pytest.mark.unit
+def test_where_there_can_be_no_deadline_the_hook_runs_without(alarm, monkeypatch):
+    theirs = signal.getsignal(signal.SIGALRM)
+    ran = []
+
+    def hook():
+        with hooks.deadline("Stop"):  # signal.signal raises in any thread but the main one
+            ran.append(signal.getsignal(signal.SIGALRM) is theirs)
+    t = threading.Thread(target=hook)
+    t.start()
+    t.join()
+    with monkeypatch.context() as windows:
+        windows.delattr(signal, "SIGALRM")
+        with hooks.deadline("Stop"):
+            ran.append(True)
+    assert ran == [True, True]

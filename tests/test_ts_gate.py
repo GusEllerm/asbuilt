@@ -218,7 +218,6 @@ def test_ignore_paths_and_the_gates_fast_path(ts_repo, monkeypatch, capsys):
     # A commit touching nothing any note is bound to passes without drift (Obsidian committing content).
     (ts_repo / "README.md").write_text("# site\n")
     _git(ts_repo, "add", "-A")
-    drift_io.binary.cache_clear()
     monkeypatch.setenv("PATH", "/usr/bin:/bin"); monkeypatch.setenv("HOME", "/nonexistent")
     monkeypatch.setattr(drift_io, "_DIRS", ())
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -229,7 +228,6 @@ def test_ignore_paths_and_the_gates_fast_path(ts_repo, monkeypatch, capsys):
     _git(ts_repo, "add", "-A")
     assert pre_commit.main() == 1
     assert "drift not found" in capsys.readouterr().out
-    drift_io.binary.cache_clear()
 
 
 def test_rebind_replaces_whole_file_anchors_and_drops_orphans(ts_repo):
@@ -247,7 +245,7 @@ def test_rebind_replaces_whole_file_anchors_and_drops_orphans(ts_repo):
     lock = drift_io.lock(ts_repo)
     assert ("vault/Modules/util.md", "src/lib/util.ts") not in lock  # orphan unlinked
     assert ("vault/Modules/util.md", "src/lib/util.ts#add") in lock
-    latest = st.latest(st.for_note(st.load(ts_repo / V), "Modules/util.md"))
+    latest = st.load(ts_repo / V).latest("Modules/util.md")
     assert latest.verdict == st.ACK and latest.reason == "rebind" and "src/lib/util.ts" not in latest.bindings
     (ts_repo / "vault/Modules/util.md").write_text("# src/lib/util.ts\n\nNow only `mul`.\n")  # edited: left for its commit
     assert stp.rebind(ts_repo, V, reason="rebind") == ([], ["Modules/util.md"], [], 0, {}, [], {}, {}, [])

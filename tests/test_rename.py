@@ -148,10 +148,8 @@ def test_old_environment_and_git_settings_are_still_read(tmp_path, monkeypatch):
     exe = tmp_path / "drift"
     exe.write_text("#!/bin/sh\n")
     exe.chmod(0o755)
-    drift_io.binary.cache_clear()
     monkeypatch.setenv("LIVEDOCS_DRIFT", str(exe))
     assert drift_io.binary() == str(exe)
-    drift_io.binary.cache_clear()
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     _git(tmp_path, "config", "livedocs.drift", "/old")
     assert names.git_setting("drift", tmp_path) == "/old"

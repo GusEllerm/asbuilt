@@ -38,8 +38,9 @@ def leftover(root: str | Path) -> Path | None:
 
 
 def cache(root: str | Path) -> Path:
-    """A vault's cache folder: a lock, for this machine only. It ignores itself, because the rule in
-    `.asbuilt/.gitignore` isn't there on a branch from before the folder had this name."""
+    """A vault's cache folder, for this machine only. It held the lock until 0.6; now it does so only in a copy of a checkout, which
+    has no git folder for it. It ignores itself, because the rule in `.asbuilt/.gitignore` isn't there on a branch from before the
+    folder had this name."""
     d = folder(root) / "cache"
     d.mkdir(parents=True, exist_ok=True)
     if not (d / ".gitignore").exists():
