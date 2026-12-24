@@ -155,6 +155,25 @@ def unparsed(rs: list[ck.Report]) -> str | None:
     return f"not checked, because {', '.join(sorted(set(hit.values())))} can't be parsed: {', '.join(sorted(hit))}"
 
 
+def unknown(rs: list[ck.Report], notes: int = 12) -> list[str]:
+    """Why nothing can be said about the notes that are `unknown`, for `verify`: each reason with its notes. Files that
+    don't parse and texts without a stamp have lines of their own (`unparsed`, `uncovered`)."""
+    says = {"unbound": "names no code that is here, so nothing checks it",
+            "note-missing": "the note is gone and its stamp is still here, which `asbuilt compact` drops",
+            ck.EDITED: "edited since its stamp, and the commit that contains the edit stamps it",
+            ck.WAS_DATED: "a dated record when it was stamped, and no longer one: `asbuilt ack` binds it",
+            "doc-not-in-drift-output": "drift.lock has it, but drift says nothing about it",
+            "anchor-not-in-drift-output": "drift.lock binds code for it that drift says nothing about"}
+    by: dict[str, list[str]] = {}
+    for r in rs:
+        why = next((x.split(": ")[0] for x in r.reasons), "")
+        if r.state == ck.UNKNOWN and why in says:
+            by.setdefault(why, []).append(r.note)
+    some = lambda ns: ", ".join(ns[:notes]) + (f" and {len(ns) - notes} more" if len(ns) > notes else "")  # noqa: E731
+    return [f"unknown ({len(by[why])}), {text}" + (": " + some(sorted(by[why])) if why != "unbound" or len(by[why]) <= notes else
+                                       " (`asbuilt coverage` lists what each note names)") for why, text in says.items() if why in by]
+
+
 def _why(r: ck.Report) -> str:
     if r.reasons == [ck.EDITED]:
         return "you edited it; the commit that contains the edit stamps it"

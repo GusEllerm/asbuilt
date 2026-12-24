@@ -142,10 +142,13 @@ def cmd_compact(args: argparse.Namespace) -> int:
     vault = Path(args.repo) / args.vault
     p = st.stamps_path(vault)
     size = p.stat().st_size if p.exists() else 0
+    gone = [n for n in st.load(vault).notes() if not (vault / n).exists()]
     before, kept = stp.compact(args.repo, args.vault)
     install.install_attributes(names.folder(vault), install.Writer(Path(args.repo)))
     print(f"kept {kept} of {before} stamps ({size / 1e6:.1f} MB → {(p.stat().st_size if p.exists() else 0) / 1e6:.1f} MB); "
-          "the dropped ones are superseded, and stay in git history")
+          "the dropped ones are superseded" + (", or their note is gone" if gone else "") + ", and stay in git history")
+    if gone:
+        print(f"no stamp is left for {len(gone)} note{'s that are' if len(gone) > 1 else ' that is'} gone: {', '.join(gone)}")
     print(f"Then: git add drift.lock {Path(st.stamps_rel(args.repo, args.vault)).parent} && git commit")
     return 0
 
@@ -203,6 +206,7 @@ def _resolve(args: argparse.Namespace) -> None:
         if not args.vault:
             raise SystemExit("asbuilt: which folder holds the notes? Nothing here says yet: `asbuilt init --vault <path>` sets it")
     args.vault = config.vault_path(args.repo, args.vault)
+    names.take_cache(Path(args.repo) / args.vault)
 
 
 def main_livedocs() -> int:
@@ -415,7 +419,10 @@ def cmd_verify(args: argparse.Namespace) -> int:
             print("  " + line)
         if skipped := af.unparsed(reports):
             print("  " + skipped)
-        if texts := af.uncovered(args.repo, args.vault, reports):
+        texts = af.uncovered(args.repo, args.vault, reports)
+        for line in af.unknown([r for r in reports if r.note not in texts]):
+            print("  " + line)
+        if texts:
             print(f"  no stamp is about what {len(texts)} note{'s say' if len(texts) > 1 else ' says'} now, because a merge put the text together or it "
                   f"was committed past the gate. `asbuilt ack` stamps {'them' if len(texts) > 1 else 'it'}: {', '.join(texts)}")
         if late := af.unbound(Path(args.repo), args.vault, reports):
@@ -447,7 +454,7 @@ def cmd_brief(args: argparse.Namespace) -> int:
 def cmd_coverage(args: argparse.Namespace) -> int:
     from . import coverage as cov, staged
     with staged.complete(Path(args.repo), args.vault) as root:
-        print(cov.report(cov.coverage(root, args.vault), as_json=args.json))
+        print(cov.report(cov.coverage(root, args.vault, args.repo), as_json=args.json))
     return 0
 
 

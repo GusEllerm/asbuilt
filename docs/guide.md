@@ -143,8 +143,9 @@ edit code ──► git commit
                          or, if it is still right: asbuilt ack <note> -m "<why>", commit again
 ```
 
-**What can't matter** goes through without a question: comments and formatting, code that moved unchanged, and changes to
-parts of a class or file that the note doesn't name. The commit records that it was let through.
+**What can't matter** goes through without a question: comments and formatting, code that moved unchanged, changes to
+parts of a class or file that the note doesn't name, and other versions of the same actions in a GitHub workflow, unless the
+note says which version it was. The commit records that it was let through.
 
 **`asbuilt ack`** takes any number of notes, with a reason for each group:
 
@@ -217,13 +218,13 @@ jobs:
 
 `verify` exits with 1 if a note needs somebody, and 2 if it could not check, for instance because drift is missing. It also
 names, without failing, notes that were committed without the gate, that a merge put together, or whose code arrived in a
-merge.
+merge, and says why a note is `unknown`.
 
 With the [pre-commit](https://pre-commit.com) framework, the gate is:
 
 ```yaml
 - repo: https://github.com/GusEllerm/asbuilt
-  rev: v0.5.0
+  rev: v0.5.1
   hooks: [{ id: asbuilt-gate }]
 ```
 
@@ -301,7 +302,9 @@ asbuilt rebind              # binds unedited notes by the new rules
 git add -A && git commit
 ```
 
-`rebind` leaves alone a note whose code changed since somebody last checked it, and lists it.
+`rebind` leaves alone a note whose code changed since somebody last checked it, and lists it. It also leaves a plain word,
+such as `status`, whose code was written after the note. What each version changed is in the
+[changelog](https://github.com/GusEllerm/asbuilt/blob/main/CHANGELOG.md).
 
 ### Coming from livedocs
 
@@ -309,8 +312,8 @@ git add -A && git commit
 
 **First update whatever still runs livedocs 0.2.2 or older** on the same projects: a CI job that pins it, a project's own
 virtual environment, another machine. Those versions crash on records that asbuilt has written, from the first commit after
-the swap. livedocs 0.2.3 reads them, so `livedocs==0.2.3` is enough until the project moves.
-
+the swap. livedocs 0.2.3 reads them, so `livedocs==0.2.3` is enough until the project moves. In a project that has moved,
+their hook lets every commit through without checking anything and doesn't say so.
 
 ```sh
 uv tool uninstall livedocs && uv tool install asbuilt
@@ -324,7 +327,7 @@ git add -A && git commit
 
 Until you move it, a project works as it is: `.livedocs/` folders, `livedocs: snapshot` notes, hooks and scripts that call `livedocs`
 (the command is still there) and the old git settings are all still read. `init` moves the two folders, updates the text it
-wrote, and names any other file that points into `.livedocs/`. Move the project's CI in the same commit, because `livedocs`
+wrote, and names any other file that points into `.livedocs/`, pins the old package or imports it. Move the project's CI in the same commit, because `livedocs`
 0.2 can't read a moved project.
 
 What changes for your notes:

@@ -224,6 +224,9 @@ def install_attributes(folder: Path, w: Writer) -> None:
 _INSTALLS_OLD = (r"^[^#]*((install|uvx|pipx|--from|--with|add)[ =][^#]*livedocs|(^|[^A-Za-z0-9_./-])livedocs *(==|~=|[<>!]=?|@ ))")
 
 
+_IMPORTS_OLD = r"^[[:space:]]*(from|import)[[:space:]]+livedocs([.[:space:]]|$)|(metadata\.[a-z_]+|import_module|find_spec)\(.livedocs"
+
+
 def _join_folders(repo: Path, vault_rel: str, w: Writer) -> bool:
     """A branch from before the move, merged after it, can bring the old folder back beside the new one.
     Its stamps go with the others: the check knows how to read a note's stamps from two branches."""
@@ -257,7 +260,8 @@ def move_old_folders(repo: Path, vault_rel: str, w: Writer) -> None:
             moved = True
     if not moved:
         return
-    hits = subprocess.run(["git", "-C", str(repo), "grep", "-lF", names.OLD_FOLDER + "/", "--", ".", f":!{vault_rel}/*.md",
+    # Without a slash after it, because code builds such a path in parts (`REPO / ".livedocs" / "config.json"`).
+    hits = subprocess.run(["git", "-C", str(repo), "grep", "-lF", names.OLD_FOLDER, "--", ".", f":!{vault_rel}/*.md",
                            ":!.gitguardian.yaml", ":!drift.lock", f":!{names.OLD_FOLDER}", f":!{names.FOLDER}",
                            f":!{vault_rel}/{names.OLD_FOLDER}", f":!{vault_rel}/{names.FOLDER}"],
                           capture_output=True, text=True).stdout.split("\n")
@@ -268,6 +272,9 @@ def move_old_folders(repo: Path, vault_rel: str, w: Writer) -> None:
     if pins:
         w.say(f"CHECK these files: they install or pin {names.OLD_TOOL}, which can't read this project once it has moved; "
               f"they need {names.TOOL} in the same commit: " + ", ".join(pins))
+    imports = subprocess.run(["git", "-C", str(repo), "grep", "-lE", _IMPORTS_OLD, "--", "*.py"], capture_output=True, text=True).stdout.split("\n")
+    if any(imports):
+        w.say(f"CHECK these files: they import {names.OLD_TOOL}, and the package is called {names.TOOL} now: " + ", ".join(filter(None, imports)))
 
 
 def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] = (), w: Writer | None = None,
@@ -312,16 +319,17 @@ lists the notes your uncommitted changes touch; `asbuilt coverage` shows which c
 
 In notes, name the code a sentence is about: `getProjects()`, `Box.area`, `<ProjectCard />`,
 `package.json#scripts.build`. Where several files define a name, write `path/to/file.py#name`. A path to a
-module of up to 600 lines binds the whole file, so every change to it asks; a path to a larger one binds only
-its default export, and a path to a JSON or TOML file only says that the file exists. When you write that
-something isn't there yet, say until when: "no export yet, until `run_export()`". The commit that adds it
-then asks about that line.
+Python file binds nothing by itself, and a path to a JSON or TOML file only says that the file exists. A path to
+a TypeScript, JavaScript or Astro module of up to 600 lines binds the whole file, so every change to it asks; a
+path to a larger one binds only its default export. When you write that something isn't there yet, say until
+when: "no export yet, until `run_export()`". The commit that adds it then asks about that line.
 """
 
 _BLOCK_HEADING = re.compile(r"^## Live documentation \((?:asbuilt|livedocs)\)\n", re.M)
-# What `init` wrote below the heading in 0.1 to 0.3: a hash of its words, with the vault's path and the tool's
+# What `init` wrote below the heading in 0.1 to 0.5.0: a hash of its words, with the vault's path and the tool's
 # name filled back in, and how many words. An upgrade replaces this text and nothing after it.
-_EARLIER_BLOCKS = {"b8066c22f14fcde2": 61, "a293c89401709f3b": 91, "2a267805718bde10": 124, "66332d9935262096": 131, "ad7512e45d85be44": 131}
+_EARLIER_BLOCKS = {"b8066c22f14fcde2": 61, "a293c89401709f3b": 91, "2a267805718bde10": 124, "66332d9935262096": 131, "ad7512e45d85be44": 131,
+                   "cefe5f03a20dffce": 218}
 
 
 def _update_block(text: str, vault_rel: str) -> tuple[str, bool]:
@@ -342,8 +350,10 @@ def _update_block(text: str, vault_rel: str) -> tuple[str, bool]:
         words = all_words[:n]
         if len(words) == n and hashlib.sha256(" ".join(words).encode(errors="surrogateescape")).hexdigest()[:16] == digest:
             upto = next(w.end() for w in re.finditer(r"\S+", body) if generic(body[:w.end()]).split() == words)
-            rest = body[upto:].strip("\n")
-            body, ours = now.rstrip("\n") + "\n" + (f"\n{rest.lstrip(' ')}\n" if rest.strip() else "") + ("\n" if after else ""), True
+            rest = body[upto:].lstrip("\n ")
+            # What follows is the project's, or another tool's, which may compare its own block to the letter
+            # (`<!-- its marker -->` straight above its heading): its last line ends as it did.
+            body, ours = now.rstrip("\n") + "\n" + ("\n" + rest if rest.strip() else "\n" if after else ""), True
             break
     else:
         body = re.sub(r"`livedocs(?= [a-z])", "`asbuilt", body)

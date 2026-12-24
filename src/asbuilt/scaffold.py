@@ -67,8 +67,9 @@ a few dated lines, and move what is finished to a session log. `asbuilt brief` s
   some.config.json#build     one key of a config file (the bare path only says that the file exists)
   ```
 
-- A path to a small code module binds the whole file (any change asks about the note); a large one
-  (over 600 lines) binds only its default export, so name the functions and types you describe.
+- A path to a small TypeScript, JavaScript or Astro module binds the whole file (any change asks about the
+  note); one over 600 lines binds only its default export, and a path to a Python file binds nothing by
+  itself. So name the functions and types you describe.
 - Commit the note; the commit stamps it. There is nothing else to run.
 - When a commit is blocked, the message shows *was / now* for the code that changed and the note lines
   that mention it. Edit the note and commit again, or `asbuilt ack <note> -m "why"` if it is still right.

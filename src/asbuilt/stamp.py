@@ -6,6 +6,7 @@ import functools
 import os
 import sys
 from collections import defaultdict
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple
@@ -98,7 +99,7 @@ class StampResult:
     unchanged: bool = False  # only_if_changed: the note's latest stamp already says this, so nothing was written
     ambiguous: list[sy.Resolution] = field(default_factory=list)  # names in several files: not bound (P43)
     news: list[sy.Resolution] = field(default_factory=list)  # those of them the note's last stamp didn't have
-    lost: list[tuple[str, int]] = field(default_factory=list)  # (mention, line) bound until now, and still in the note
+    lost: list[tuple[str, int, str]] = field(default_factory=list)  # (mention, line, why) bound until now, and still in the note
     turned: list[tuple[str, int, str, str]] = field(default_factory=list)  # (mention, line, the files it meant, the ones it means now)
 
 
@@ -214,7 +215,7 @@ class Plan:
     raws: dict[str, list[list]]  # drift target → [[mention, line], …]
     unresolved: list[str]
     ambiguous: list[sy.Resolution]  # names in several files that would bind if one of them were meant
-    lost: list[tuple[str, int]]  # mentions that were bound, are still in the note, and bind nothing now
+    lost: list[tuple[str, int, str]]  # mentions that were bound, are still in the note, and bind nothing now; why, "" if the code is gone
     dangling: list[str]
     carried: dict[str, st.Binding]  # target → what it was: its file doesn't parse now
     moved_to: set[str]  # files that code the note is bound to moved to, unchanged
@@ -237,6 +238,45 @@ def _names_code(m: mn.Mention) -> bool:
     """Whether a mention can only be about code. `result` and `status` are words as well: they bind when
     somebody writes the note, not when some later commit happens to define one."""
     return m.kind in (mn.PATH, mn.CAPS) or m.call or m.jsx or any(ch.isupper() or ch in "._" for ch in m.text)
+
+
+def came_later(git_repo: Path, doc: str) -> Callable[[sy.Resolution], bool]:
+    """Whether what a mention could mean was written after the note was: then a plain word in it (`check`, `kind`)
+    is not about that code, however few files define it. Until 0.5.1 `rebind` bound such words: field names of a
+    data format to variables in unrelated scripts. Without the history to look in, nothing says so."""
+    @functools.cache
+    def written() -> str:
+        try:
+            return gitx.run(git_repo, "log", "-1", "--format=%H", "--", doc).strip()
+        except gitx.GitError:
+            return ""
+
+    @functools.cache
+    def then(path: str) -> str | None:
+        return gitx.blob_at(git_repo, written(), path)
+
+    def there(c: sy.Symbol) -> bool:
+        src = then(c.path)
+        return src is not None and (not c.qualname or not _hashable(c.path) or astdiff.member_hash(src, c.qualname, path=c.path) is not None)
+
+    return lambda r: bool(r.candidates) and bool(written()) and not any(there(c) for c in r.candidates)
+
+
+def _why_lost(repo: Path, raw: str, files: Collection[str], idx: sy.SymbolIndex, mode) -> str:
+    """Why a mention that was bound to code in `files` binds nothing now, if that code is still there; else ""."""
+    here = [f for f in sorted(files) if (repo / f).is_file()]
+    if any(m.symbol and m.symbol != "*" for m in mn.mentions(f"`{raw}`")) and any(f in idx.files for f in here):
+        return ""  # the file is there, and the name in it isn't
+    for f in here:
+        if f not in idx.files and sy.is_code(f):
+            return f"{f} is not among the files read as code here (tests, `scripts/` and build output aren't, nor is what the settings leave out)"
+        if any(m.kind == mn.PATH and not m.symbol for m in mn.mentions(f"`{raw}`")) and f in idx.files:
+            if not ts.is_ts(f):
+                return "a path to a Python file binds nothing by itself"
+            if isinstance(mode, int) and idx.lines.get(f, 0) > mode:
+                return f"{f} is over {mode} lines, and a path to a module that long binds only its default export"
+            return "a path binds only a module's default export here"
+    return ""
 
 
 def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stamp | None, *, vault_rel: str | None = None,
@@ -268,6 +308,7 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     out = Plan(defaultdict(list), defaultdict(list), [], [], [], [], {}, moved_to)
     unresolved: dict[str, mn.Mention] = {}
     was_text = None if ack or rules or previous is None else gitx.blob_at(git_repo, "HEAD", doc)
+    later = came_later(git_repo, doc)
     for r in sy.resolve_note(doc, text, idx, ms, before, keep=sys.maxsize if ack else 0 if rules else 1, was_text=was_text):
         raw = r.mention.raw
         if r.status == sy.UNRESOLVED:
@@ -278,6 +319,8 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
                 unresolved[raw] = r.mention
             elif raw in previous.ambiguous and r.status == sy.AMBIGUOUS:
                 out.ambiguous.append(r)
+        elif rules and previous is not None and raw not in before and not _names_code(r.mention) and raw not in awaited and later(r):
+            unresolved[raw] = r.mention
         elif r.status == sy.AMBIGUOUS:
             if any(binds(sy.Resolution(r.mention, sy.RESOLVED, (c,), r.rule), c, file_anchors, mode=mode, idx=idx, vault_rel=vault_rel)
                    for c in r.candidates):
@@ -304,7 +347,7 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     out.dangling = _dangling(ms, set(out.unresolved), previous)
     told = {r.mention.raw for r in out.ambiguous}
     first = {m.raw: m.line for m in reversed(ms)}
-    out.lost = [(raw, first[raw]) for raw in sorted(before) if raw in first and raw not in bound | told]
+    out.lost = [(raw, first[raw], _why_lost(repo, raw, before[raw], idx, mode)) for raw in sorted(before) if raw in first and raw not in bound | told]
     return out
 
 
@@ -425,9 +468,11 @@ def said(r: StampResult) -> list[str]:
     out = ambiguous_lines(r.stamp.note, r.news)
     out += [f"{r.stamp.note}: `{raw}` (line {line}) means the one in {now} from here on; it was bound to {was}. If that is wrong, write the "
             "path with it" for raw, line, was, now in r.turned]
-    if r.lost:
-        out.append(f"{r.stamp.note}: nothing checks {', '.join(f'`{raw}` (line {line})' for raw, line in r.lost)} any more, because the code "
-                   "it named is gone. Correct the note if it still says so")
+    for why in dict.fromkeys(why for _raw, _line, why in r.lost):
+        those = ", ".join(f"`{raw}` (line {line})" for raw, line, w in r.lost if w == why)
+        out.append(f"{r.stamp.note}: nothing checks {those} any more, because the code it named is gone. Correct the note if it still says so"
+                   if not why else f"{r.stamp.note}: nothing checks {those} any more: {why}. Name the code the sentence is about, "
+                   "as `path/to/file#name`")
     out += [f"{r.stamp.note}: drift could not bind {f}" for f in r.failed]
     return out
 

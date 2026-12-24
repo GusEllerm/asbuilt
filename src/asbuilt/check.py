@@ -386,11 +386,42 @@ def expired(r) -> bool:
     return r.status != sy.UNRESOLVED and (stp._names_code(r.mention) or any(c.qualname and "." not in c.qualname for c in r.candidates))
 
 
-MECHANICAL_KINDS = frozenset({astdiff.UNCHANGED, astdiff.COMMENT_ONLY, "moved"})
+ACTION_VERSIONS = "action-versions"  # a GitHub workflow uses other versions of the same actions, and is otherwise the same
+MECHANICAL_KINDS = frozenset({astdiff.UNCHANGED, astdiff.COMMENT_ONLY, "moved", ACTION_VERSIONS})
+
+_WORKFLOW = re.compile(r"(.*/)?(\.github/workflows/[^/]+|action)\.ya?ml")
+# `- uses: actions/checkout@v4`, or pinned: `uses: actions/checkout@3d3c42e…  # v7.0.1`
+_USES = re.compile(r"""(\s*(?:-\s+)?uses:\s*["']?)([\w.-]+/[\w./-]+)@([\w./-]+)(["']?)(?:\s+#\s*(v?\d[\w.+-]*))?\s*""")
 
 
-def _file_finding(target, path, was_src, now_src, lines, base) -> Finding:
-    """A whole-file anchor's finding: comment/format-only across the whole TS module is benign."""
+def _action_versions(path: str, was: str, now: str, text: str) -> str | None:
+    """What changed, if it is only which versions of the same actions a workflow uses. That can't have made a note
+    about the workflow wrong, unless the note says which version it was."""
+    a, b = was.splitlines(), now.splitlines()
+    if not _WORKFLOW.fullmatch(path) or len(a) != len(b):
+        return None
+    out = []
+    for x, y in zip(a, b):
+        if x == y:
+            continue
+        old, new = _USES.fullmatch(x), _USES.fullmatch(y)
+        if not old or not new or old.group(1, 2, 4) != new.group(1, 2, 4):
+            return None
+        for v in filter(None, old.group(3, 5)):
+            sha = re.fullmatch(r"[0-9a-f]{40}", v)
+            parts = v.split(".")
+            said = [v[:7]] if sha else [".".join(parts[:n]) for n in range(1, len(parts) + 1)]  # v7.0.1, v7.0, v7
+            if any(re.search(rf"(?<![\w.]){re.escape(s)}" + ("" if sha else r"(?!\w|\.\d)"), text) for s in said):
+                return None
+        out.append(f"{old[2]} {old[5] or old[3][:12]} → {new[5] or new[3][:12]}")
+    return ", ".join(dict.fromkeys(out)) or None
+
+
+def _file_finding(target, path, was_src, now_src, lines, base, text="") -> Finding:
+    """A whole-file anchor's finding: comment/format-only across the whole TS module is benign, and so are other
+    versions of the actions in a workflow."""
+    if was_src is not None and now_src is not None and (versions := _action_versions(path, was_src, now_src, text)):
+        return Finding(target, path, "", ACTION_VERSIONS, None, None, lines, base, f"only the versions of actions: {versions}")
     if ts.is_ts(path) and was_src is not None and now_src is not None:
         a, b = ts.file_hash(path, was_src), ts.file_hash(path, now_src)
         if a is not None and a == b:
@@ -460,6 +491,8 @@ def _findings_for(repo: Path, doc: str, target: str, binding: st.Binding, text: 
     git_repo = git_repo or repo
     path = target.split("#", 1)[0]
     base, was_src = _stamped_source(git_repo, doc, target, binding)
+    if now_src is None and _WORKFLOW.fullmatch(path) and (repo / path).is_file():
+        now_src = (repo / path).read_text(encoding="utf-8", errors="replace")
     lines = _note_lines(text, stamp.mentions.get(target, []))
     quals = binding.qualnames or ([target.split("#", 1)[1]] if "#" in target else [])
     if "#" not in target and _by_key(path, stamp.mentions.get(target, []), config.load(git_repo)):
@@ -467,13 +500,13 @@ def _findings_for(repo: Path, doc: str, target: str, binding: st.Binding, text: 
     sx = lambda src, q: astdiff.symbol_source(src or "", q, path=path)
     out: list[Finding] = []
     if not quals or quals == [""]:  # whole-file anchor with nothing specific mentioned
-        out.append(_file_finding(target, path, was_src, now_src, lines, base))
+        out.append(_file_finding(target, path, was_src, now_src, lines, base, text))
         return out
     top = target.split("#", 1)[1] if "#" in target else path.rsplit("/", 1)[-1]
     for q in quals:
         if not q:  # the note names the whole file (a small module): any change in it is the note's concern
             if was_src is None or was_src != now_src:
-                out.append(_file_finding(target, path, was_src, now_src, lines, base))
+                out.append(_file_finding(target, path, was_src, now_src, lines, base, text))
             continue
         member_same = bool(binding.members.get(q)) and astdiff.member_matches(binding.members[q], now_src, q, path=path)
         if member_same:

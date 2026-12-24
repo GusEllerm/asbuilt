@@ -31,7 +31,8 @@ class NoteCoverage:
         return self.anchored / self.mentions if self.mentions else 0.0
 
 
-def coverage(repo: str | Path, vault_rel: str) -> list[NoteCoverage]:
+def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = None) -> list[NoteCoverage]:
+    """`git_repo`: the repository, when `repo` is a copy of its files."""
     repo = Path(repo)
     vault = repo / vault_rel
     idx = sy.index(repo, "WORKTREE")
@@ -60,6 +61,10 @@ def coverage(repo: str | Path, vault_rel: str) -> list[NoteCoverage]:
         stamped = latest is not None and latest.note_hash == st.note_hash(text)
         anchored = sum(1 for m in ms if m.raw in (before if stamped else would))
         unresolved = [r for r in res if r.status == sy.UNRESOLVED]
+        waiting = would - before.keys() if stamped else set()
+        if waiting and (words := [r for r in res if r.mention.raw in waiting and not stp._names_code(r.mention)]):
+            later = stp.came_later(Path(git_repo or repo), f"{vault_rel}/{note}")
+            waiting -= {r.mention.raw for r in words if later(r)}  # plain words, and `rebind` leaves them be
         dangling = sorted({r.mention.raw for r in unresolved if stp._code_like(r.mention)})
         pending: dict[str, list[str]] = {}
         if idx_u is not None and unresolved:
@@ -72,7 +77,7 @@ def coverage(repo: str | Path, vault_rel: str) -> list[NoteCoverage]:
                                                        ack=stamped).ambiguous, limit=100)[1:]
         out.append(NoteCoverage(note, len(ms), anchored, dangling, len(unresolved) - len(dangling),
                                 stamped, len(latest.bindings) if latest else 0, [l.strip() for l in ambiguous],
-                                sorted(would - before.keys()) if stamped else [], pending))
+                                sorted(waiting), pending))
     return out
 
 

@@ -37,6 +37,31 @@ def leftover(root: str | Path) -> Path | None:
     return old if old.exists() and new.exists() else None
 
 
+def take_cache(root: str | Path) -> None:
+    """Bring over the untracked cache when a pull or a merge moved the folder: git moves only what it tracks, and the
+    `.gitignore` that covered the rest went with it, so `git add -A` would commit the gate's log. Not while the old
+    folder is in use: that is a checkout from before the move."""
+    old, new = Path(root) / OLD_FOLDER, Path(root) / FOLDER
+    if not (old / "cache").is_dir() or not any((new / f).exists() for f in TRACKED) or any((old / f).exists() for f in TRACKED):
+        return
+    try:
+        for f in sorted(p for p in (old / "cache").rglob("*") if p.is_file()):
+            to = new / f.relative_to(old)
+            to.parent.mkdir(parents=True, exist_ok=True)
+            if to.exists() and f.suffix == ".jsonl":  # the older lines first
+                to.write_bytes(f.read_bytes() + to.read_bytes())
+                f.unlink()
+            elif to.exists():
+                f.unlink()
+            else:
+                f.rename(to)
+        for d in sorted((p for p in old.rglob("*") if p.is_dir()), reverse=True):
+            d.rmdir()
+        old.rmdir()
+    except OSError:  # another run is doing it, or something else is in there: it stays
+        pass
+
+
 def in_hidden(path: str | Path) -> bool:
     """Whether a path inside a vault lies in a folder that holds no notes."""
     return any(p in HIDDEN for p in Path(path).parts)

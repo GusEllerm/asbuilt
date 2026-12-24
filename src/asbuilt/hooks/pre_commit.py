@@ -100,6 +100,11 @@ def _gate(repo: Path, vault_rel: str, held: contextlib.ExitStack) -> int:
     if why := af.two_folders(repo / vault_rel, vault_rel):
         print(f"asbuilt: commit blocked: {why}. Then `git add -A` and commit again.")
         return 1
+    left = [p for p in gitx.changed_files(repo, cached=True) if p.startswith(f"{vault_rel}/{names.OLD_FOLDER}/cache/")
+            and gitx.blob_at(repo, "HEAD", p) is None]
+    if left:  # `git add -A` after a merge that moved the folder: the ignore rule went with it
+        gitx.run(repo, "rm", "-q", "--cached", "-f", "--", *left)
+        print(f"asbuilt: left the old folder's cache out of this commit ({vault_rel}/{names.OLD_FOLDER}/cache/), which nothing reads")
     changed = sg.heal(repo, vault_rel, gitx.changed_files(repo, cached=True))
     # Fast path: no staged note, no staged file any note is bound to and no new name a note was waiting for
     # (site content, an asset) means nothing to stamp or check, so nothing to run, drift included.
