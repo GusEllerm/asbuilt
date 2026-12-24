@@ -1407,3 +1407,134 @@ def test_a_word_that_goes_where_other_code_of_the_note_moved_is_announced(repo, 
     out = capsys.readouterr().out
     assert _targets(repo) == {"src/c.py#flush", "src/c.py#total"}
     assert "`total()` (line 3) means the one in src/c.py from here on; it was bound to src/b.py" in out and "`flush()` (line" not in out
+
+
+# --- what the fixes for the ninth review got wrong (found in the tenth)
+
+@pytest.mark.parametrize("setting", [{"path_anchors": "file"}, {"file_anchors": True}])
+@pytest.mark.parametrize("files", [
+    {"src/p.ts": "export function server() { return 1; }\n"},
+    {"src/p.ts": "export function server() { return 1; }\n", "src/q.ts": "export function server() { return 2; }\n"},
+    {"src/server.ts": "export const port = 1;\nexport class App { server = 1; }\nexport function start() { function server() {} }\n"},
+], ids=["one file", "two files", "the same file"])
+def test_a_file_stays_bound_after_the_setting_is_off_until_the_note_is_edited(repo, setting, files, capsys):
+    """An ack that nobody made, for a comment, moved the tie to a function of that name."""
+    (repo / "src/server.ts").write_text("export const port = 1;\n")
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": V, **setting}))
+    _note(repo, "The `server` listens.")
+    _commit(repo)
+    assert _targets(repo) == {"src/server.ts"}
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": V}))
+    _commit(repo)
+    for path, text in files.items():
+        (repo / path).write_text(text)
+    _git(repo, "add", "-A")
+    if pre_commit.main():
+        assert cli.main(["ack", "N.md", "-m", "fine"]) == 0
+    _git(repo, "commit", "-qm", "x")
+    (repo / "src/server.ts").write_text("// The port.\n" + (repo / "src/server.ts").read_text())
+    _commit(repo)
+    capsys.readouterr()
+    assert _targets(repo) == {"src/server.ts"} and st.load(repo / V).latest("N.md").bindings["src/server.ts"].qualnames == [""]
+    _sub(repo, "src/server.ts", "port = 1", "port = 2")
+    _commit(repo, blocked=True)
+
+
+def test_an_edit_that_unbinds_a_file_says_why(repo, capsys):
+    (repo / "src/server.ts").write_text("export const port = 1;\n")
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": V, "path_anchors": "file"}))
+    _note(repo, "The `server` listens; `foo()`.")
+    _commit(repo)
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": V}))
+    _note(repo, "The `server` listens; `foo()`. Still.")
+    capsys.readouterr()
+    _commit(repo)
+    out = capsys.readouterr().out
+    assert "`server` (line 3) any more: by itself it is only the name of a file (src/server.ts)" in out and "gone" not in out
+
+
+@pytest.mark.parametrize("path, code, word, gone, left", [
+    ("src/cache.ts", "export class Cache { load() { return 1; } other() {} }\nexport const opts = { load: 5 };\n", "load()", "load() { return 1; } ", "opts"),
+    ("src/sum.ts", "export function total() { return 1; }\nexport function report() { function total() { return 2; } return total(); }\n", "total()",
+     "export function total() { return 1; }\n", "report"),
+    ("src/pkg/job.py", "def status():\n    return 1\n\n\nclass Job:\n    status: int = 0\n", "status", "def status():\n    return 1\n", "Job"),
+    ("src/pipe.ts", "export function flush() { return 1; }\nexport const handlers = { flush: 1 };\n", "flush()", "export function flush() { return 1; }\n", "handlers"),
+], ids=["a key", "a closure", "a field", "a key of a constant"])
+@pytest.mark.parametrize("how", ["ack", "edit"])
+@pytest.mark.parametrize("elsewhere", [False, True])
+def test_what_is_gone_does_not_pass_its_tie_to_a_short_name_in_the_file(repo, path, code, word, gone, left, how, elsewhere, capsys):
+    """`opts.load` is no `load()`, and only the note's own module makes a word mean such a thing."""
+    (repo / path).write_text(code)
+    _note(repo, f"It ends in `{word}`; `foo()`.")
+    _commit(repo)
+    assert any(t.startswith(path) for t in _targets(repo))
+    (repo / path).write_text(code.replace(gone, ""))
+    if elsewhere:
+        (repo / "src/pkg/new.py").write_text(f"def {word.removesuffix('()')}():\n    return 3\n")
+    _git(repo, "add", "-A")
+    assert pre_commit.main() == 1
+    capsys.readouterr()
+    if how == "edit":
+        _note(repo, f"It ends in `{word}`; `foo()`. Still.")
+        _commit(repo)
+    else:
+        assert cli.main(["ack", "N.md", "-m", "fine"]) == 0
+        _git(repo, "commit", "-qm", "x")
+    out = capsys.readouterr().out
+    if elsewhere:
+        assert f"`{word}` (line 3) means the one in src/pkg/new.py from here on; it was bound to {path}" in out
+        _sub(repo, "src/pkg/new.py", "return 3", "return 4")
+        _commit(repo, blocked=True)
+    else:
+        assert f"nothing checks `{word}` (line 3) any more" in out and _targets(repo) == {"src/pkg/a.py#foo"}
+
+
+@pytest.mark.parametrize("path", ["src/checkout.ts", "src/checkout.tsx"])
+@pytest.mark.parametrize("how", ["ack", "rebind", "edit"])
+def test_a_tie_that_moves_within_its_file_is_announced(repo, path, how, capsys):
+    """`handler` is still there, and nothing asks about it from then on."""
+    (repo / path).write_text(HANDLER)
+    _note(repo, "It ends in `checkout()`; `foo()`.")
+    _commit(repo)
+    (repo / path).write_text(HANDLER + "export function checkout() { return 2; }\n")
+    if how != "rebind":  # which leaves a note alone while one of its names waits for an answer
+        _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "x")
+    if how == "edit":
+        _note(repo, "It ends in `checkout()`; `foo()`. Still.")
+        _git(repo, "add", "-A")
+        pre_commit.main()
+    else:
+        assert cli.main(["ack", "N.md", "-m", "fine"] if how == "ack" else ["rebind"]) == 0
+    out = capsys.readouterr().out
+    if how == "rebind":
+        assert f"These names are bound to other code than before:\n  N.md: `checkout()` (line 3): `checkout` in {path}, was `handler`" in out
+    else:
+        assert f"`checkout()` (line 3) means `checkout` in {path} from here on; it was bound to `handler`." in out
+    assert "foo()` (line" not in out
+
+
+def test_a_path_is_not_said_to_mean_other_code_when_its_file_exports_something_else(repo, capsys):
+    (repo / "src/Header.ts").write_text("export default function Header() { return 1; }\n")
+    _note(repo, "See `src/Header.ts`.")
+    _commit(repo)
+    (repo / "src/Header.ts").write_text("export default function Banner() { return 1; }\n")
+    assert cli.main(["ack", "N.md", "-m", "fine"]) == 0 and "from here on" not in capsys.readouterr().out
+
+
+def test_coverage_does_not_call_a_bound_name_dangling(repo, capsys):
+    (repo / "src/theme.ts").write_text("export const settings = { page_title: 1 };\n")
+    (repo / V / "theme.md").write_text("The `page_title` is set once.\n")
+    _commit(repo)
+    _git(repo, "mv", f"{V}/theme.md", f"{V}/Looks.md")
+    _commit(repo)
+    assert cli.main(["rebind"]) == 0 and _targets(repo, "Looks.md") == {"src/theme.ts#settings"}
+    capsys.readouterr()
+    assert cli.main(["coverage", "--json"]) == 0
+    note = next(n for n in json.loads(capsys.readouterr().out) if n["note"] == "Looks.md")
+    assert note["anchored"] == 1 and note["dangling"] == []
+    (repo / "src/theme.ts").write_text("export const settings = { size: 1 };\n")
+    assert cli.main(["coverage", "--json"]) == 0
+    note = next(n for n in json.loads(capsys.readouterr().out) if n["note"] == "Looks.md")
+    assert note["dangling"] == ["page_title"]

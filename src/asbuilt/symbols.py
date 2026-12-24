@@ -729,7 +729,7 @@ def _kept(r: Resolution, idx: SymbolIndex, meant: dict[str, set[str]], hints: li
         if not none(own) and len({c.path for c in own.candidates}) == 1:
             return Resolution(r.mention, own.status, own.candidates, own.rule + ":named" + KEPT)
     for files in (here, dict.fromkeys(here)) if here else ():
-        own = within(files, True)
+        own = within(files, files is here)  # that a short word means something in the file says nothing for its other names
         if none(own) or len({c.path for c in own.candidates}) > keep:
             continue
         if files is not here and r.status != UNRESOLVED and not {c.path for c in r.candidates} & here.keys():

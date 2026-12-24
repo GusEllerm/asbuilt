@@ -61,10 +61,11 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
         would = {r.mention.raw for r in res if any(stp.binds(r, c, mode=mode, idx=idx, vault_rel=vault_rel) for c in r.candidates)}
         stamped = latest is not None and latest.note_hash == st.note_hash(text)
         anchored = sum(1 for m in ms if m.raw in (before if stamped else would))
-        unresolved = [r for r in res if r.status == sy.UNRESOLVED]
-        # What `rebind` would do about it, so that it is asked.
+        # What `rebind` would do about it, so that it is asked; or what the stamp of an edit would.
         plan = stp.plan(repo, f"{vault_rel}/{note}", text, idx, latest, vault_rel=vault_rel, rules=True,
                         git_repo=Path(git_repo or repo)) if stamped else None
+        several = plan or stp.plan(repo, f"{vault_rel}/{note}", text, idx, latest, vault_rel=vault_rel)
+        unresolved = [r for r in res if r.status == sy.UNRESOLVED and r.mention.raw not in several.bound]
         waiting = plan.bound - before.keys() if plan else set()
         left = {raw: where for raw, where in plan.left.items() if raw not in before} if plan else {}
         dangling = sorted({r.mention.raw for r in unresolved if stp._code_like(r.mention)})
@@ -75,7 +76,6 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
                     files = sorted({c.path for c in r2.candidates if c.path not in idx.files and c.path not in idx.all_files})
                     if files:
                         pending[r.mention.raw] = files
-        several = plan or stp.plan(repo, f"{vault_rel}/{note}", text, idx, latest, vault_rel=vault_rel)
         ambiguous = stp.ambiguous_lines(note, [r for r in several.ambiguous if not (plan and r.mention.raw in before)], limit=100)[1:]
         out.append(NoteCoverage(note, len(ms), anchored, dangling, len(unresolved) - len(dangling),
                                 stamped, len(latest.bindings) if latest else 0, [l.strip() for l in ambiguous],

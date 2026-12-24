@@ -26,7 +26,10 @@ Fixes from moving eleven projects off livedocs.
   `tsconfig` alias was renamed, is no longer called "gone".
 - A name that meant a file's default export (`Header`, for `Header.tsx`) goes to the function that has the name now, when the
   export is renamed or another takes over its name. Until now `ack` and `rebind` dropped it as "gone". A short field name
-  (`kind`) stays bound when its file, or the note about it, is renamed.
+  (`kind`) stays bound when its file, or the note about it, is renamed. (A note that is renamed and edited in one commit is
+  bound anew.)
+- When a name comes to mean other code in the same file, the commit, `ack` and `rebind` say so, as they do for another file.
+- `coverage` no longer lists a name as dangling that is bound.
 - `rebind` says what nothing checks any more, and why. Until now it dropped those without a word. `check` no longer says of a
   file that is there that it doesn't exist.
 - `ack` without a note no longer says that every note is reconciled when some were never stamped, or have a merge conflict that

@@ -106,7 +106,7 @@ class StampResult:
     ambiguous: list[sy.Resolution] = field(default_factory=list)  # names in several files: not bound (P43)
     news: list[sy.Resolution] = field(default_factory=list)  # those of them the note's last stamp didn't have
     lost: list[tuple[str, int, str]] = field(default_factory=list)  # (mention, line, why) bound until now, and still in the note
-    turned: list[tuple[str, int, str, str]] = field(default_factory=list)  # (mention, line, the files it meant, the ones it means now)
+    turned: list[tuple[str, int, str, str]] = field(default_factory=list)  # (mention, line, what it meant, what it means now): files, or names in one
     left: dict[str, list[str]] = field(default_factory=dict)  # words that are names of code written after the note: not bound by `rebind`
 
 
@@ -229,6 +229,7 @@ class Plan:
     dangling: list[str]
     carried: dict[str, st.Binding]  # target → what it was: its file doesn't parse now
     moved_to: dict[str, set[str]]  # mention → the files that the code it is bound to moved to, unchanged
+    means: dict[str, dict[str, set[str]]]  # mention of a name → file → what it is there. `Stamp.meant()` has all that the note names there
 
     @property
     def bound(self) -> set[str]:
@@ -342,7 +343,8 @@ def _why_lost(repo: Path, m: mn.Mention, files: dict[str, set[str]], idx: sy.Sym
         means = sy.among(m, idx, {f: files[f] for f in here}, hints)
         if means.rule.startswith("name:member:weak"):
             return ": such a short name says too little by itself. Write it with its class, as `Class.name`"
-        if rules and means.candidates and all(c.kind == sy.FILE for c in means.candidates):  # an edit or an ack may be about a name that is gone
+        # An edit or an ack may be about a name that is gone, unless it was the file that was bound.
+        if (rules or any("" in files[f] for f in here)) and means.candidates and all(c.kind == sy.FILE for c in means.candidates):
             return f": by itself it is only the name of a file ({here[0]}), which binds nothing. {_BY_NAME}"
         return GONE  # its file is here, but the name in it isn't
     f = here[0]
@@ -379,11 +381,11 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
     whole = {(raw, t) for t, b in bindings.items() if "#" not in t and "" in b.qualnames
              for raw, _ in previous.mentions.get(t, [])} if ack else set()
 
-    out = Plan(defaultdict(list), defaultdict(list), [], [], [], {}, [], {}, moved_to)
+    out = Plan(defaultdict(list), defaultdict(list), [], [], [], {}, [], {}, moved_to, {})
     unresolved: dict[str, mn.Mention] = {}
     was_text = None if ack or rules or previous is None else gitx.blob_at(git_repo, "HEAD", doc)
     could_bind = lambda r: bindable(r, file_anchors, mode=mode, idx=idx, vault_rel=vault_rel)  # noqa: E731
-    files = file_anchors or mode == "file"
+    files = ack or file_anchors or mode == "file"  # an ack keeps the file that a setting bound, also when it is off by now
     rs = sy.resolve_note(doc, text, idx, ms, before, keep=sys.maxsize if ack else 1, files=files, was_text=was_text)
     as_written = _AsWritten(git_repo, doc, text, idx, [r for r in rs if not _names_code(r.mention) and could_bind(r)
                                                        and r.mention.raw not in {*before, *awaited}]) if rules and previous is not None else None
@@ -415,6 +417,8 @@ def plan(repo: Path, doc: str, text: str, idx: sy.SymbolIndex, previous: st.Stam
                 if q not in out.quals[t]:
                     out.quals[t].append(q)
                 out.raws[t].append([raw, r.mention.line])
+                if r.mention.kind != mn.PATH:
+                    out.means.setdefault(raw, {}).setdefault(c.path, set()).add(q)
     for t, b in bindings.items():
         # A file that doesn't parse defines nothing: what was bound to it stays, as it was when it did.
         mine = [[m.raw, m.line] for m in ms if m.raw in unresolved and any(m.raw == r for r, _ in previous.mentions.get(t, []))]
@@ -535,21 +539,29 @@ def _stamp(repo: Path, vault_rel: str, note: str, by: str, verdict: str | None, 
     st.put(vault, s)
     told = set(previous.ambiguous) if previous else set()  # said once, when it was written; coverage keeps listing it
     return StampResult(s, len(bindings), failed, False, p.ambiguous, [r for r in p.ambiguous if r.mention.raw not in told], p.lost,
-                       _turned(previous, s, p.moved_to), p.left)
+                       _turned(previous, s, p), p.left)
 
 
-def _turned(before: st.Stamp | None, now: st.Stamp, moved_to: dict[str, set[str]]) -> list[tuple[str, int, str, str]]:
-    """Mentions that mean code in another file than they did, other than by following it there."""
+def _turned(before: st.Stamp | None, now: st.Stamp, p: Plan) -> list[tuple[str, int, str, str]]:
+    """Mentions that mean other code than they did: in another file, other than by following it there, or in the same."""
     was, means = before.meant() if before else {}, now.meant()
     first = {raw: line for raws in now.mentions.values() for raw, line in reversed(raws)}
-    return [(raw, first[raw], *(", ".join(sorted(files)) for files in (was[raw], means[raw]))) for raw in sorted(was.keys() & means.keys())
-            if not was[raw].keys() & means[raw].keys() and not means[raw].keys() & moved_to.get(raw, set())]
+    said = lambda names: ", ".join(f"`{q}`" if q else "the whole file" for q in sorted(names))  # noqa: E731
+    out = []
+    for raw in sorted(was.keys() & means.keys()):
+        if both := was[raw].keys() & means[raw].keys():
+            for f in sorted(both & p.means.get(raw, {}).keys()):
+                if (old := was[raw][f]) and not old & p.means[raw][f]:
+                    out.append((raw, first[raw], said(old - means[raw][f] or old), f"{said(p.means[raw][f])} in {f}"))
+        elif not means[raw].keys() & p.moved_to.get(raw, set()):
+            out.append((raw, first[raw], ", ".join(sorted(was[raw])), ", ".join(sorted(means[raw]))))
+    return out
 
 
 def said(r: StampResult) -> list[str]:
     """What whoever makes or causes a stamp has to be told about it, as whole lines."""
     out = ambiguous_lines(r.stamp.note, r.news)
-    out += [f"{r.stamp.note}: `{raw}` (line {line}) means the one in {now} from here on; it was bound to {was}. If that is wrong, write the "
+    out += [f"{r.stamp.note}: `{raw}` (line {line}) means {'' if '`' in now else 'the one in '}{now} from here on; it was bound to {was}. If that is wrong, write the "
             "path with it" for raw, line, was, now in r.turned]
     out += [f"{r.stamp.note}: nothing checks {those} any more{why}" for why, those in _dropped(r).items()]
     out += [f"{r.stamp.note}: drift could not bind {f}" for f in r.failed]
