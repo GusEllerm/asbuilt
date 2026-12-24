@@ -52,7 +52,7 @@ def writes_one(text: str, path: str, was: str, now: str) -> bool:
 
 def _in_block_text(lines: list[str], i: int) -> bool:
     """Whether line `i` is part of a `run: |` block: there it is a script's text, not a step."""
-    indent = lambda l: len(l) - len(l.lstrip())  # noqa: E731
+    indent = lambda l: len(l) - len(l.lstrip())
     at = indent(lines[i])
     for l in reversed(lines[:i]):
         if l.strip() and indent(l) < at:
@@ -66,7 +66,7 @@ def _writes(text: str, versions: list[str], commits: list[str]) -> bool:
     if any(c[:7] in text.lower() for c in commits):
         return True
     end = r"(?:[-+][\w.]+)?(?![A-Za-z0-9]|\.\d)"
-    majors = {re.match(r"\d+", v.lstrip("vV"))[0] for v in versions}
+    majors = {m[0] for v in versions if (m := re.match(r"\d+", v.lstrip("vV")))}
     # A commit without its version could be any.
     number = "|".join(rf"{m}(?:\.\d+)*" for m in sorted(majors)) or r"\d+(?:\.\d+)*"
     return re.search(rf"(?<![A-Za-z0-9.])v(?:{number}){end}", text, re.I) is not None \

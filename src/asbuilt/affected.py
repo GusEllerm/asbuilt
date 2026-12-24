@@ -22,15 +22,15 @@ def affected_notes(repo: str | Path, vault_rel: str, changed: list[str]) -> list
             note = doc[len(prefix):]
             if not ((s := all_stamps.latest(note)) and s.strayed(target)):
                 notes.add(note)
-    notes |= {n for n in all_stamps.notes() if n not in notes
-              and changed_set & all_stamps.standing(repo / vault_rel, vault_rel, n, lock).paths() and (repo / vault_rel / n).exists()}
+    notes |= {n for n, s in all_stamps.all_standing(repo / vault_rel, vault_rel, lock) if n not in notes
+              and changed_set & s.paths() and (repo / vault_rel / n).exists()}
     return sorted(notes)
 
 
 def bound_files(repo: Path, vault_rel: str, all_stamps: st.Stamps, lock: dict) -> set[str]:
     """Every file that a note is bound to, by drift.lock or by its stamp."""
     return {t.split("#", 1)[0] for _, t in lock}.union(
-        *(all_stamps.standing(repo / vault_rel, vault_rel, n, lock).paths() for n in all_stamps.notes()))
+        *(s.paths() for _, s in all_stamps.all_standing(repo / vault_rel, vault_rel, lock)))
 
 
 def affected(repo: str | Path, vault_rel: str, *, cached: bool = False, base: str = "HEAD",
@@ -169,7 +169,7 @@ def unknown(rs: list[ck.Report], notes: int = 12) -> list[str]:
         why = next((x.split(": ")[0] for x in r.reasons), "")
         if r.state == ck.UNKNOWN and why in says:
             by.setdefault(why, []).append(r.note)
-    some = lambda ns: ", ".join(ns[:notes]) + (f" and {len(ns) - notes} more" if len(ns) > notes else "")  # noqa: E731
+    some = lambda ns: ", ".join(ns[:notes]) + (f" and {len(ns) - notes} more" if len(ns) > notes else "")
     return [f"unknown ({len(by[why])}), {text}" + (": " + some(sorted(by[why])) if why != "unbound" or len(by[why]) <= notes else
                                        " (`asbuilt coverage` lists what each note names)") for why, text in says.items() if why in by]
 

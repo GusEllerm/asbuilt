@@ -1,3 +1,5 @@
+import pytest
+
 from asbuilt import mentions as mn
 from asbuilt import symbols as sy
 
@@ -18,6 +20,7 @@ def test_index_only_src_and_kinds(mini_repo):
     assert idx.by_qualname("Foo.bar")[0].drift_target == "src/pkg/a.py#Foo"
 
 
+@pytest.mark.unit
 def test_module_hints():
     assert sy.module_hints("vault/Modules/facility-remote.md", "# facility-remote.py — `facility/remote.py`\n") == ["facility/remote.py"]
     assert sy.module_hints("vault/Modules/binding.md", "# binding\n") == ["binding.py"]

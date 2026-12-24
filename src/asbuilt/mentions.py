@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Iterator
+from collections.abc import Iterator
 
 # A single-backtick span. Triple backticks (fence lines) never match because
 # the lookarounds refuse a backtick on either side.

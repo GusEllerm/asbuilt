@@ -21,7 +21,7 @@ SIGNATURE, DECORATOR, BODY, COMMENT_ONLY, UNCHANGED, REMOVED, ADDED, UNPARSEABLE
 )
 
 
-def _lang(path: str | None) -> str:
+def _lang(path: str) -> str:
     if path and ts.is_ts(path):
         return "ts"
     if path and configkeys.keyed(path):
@@ -39,7 +39,7 @@ def _tree(source: str) -> ast.Module | None:
         return None
 
 
-def parses(source: str | None, *, path: str | None = None) -> bool:
+def parses(source: str | None, *, path: str = "") -> bool:
     lang = _lang(path)
     if lang == "ts":
         return ts.parses(path, source)
@@ -56,11 +56,11 @@ def _defines(n: ast.stmt, name: str) -> bool:
     return isinstance(n, (ast.AnnAssign, ast.AugAssign)) and isinstance(n.target, ast.Name) and n.target.id == name
 
 
-def _find_all(tree: ast.Module, qualname: str) -> list[ast.stmt]:
+def _find_all(tree: ast.Module | None, qualname: str) -> list[ast.stmt]:
     """Every definition of a name in its scope: a property has a getter and a setter, an overloaded function
     its overloads and then the one that runs, and `NAMES += [...]` is part of what NAMES is."""
     *outer, name = qualname.split(".")
-    scope: list[ast.stmt] = tree.body
+    scope: list[ast.stmt] = tree.body if tree else []
     for part in outer:
         scope = [s for n in scope if isinstance(n, ast.ClassDef) and n.name == part for s in n.body]
     return [n for n in scope if _defines(n, name)]
@@ -70,21 +70,20 @@ def _find(tree: ast.Module, qualname: str) -> ast.AST | None:
     return next(iter(_find_all(tree, qualname)), None)
 
 
-def definitions(source: str | None, qualname: str, *, path: str | None = None) -> int:
+def definitions(source: str | None, qualname: str, *, path: str = "") -> int:
     """How many times a Python name is defined in its scope; 1 for other languages."""
     tree = _tree(source or "") if _lang(path) == "py" else None
     return len(_find_all(tree, qualname)) if tree else 1
 
 
-def symbol_source(source: str, qualname: str, *, path: str | None = None) -> str | None:
+def symbol_source(source: str | None, qualname: str, *, path: str = "") -> str | None:
     lang = _lang(path)
     if lang == "ts":
         return ts.symbol_source(path, source, qualname)
     if lang == "config":
         return configkeys.symbol_source(source, qualname, path)
-    source = source.removeprefix("\ufeff")
-    tree = _tree(source)
-    segs = [_segment(source, n) for n in _find_all(tree, qualname)] if tree else []
+    source = (source or "").removeprefix("\ufeff")
+    segs = [_segment(source, n) for n in _find_all(_tree(source), qualname)]
     return "\n".join(s for s in segs if s is not None) or None
 
 
@@ -101,14 +100,14 @@ def _segment(source: str, node: ast.stmt) -> str | None:
     return seg
 
 
-def decorator_hash(source: str, top_level_name: str, *, path: str | None = None) -> str:
+def decorator_hash(source: str | None, top_level_name: str, *, path: str = "") -> str:
     """Hash of a top-level symbol's decorators (empty string if none or unparseable)."""
     lang = _lang(path)
     if lang == "ts":
         return ts.decorator_hash(path, source, top_level_name)
     if lang == "config":
         return ""
-    tree = _tree(source)
+    tree = _tree(source or "")
     node = _find(tree, top_level_name) if tree else None
     decos = getattr(node, "decorator_list", ()) if node is not None else ()
     if not decos:
@@ -129,8 +128,8 @@ def _strip_docstrings(node: ast.AST) -> ast.AST:
     """A copy without docstrings (parsed trees are shared)."""
     node = copy.deepcopy(node)
     for n in ast.walk(node):
-        if isinstance(getattr(n, "body", None), list):
-            n.body = _code_body(n.body)
+        if isinstance(body := getattr(n, "body", None), list):
+            n.body = _code_body(body)  # type: ignore[attr-defined]
     return node
 
 
@@ -201,7 +200,7 @@ class Change:
     now: str | None
 
 
-def classify(old_source: str | None, new_source: str | None, qualname: str, *, path: str | None = None) -> Change:
+def classify(old_source: str | None, new_source: str | None, qualname: str, *, path: str = "") -> Change:
     if _lang(path) != "py":
         return _classify_other(old_source, new_source, qualname, path)
     if new_source is not None and not parses(new_source):
@@ -216,8 +215,8 @@ def classify(old_source: str | None, new_source: str | None, qualname: str, *, p
         return Change(REMOVED, old, None)
     if old == new:
         return Change(UNCHANGED, old, new)
-    was, now = _find_all(_tree(old_source), qualname), _find_all(_tree(new_source), qualname)
-    decorators = lambda ns: [[ast.unparse(d) for d in getattr(n, "decorator_list", ())] for n in ns]  # noqa: E731
+    was, now = _find_all(_tree(old_source or ""), qualname), _find_all(_tree(new_source or ""), qualname)
+    decorators = lambda ns: [[ast.unparse(d) for d in getattr(n, "decorator_list", ())] for n in ns]
     if [_sig_dump(n) for n in was] != [_sig_dump(n) for n in now]:
         return Change(SIGNATURE, old, new)
     if decorators(was) != decorators(now):
@@ -260,7 +259,7 @@ PY_FIRST = "py2:"  # until 0.5: the first definition only. The same hash as `py3
 _SCHEMES_0_1 = {"0.1 on 3.12": 12, "0.1 on 3.13": 13, "0.1 on 3.15": 15}  # one per spelling of ast.dump
 
 
-def member_hash(source: str | None, qualname: str, *, path: str | None = None) -> str | None:
+def member_hash(source: str | None, qualname: str, *, path: str = "") -> str | None:
     """The current scheme's member hash, tagged: `py3:…` (Python), `ts1:…` (TS/JS/Astro), `json1:…`."""
     lang = _lang(path)
     if lang == "ts":
@@ -278,13 +277,13 @@ def current_tag(h: str) -> str:
     return PY + h.removeprefix(PY_FIRST) if h.startswith(PY_FIRST) else h
 
 
-def covers_first_only(stored: str, source: str | None, qualname: str, *, path: str | None = None) -> bool:
+def covers_first_only(stored: str, source: str | None, qualname: str, *, path: str = "") -> bool:
     """Whether `stored` can't say if the name changed: it is the hash of its first definition, as every stamp from
     before 0.5 has it, and there are several."""
     return (":" not in stored or stored.startswith(PY_FIRST)) and definitions(source, qualname, path=path) > 1
 
 
-def member_matches(stored: str, source: str | None, qualname: str, *, path: str | None = None, first: bool = False) -> bool:
+def member_matches(stored: str, source: str | None, qualname: str, *, path: str = "", first: bool = False) -> bool:
     """Whether the member is unchanged since `stored` was taken, using the scheme that took it. `first`: whether
     its first definition is, where the hash covers no more than that."""
     if not first and covers_first_only(stored, source, qualname, path=path):
@@ -327,7 +326,7 @@ def _py_member_hash(source: str | None, qualname: str, scheme: str = "stable") -
 def _payload(node: ast.stmt, scheme: str) -> str:
     if scheme in _SCHEMES_0_1:
         dump = functools.partial(_dump_0_1, py=_SCHEMES_0_1[scheme])
-        code = lambda n: dump(_strip_docstrings(n))  # noqa: E731
+        code = lambda n: dump(_strip_docstrings(n))
     elif scheme not in ("stable", "all", "lazy"):
         raise ValueError(f"unknown hash scheme: {scheme!r}")
     else:

@@ -36,9 +36,7 @@ def binary() -> str:
     init), then the usual install directories. GUI apps (the Obsidian Git plugin) run hooks with
     PATH=/usr/bin:/bin, where a Homebrew drift is invisible."""
     env = names.env("DRIFT")
-    cands = [env] if env else []
-    cands.append(shutil.which("drift"))
-    cands.append(names.git_setting("drift"))
+    cands = [env, shutil.which("drift"), names.git_setting("drift")]
     cands += [str(Path(d).expanduser() / "drift") for d in _DIRS]
     for c in cands:
         if c and os.path.isfile(c) and os.access(c, os.X_OK):

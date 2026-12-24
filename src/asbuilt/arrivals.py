@@ -57,8 +57,7 @@ class _Wanted:
     def __init__(self, repo: Path, vault_rel: str, all_stamps: st.Stamps, lock: dict):
         self.names: dict[str, set[tuple[str, str, bool]]] = {}  # name → (note, mention, whether several files have it)
         self.keys: dict[str, set[tuple[str, str, str]]] = {}  # a file's name → (note, mention, key path in that file)
-        for note in all_stamps.notes():
-            s = all_stamps.standing(repo / vault_rel, vault_rel, note, lock)
+        for note, s in all_stamps.all_standing(repo / vault_rel, vault_rel, lock):
             waits = [] if s.snapshot else [*((r, False) for r in s.unresolved), *((r, True) for r in s.ambiguous)]
             mentions = [(raw, several, m) for raw, several in waits for m in mn.mentions(f"`{raw}`")]
             p = repo / vault_rel / note
@@ -87,7 +86,7 @@ def notes(repo: Path, vault_rel: str, staged: list[str], all_stamps: st.Stamps, 
         return {}
     status = gitx.staged_status(repo)
     roots = sy.code_roots(repo)
-    is_code = lambda p: any(p.startswith(r) for r in roots) if roots else not sy.is_excluded(p)  # noqa: E731
+    is_code = lambda p: any(p.startswith(r) for r in roots) if roots else not sy.is_excluded(p)
     files = [p for p in staged if (sy.is_code(p) and is_code(p)) or configkeys.keyed(p)]
     now = gitx.blobs(repo, [f":{p}" for p in files if status.get(p) != "D"])
     was = gitx.blobs(repo, [f"HEAD:{p}" for p in files if status.get(p) != "A"])
@@ -117,8 +116,8 @@ def unbound(repo: Path, vault_rel: str, all_stamps: st.Stamps, idx, only: set[st
     binds them. `idx`: a function that makes the index, called only if some note waits for a name."""
     out: dict[str, list[str]] = {}
     lock = drift_io.lock(repo)
-    for note in all_stamps.notes():
-        p, s = repo / vault_rel / note, all_stamps.standing(repo / vault_rel, vault_rel, note, lock)
+    for note, s in all_stamps.all_standing(repo / vault_rel, vault_rel, lock):
+        p = repo / vault_rel / note
         if s.snapshot or not (s.unresolved or s.ambiguous) or (only is not None and note not in only) or not p.exists():
             continue
         text = p.read_text(encoding="utf-8")
@@ -142,5 +141,5 @@ def _may_exist(raw: str, idx: sy.SymbolIndex) -> bool:
 
 
 def line(late: dict[str, list[str]], notes: int = 12, names: int = 5) -> str:
-    some = lambda xs, n: [*xs[:n], f"and {len(xs) - n} more"] if len(xs) > n else xs  # noqa: E731
+    some = lambda xs, n: [*xs[:n], f"and {len(xs) - n} more"] if len(xs) > n else xs
     return "; ".join(some([f"{note} ({', '.join(some([f'`{raw}`' for raw in raws], names))})" for note, raws in sorted(late.items())], notes))

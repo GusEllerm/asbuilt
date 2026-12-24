@@ -1,21 +1,20 @@
 """The command line as people and agents use it (P39)."""
 
 import json
-import shutil
 import subprocess
 
 import pytest
 
 from asbuilt import affected as af, cli, drift_io, stamp as stp
 from asbuilt.hooks import pre_commit, stop_heads_up
-
-needs_drift = pytest.mark.skipif(shutil.which("drift") is None, reason="drift not installed")
+from _helpers import needs_drift
 
 
 def _git(repo, *a):
     return subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout
 
 
+@pytest.mark.unit
 def test_version(capsys):
     with pytest.raises(SystemExit) as e:
         cli.main(["--version"])

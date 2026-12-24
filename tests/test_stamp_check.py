@@ -1,13 +1,13 @@
 """End-to-end stamp → check on the mini repo. Needs the drift binary; skipped otherwise."""
 
-import shutil
 import subprocess
 
 import pytest
 
 from asbuilt import check as ck, stamp as stp, stamps as st
+from _helpers import needs_drift
 
-pytestmark = pytest.mark.skipif(shutil.which("drift") is None, reason="drift not installed")
+pytestmark = needs_drift
 
 
 def _git(repo, *a):

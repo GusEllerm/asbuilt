@@ -4,26 +4,17 @@ the code doesn't have yet (P44)."""
 import json
 import shutil
 import subprocess
+import time
 
 import pytest
 
-from asbuilt import arrivals, astdiff, check as ck, cli, configkeys, coverage, drift_io, gitx, mentions as mn, stamp as stp, stamps as st, symbols as sy, workflows
+from asbuilt import arrivals, astdiff, check as ck, cli, configkeys, coverage, drift_io, gitx, stamp as stp, stamps as st, symbols as sy, workflows
 from asbuilt.hooks import pre_commit
-from test_records import V, _commit, _git, _state, _sub, _verify, repo  # noqa: F401  (a fixture)
-
-pytestmark = pytest.mark.skipif(shutil.which("drift") is None, reason="drift is not installed")
-
-
-def _note(r, text, name="N.md"):
-    (r / V / name).write_text(f"# N\n\n{text}\n")
+from _helpers import V, _commit, _git, _note, _state, _sub, _targets, _verify
 
 
 def _versions_pass(r):
     (r / ".asbuilt/config.json").write_text('{"vault": "docs/vault", "action_versions": "pass"}')
-
-
-def _targets(r, note="N.md"):
-    return set(st.load(r / V).latest(note).bindings)
 
 
 @pytest.fixture
@@ -88,6 +79,7 @@ def test_the_rule_holds_for_stamps_made_before_it(config):
     assert _state(config, "N.md").state == ck.CHANGED
 
 
+@pytest.mark.unit
 def test_toml_keys():
     src = '[project]\nname = "x"\n\n[tool.uv]\ndev = true\n'
     assert ("tool.uv.dev", 5) in configkeys.keys("pyproject.toml", src)
@@ -313,17 +305,32 @@ def test_a_key_in_a_file_that_never_parsed_is_still_asked_about(config):
     _commit(config, blocked=True)
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize("text, key, differs", [
     ('\ufeff{"version": "1"}', "version", '\ufeff{"version": "2"}'),
     ('{"dependencies": {"lodash.merge": "4", "lodash": "3"}}', "dependencies.lodash.merge", '{"dependencies": {"lodash.merge": "5", "lodash": "3"}}'),
     ('{"pattern": "^[0-9]{1,}$", /* c */ }', "pattern", '{"pattern": "^[0-9]{1}$"}'),
-    ('{"max": 3, "rows": [%s]}' % ",".join(["1"] * 700_000), "max", '{"max": 4, "rows": []}'),  # over 1 MB
-])
+    ('{"max": 3, "rows": [' + ",".join(["1"] * 700_000) + "]}", "max", '{"max": 4, "rows": []}'),  # over 1 MB
+], ids=["bom", "dotted", "commas", "big"])
 def test_values_are_read_as_they_are(text, key, differs):
     h = configkeys.member_hash(text, key, "x.json")
     assert h and h != configkeys.member_hash(differs, key, "x.json")
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("path, text, keys", [
+    ("x.json", "[" * 100_000, []),
+    ("x.toml", "[" * 100_000, []),
+    ("x.toml", 's = """\n' + "[" * 100_000 + '\n"""\nk = 1\n', [("s", 1), ("k", 4)]),
+    ("x.json", "[1, 2]", []),
+])
+def test_a_line_of_brackets_is_read_at_once(path, text, keys):
+    started = time.perf_counter()
+    assert configkeys.keys(path, text) == keys
+    assert time.perf_counter() - started < 1  # milliseconds; it took four seconds, and four times that for twice the brackets
+
+
+@pytest.mark.unit
 def test_text_nested_too_deep_to_parse_defines_nothing():
     assert not configkeys.parses("[" * 100_000, "x.json") and not astdiff.parses("x = " + "-" * 60_000 + "1")
     assert sy._symbols_in_source("x.py", "x = " + "-" * 60_000 + "1") == [] == configkeys.keys("x.json", "[" * 100_000)
@@ -642,7 +649,7 @@ def test_a_constant_stays_bound_next_to_a_member_of_its_name(repo, file, code):
     (repo / "src" / file).write_text(code)
     _note(repo, "The page is called by `title`; a card takes `CardProps.title`.")
     _commit(repo)
-    names = lambda: {q for b in st.load(repo / V).latest("N.md").bindings.values() for q in b.qualnames}  # noqa: E731
+    names = lambda: {q for b in st.load(repo / V).latest("N.md").bindings.values() for q in b.qualnames}
     assert names() == {"title", "CardProps.title"}
     assert cli.main(["rebind"]) == 0 and names() == {"title", "CardProps.title"}
     _git(repo, "commit", "-qam", "rebound", "--allow-empty")
@@ -1178,11 +1185,13 @@ def test_other_versions_of_actions_ask_unless_the_project_says_otherwise(repo, c
 PINNED = WORKFLOW.replace("actions/checkout@v4", "actions/checkout@" + "c" * 40)
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize("asks, text", [(True, "Uses `actions/checkout@v4`."), (True, "Checks out with v2."), (False, "Runs pytest on 3 runners.")])
 def test_a_commit_without_its_version_could_be_any(asks, text):
     assert workflows.writes_one(text, ".github/workflows/ci.yml", PINNED, PINNED.replace("c" * 40, "d" * 40)) == asks
 
 
+@pytest.mark.unit
 def test_a_tag_that_moved_says_the_commits():
     a, b = (WORKFLOW.replace("36300bab3f61b84e19f32b6bd26b7897f3c7e951", x * 40) for x in "ab")
     assert workflows.only_versions(".github/workflows/ci.yml", a, b) == "astral-sh/setup-uv v10.4.2 (aaaaaaa) → v10.4.2 (bbbbbbb)"
@@ -1645,7 +1654,7 @@ def test_a_bound_file_stays_bound_when_the_note_also_names_its_namesake_in_it(re
     (repo / path).write_text(code)
     _note(repo, text)
     _commit(repo)
-    whole = lambda: "" in next(b.qualnames for t, b in st.load(repo / V).latest("N.md").bindings.items() if t.startswith(path))  # noqa: E731
+    whole = lambda: "" in next(b.qualnames for t, b in st.load(repo / V).latest("N.md").bindings.items() if t.startswith(path))
     assert whole()
     if how == "comment":
         (repo / path).write_text("// c\n" + code)

@@ -1,8 +1,8 @@
 """The records (stamps and drift.lock) under everything git and parallel agents do to them: a note must
 never stop being checked without a word. Each test is a way it did, found in review or in an adopter."""
 
+import json
 import os
-import shutil
 import subprocess
 import sys
 
@@ -10,59 +10,7 @@ import pytest
 
 from asbuilt import check as ck, cli, config, drift_io, githook, install, stamp as stp, stamps as st
 from asbuilt.hooks import pre_commit
-
-pytestmark = pytest.mark.skipif(shutil.which("drift") is None, reason="drift is not installed")
-V = "docs/vault"
-STAMPS = f"{V}/.asbuilt/stamps.jsonl"
-
-
-def _git(repo, *a):
-    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
-
-
-@pytest.fixture
-def repo(tmp_path, monkeypatch):
-    """Notes A (`foo`) and B (`bar`), stamped, committed; the gate is called, not installed as a hook."""
-    r = (tmp_path / "r").resolve()
-    (r / "src/pkg").mkdir(parents=True)
-    (r / "docs/vault").mkdir(parents=True)
-    (r / ".asbuilt").mkdir()
-    (r / ".asbuilt/config.json").write_text('{"vault": "docs/vault"}')
-    (r / "docs/vault/.asbuilt").mkdir()
-    (r / "docs/vault/.asbuilt/.gitignore").write_text("cache/\n")
-    install.install_attributes(r / "docs/vault/.asbuilt", install.Writer(r))
-    (r / "src/pkg/a.py").write_text("def foo(x):\n    # c1\n    return x\n\n\n\n\n\n\n\ndef bar(y):\n    return y\n")
-    (r / "docs/vault/A.md").write_text("# A\n\nUses `foo()`.\n")
-    (r / "docs/vault/B.md").write_text("# B\n\nUses `bar()`.\n")
-    _git(r, "init", "-q", "-b", "main")
-    monkeypatch.chdir(r)
-    _commit(r)
-    return r
-
-
-def _commit(r, *paths, blocked=False):
-    _git(r, "add", *(paths or ("-A",)))
-    assert pre_commit.main() == int(blocked)
-    if not blocked:
-        _git(r, "commit", "-qm", "x")
-
-
-def _sub(r, path, a, b):
-    p = r / path
-    assert a in p.read_text()
-    p.write_text(p.read_text().replace(a, b))
-
-
-def _ack(r, note):
-    stp.stamp(r, "docs/vault", note, by="t", verdict=st.ACK, reason="still right")
-
-
-def _verify(*a):
-    return cli.main(["verify", *a])
-
-
-def _state(r, note="A.md"):
-    return ck.check(r, "docs/vault", note)
+from _helpers import STAMPS, V, _ack, _commit, _git, _state, _sub, _verify
 
 
 def test_an_ack_whose_lock_is_not_staged_is_refused(repo, capsys):
@@ -237,7 +185,7 @@ def test_one_vault_however_it_is_spelled(repo, spelling):
     spelling = str(repo / "docs/vault") if spelling == "ABS" else spelling
     assert cli.main(["init", "--vault", spelling, "--no-claude"]) == 0
     assert config.load(repo)["vault"] == "docs/vault"
-    (repo / ".asbuilt/config.json").write_text('{"vault": "%s"}' % spelling)
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": spelling}))
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "init", "--no-verify")
     _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
@@ -302,6 +250,7 @@ def test_compact_drops_the_bindings_of_deleted_notes(repo):
     assert {d for d, _ in drift_io.lock(repo)} == {"docs/vault/A.md"}
 
 
+@pytest.mark.unit
 def test_a_later_versions_stamp_field_is_ignored():
     line = st.Stamp("a.md", "h", {}, {}, [], "t", "me", st.INITIAL).to_json()
     assert st.Stamp.from_json(line.replace('"by":', '"new_field":1,"by":')).by == "me"
@@ -309,8 +258,8 @@ def test_a_later_versions_stamp_field_is_ignored():
 
 def test_rebind_keeps_who_said_what_about_a_note(repo):
     """An ack that wasn't committed yet had its reason in one place, and `rebind` wrote its own over it. Its `--by` was lost."""
-    config = lambda how: (repo / ".asbuilt/config.json").write_text(f'{{"vault": "docs/vault", "path_anchors": {how}}}')  # noqa: E731
-    says = lambda: (s := st.load(repo / V).latest("A.md")).by + ": " + s.reason  # noqa: E731
+    config = lambda how: (repo / ".asbuilt/config.json").write_text(f'{{"vault": "docs/vault", "path_anchors": {how}}}')
+    says = lambda: (s := st.load(repo / V).latest("A.md")).by + ": " + s.reason
     (repo / "src/pkg/big.ts").write_text("export const a = 1;\n")
     (repo / V / "A.md").write_text("# A\n\nUses `foo()`, see `src/pkg/big.ts`.\n")
     _commit(repo)

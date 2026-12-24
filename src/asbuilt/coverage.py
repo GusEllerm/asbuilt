@@ -55,12 +55,12 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
             continue
         ms = mn.mentions(text)
         latest = all_stamps.standing(vault, vault_rel, note, lock)
-        before = latest.meant() if latest else None
+        before = latest.meant() if latest else {}
         res = sy.resolve_note(f"{vault_rel}/{note}", text, idx, ms, before)
         # Anchored is what the gate checks: what the stamp binds, or, if there is none of this text, what it would.
         would = {r.mention.raw for r in res if any(stp.binds(r, c, mode=mode, idx=idx, vault_rel=vault_rel) for c in r.candidates)}
         stamped = latest is not None and latest.note_hash == st.note_hash(text)
-        anchored = sum(1 for m in ms if m.raw in (before if stamped else would))
+        anchored = sum(1 for m in ms if m.raw in (before.keys() if stamped else would))
         # What `rebind` would do about it, so that it is asked; or what the stamp of an edit would.
         plan = stp.plan(repo, f"{vault_rel}/{note}", text, idx, latest, vault_rel=vault_rel, rules=True,
                         git_repo=Path(git_repo or repo)) if stamped else None

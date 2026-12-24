@@ -198,7 +198,7 @@ def test_a_working_launcher_is_not_repointed_by_another_worktree(tmp_path, monke
     tool = _fake(tmp_path / "tools", "true")
     venv = _fake(tmp_path / "wt" / ".venv" / "bin", "true")
     for launcher, expect in ((venv, venv), (tool, tool), (venv, tool)):  # a virtualenv's yields to a real install
-        monkeypatch.setattr(install, "_launcher", lambda: str(launcher))
+        monkeypatch.setattr(install, "_launcher", lambda launcher=launcher: str(launcher))
         install.install_git(repo)
         assert _conf(repo, "asbuilt.launcher") == str(expect)
     tool.unlink()

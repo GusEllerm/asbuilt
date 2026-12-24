@@ -1,6 +1,17 @@
 name: tests
 on: [push, pull_request]
 jobs:
+  lint:
+    # Apart from the tests, and on one Python: a type checker's own wheels come late for a new one.
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - run: uv run ruff check src tests
+      - run: uv run mypy src
   pytest:
     runs-on: ubuntu-latest
     strategy:

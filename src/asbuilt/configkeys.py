@@ -58,12 +58,14 @@ def _load(source: str | None, toml: bool):
         return None
 
 
-_KEY_IN_LINE = re.compile(r'"([A-Za-z_$][\w$]*)"|^\s*([A-Za-z_$][\w$]*)\s*=|^\[+(?:[^]]*\.)?([A-Za-z_$][\w$]*)\]')
+_KEY_IN_LINE = re.compile(r'"([A-Za-z_$][\w$]*)"|^\s*([A-Za-z_$][\w$]*)\s*=|^\[+(?:[^\[\]]*\.)?([A-Za-z_$][\w$]*)\]')
 
 
 def keys(path: str, source: str) -> list[tuple[str, int]]:
     """(dotted key path, line) for identifier-like keys of nested objects, arrays not descended."""
     data = _load(source, path.endswith(".toml"))
+    if not isinstance(data, dict):
+        return []
     out: list[tuple[str, int]] = []
     first: dict[str, int] = {}  # a key's first line; the same name elsewhere is found there too
     for i, l in enumerate(source.split("\n"), 1):
@@ -81,8 +83,7 @@ def keys(path: str, source: str) -> list[tuple[str, int]]:
             if isinstance(v, dict) and depth < MAX_DEPTH:
                 walk(v, q, depth + 1)
 
-    if isinstance(data, dict):
-        walk(data, "", 1)
+    walk(data, "", 1)
     return out
 
 

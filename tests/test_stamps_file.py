@@ -1,15 +1,13 @@
 """P37: the stamps file holds the stamps still in use, and survives branches being merged."""
 
 import json
-import shutil
 import subprocess
 
 import pytest
 
 from asbuilt import affected as af, check as ck, drift_io, install, stamp as stp, stamps as st
 from asbuilt.hooks import pre_commit
-
-needs_drift = pytest.mark.skipif(shutil.which("drift") is None, reason="drift not installed")
+from _helpers import needs_drift
 
 
 def _s(note: str, h: str, when: str, sig: str = "ab") -> st.Stamp:
@@ -24,6 +22,7 @@ def _notes(vault) -> list[str]:
     return [json.loads(l)["note"] for l in st.stamps_path(vault).read_text().splitlines() if l]
 
 
+@pytest.mark.unit
 def test_a_new_stamp_replaces_the_notes_earlier_ones_and_keeps_note_order(tmp_path):
     for s in (_s("b.md", "1", "2026-01-01T00:00:00Z"), _s("d.md", "1", "2026-01-01T00:00:00Z"),
               _s("a.md", "1", "2026-01-02T00:00:00Z"), _s("c.md", "1", "2026-01-02T00:00:00Z"),
@@ -35,6 +34,7 @@ def test_a_new_stamp_replaces_the_notes_earlier_ones_and_keeps_note_order(tmp_pa
     assert _notes(tmp_path) == ["a.md", "b.md", "d.md"]
 
 
+@pytest.mark.unit
 def test_time_decides_which_stamp_is_the_latest_not_the_order_in_the_file(tmp_path):
     new, old = _s("a.md", "new", "2026-02-01T00:00:00Z"), _s("a.md", "old", "2026-01-01T00:00:00Z")
     p = st.stamps_path(tmp_path)
@@ -64,6 +64,7 @@ def test_two_branches_that_stamp_neighbouring_notes_merge_without_conflict(tmp_p
     assert merged.latest("a.md").note_hash == "sha256:other" and merged.latest("b.md").note_hash == "sha256:main"
 
 
+@pytest.mark.unit
 def test_compact_keeps_what_the_lock_matches_and_drops_deleted_notes(tmp_path):
     vault = tmp_path / "vault"
     vault.mkdir()

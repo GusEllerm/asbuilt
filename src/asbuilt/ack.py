@@ -85,7 +85,8 @@ def _ack(root: Path, repo: Path, vault_rel: str, named: list[tuple[list[str], st
     idx = sy.index(root, "WORKTREE")
     if not named:
         return _benign(root, repo, vault_rel, idx)
-    done, covered = [], []
+    done: list[str] = []
+    covered: list[str] = []
     here: dict[str, list[str]] = {}  # file with changes that aren't staged → the notes that name it
     for notes, why in named:
         for note in notes:
@@ -128,9 +129,9 @@ def _benign(root: Path, repo: Path, vault_rel: str, idx) -> int:
               + ", ".join(unstamped))
     late = arrivals.unbound(root, vault_rel, st.load(root / vault_rel), lambda: idx, only={r.note for r in reports} - {r.note for r in left})
     for note, raws in late.items():
-        r = stp.stamp(root, vault_rel, note, by="ack", verdict=st.ACK, reason=f"the code it names arrived: {', '.join(raws)}", idx=idx,
-                      git_repo=repo)
-        for line in stp.said(r):
+        bound = stp.stamp(root, vault_rel, note, by="ack", verdict=st.ACK, reason=f"the code it names arrived: {', '.join(raws)}", idx=idx,
+                          git_repo=repo)
+        for line in stp.said(bound):
             print(line)
     if late:
         print("bound and staged, because the code these notes already named is here now. Read whether they describe it as it was built: "

@@ -187,19 +187,19 @@ def install_gitguardian(repo: Path, vault_rel: str, extra: tuple[str, ...] = (),
     missing = [x for x in paths if not any(x in lines[i] for i in section)]
     if not missing:
         return p, False
-    items = lambda n: [" " * n + f"- '{x}'\n" for x in missing]
+    rows = lambda n: [" " * n + f"- '{x}'\n" for x in missing]
     key = next((i for i in section if re.match(r"\s+ignored_paths\s*:", lines[i])), None)
     if any(inline(i) for i in (top, key) if i is not None):
         w.say(f"CHECK {w.rel(p)}: its ignored_paths are written on one line, which is yours to change. Add these to them, "
               "or secret scanners will report the fingerprints: " + ", ".join(f"'{x}'" for x in missing))
         return p, False
     if top is None:
-        lines += ["secret:\n", "  ignored_paths:\n", *items(4)]
+        lines += ["secret:\n", "  ignored_paths:\n", *rows(4)]
     elif key is None:
         n = indent(section[0]) if section else 2
-        lines[top + 1:top + 1] = [" " * n + "ignored_paths:\n", *items(n + 2)]
+        lines[top + 1:top + 1] = [" " * n + "ignored_paths:\n", *rows(n + 2)]
     else:
-        lines[key + 1:key + 1] = items(next((indent(i) for i in section if i > key and lines[i].lstrip().startswith("-")), indent(key) + 2))
+        lines[key + 1:key + 1] = rows(next((indent(i) for i in section if i > key and lines[i].lstrip().startswith("-")), indent(key) + 2))
     return p, w.write(p, ("" if re.search(r"(asbuilt|livedocs):", text) else _GG_COMMENT) + "".join(lines))
 
 
@@ -334,6 +334,8 @@ def _update_block(text: str, vault_rel: str) -> tuple[str, bool]:
     """The file with its block brought up to date, and whether the block was still as `init` wrote it. What
     this project wrote below it stays as it is; in a block that was edited, only the commands get the new name."""
     m = _BLOCK_HEADING.search(text)
+    if not m:
+        return text, True
     after = re.compile(r"^#{1,2} ", re.M).search(text, m.end())
     end = after.start() if after else len(text)
     body = text[m.end():end]
@@ -374,7 +376,7 @@ def install_agents_block(repo: Path, vault_rel: str, extra: str = "", w: Writer 
             continue
         crlf = "\r\n" in text and not re.search(r"(?<!\r)\n", text)  # written back as it was
         text = text.replace("\r\n", "\n") if crlf else text
-        put = lambda t: w.write(p, t.replace("\n", "\r\n") if crlf else t)  # noqa: E731, B023
+        put = lambda t: w.write(p, t.replace("\n", "\r\n") if crlf else t)  # noqa: B023
         if _BLOCK_HEADING.search(text):
             new, ours = _update_block(text, vault_rel)
             put(new)

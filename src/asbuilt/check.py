@@ -173,7 +173,7 @@ def check(repo: str | Path, vault_rel: str, note: str, drift_json: dict | None =
                 # src/boot.ts" became false (gravity-works seq 332, two auto-acked misses in TS Run 1).
                 kind = MOVED_FROM_NAMED if _names_path(text, path) else "moved"
                 findings.append(Finding(target, path, binding.qualnames[0] if binding.qualnames else target,
-                                        kind, None, None, lines, None, "now in " + ", ".join(sorted(set(moved.values())))))
+                                        kind, None, None, lines, None, "now in " + ", ".join(sorted({d for d in moved.values() if d}))))
             else:
                 state = _worse(state, BROKEN)
                 findings.append(Finding(target, path, binding.qualnames[0] if binding.qualnames else target,
@@ -265,7 +265,7 @@ def _is_what_was_checked(content: bytes, target: str, b: st.Binding) -> bool:
 
 def _still_named(b: st.Binding, raws: list[list], text: str) -> st.Binding:
     """Without the names that an edit took out of the note: another one of the same file may still be in it."""
-    last = lambda raw: {re.split(r"[.#]", m.symbol or m.text)[-1] for m in mn.mentions(f"`{raw}`")}  # noqa: E731
+    last = lambda raw: {re.split(r"[.#]", m.symbol or m.text)[-1] for m in mn.mentions(f"`{raw}`")}
     here = {raw for raw, _line in raws if f"`{raw}`" in text}
     gone = {name for raw, _line in raws if raw not in here for name in last(raw)} - {name for raw in here for name in last(raw)}
     kept = [q for q in b.qualnames if q.rsplit(".", 1)[-1] not in gone]
@@ -277,11 +277,11 @@ def waited(repo: Path, r: Report, changed: list[str], refs: list[str]) -> list[s
     changes don't explain, because the code at one of `refs` was no longer what was checked either."""
     out = set()
     for f in r.findings:
-        b = r.stamp.bindings.get(f.target)
+        b = r.stamp.bindings.get(f.target) if r.stamp else None
         if f.path in changed:
             b = b and replace(b, members={q: h for q, h in b.members.items() if q == f.qualname} or b.members)
             then = [gitx.blob_bytes(repo, ref, f.path) for ref in refs] if b else []
-            if not any(content is not None and not _is_what_was_checked(content, f.target, b) for content in then):
+            if not any(b and content is not None and not _is_what_was_checked(content, f.target, b) for content in then):
                 continue
         out.add(f"{f.path}#{f.qualname}" if f.qualname else f.path)
     return sorted(out)
@@ -355,7 +355,7 @@ def moves(git_repo: Path, doc: str, target: str, binding: st.Binding, idx) -> di
         members = {q: h for q, h in binding.members.items() if q == name or q.startswith(name + ".")}
         out[name] = next((c.path for c in idx().by_qualname(name) if c.path != old_path and c.qualname == name
                           and has(idx().read(c.path), c.path, members)
-                          and not (before() and has(gitx.blob_at(git_repo, before(), c.path), c.path, members))), None)
+                          and not ((base := before()) and has(gitx.blob_at(git_repo, base, c.path), c.path, members))), None)
     return out
 
 

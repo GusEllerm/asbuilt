@@ -22,12 +22,12 @@ import posixpath
 import re
 import subprocess
 from collections import Counter, defaultdict
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import config, configkeys, gitx, names, ts
-from .mentions import CAPS, DOTTED, NAME, PATH, Mention, mentions
+from .mentions import CAPS, DOTTED, PATH, Mention, mentions
 
 FUNCTION, CLASS, METHOD, ATTRIBUTE, CONSTANT, FILE = "function", "class", "method", "attribute", "constant", "file"
 INTERFACE, TYPE, ENUM, NAMESPACE, KEY, COMPONENT, LOCAL = ts.INTERFACE, ts.TYPE, ts.ENUM, ts.NAMESPACE, ts.KEY, ts.COMPONENT, ts.LOCAL
@@ -354,7 +354,7 @@ def index(repo: str | Path, ref: str = "HEAD", roots: tuple[str, ...] | None = N
     return idx
 
 
-def _link_ts(idx: SymbolIndex, files: dict[str, "ts.FileSymbols"]) -> None:
+def _link_ts(idx: SymbolIndex, files: dict[str, ts.FileSymbols]) -> None:
     """Second names for TS symbols: `export { a as b }`, default exports (by `default` and by the file's
     name, which is what `import Header from './Header'` calls it), and renaming re-exports through barrels
     (`export { default as Header } from './Header'`). Same-name re-exports need nothing: a mention
@@ -367,7 +367,8 @@ def _link_ts(idx: SymbolIndex, files: dict[str, "ts.FileSymbols"]) -> None:
         if fs.default and idx.at(path, fs.default):
             idx.defaults[path] = fs.default
     for path, q in idx.defaults.items():
-        s = idx.at(path, q)
+        if not (s := idx.at(path, q)):
+            continue
         if q != "default":
             idx.add_alias("default", s)
         stem = ts.default_alias(path)
@@ -484,7 +485,7 @@ def _named_in(idx: SymbolIndex, files: list[str], name: str) -> list[Symbol]:
                      and (configkeys.member_hash(idx.read(f), name, f) or not configkeys.parses(idx.read(f), f))]
 
 
-def resolve(m: Mention, idx: SymbolIndex, hints: list[str] = (), *, known: bool = False) -> Resolution:
+def resolve(m: Mention, idx: SymbolIndex, hints: Sequence[str] = (), *, known: bool = False) -> Resolution:
     """`known`: the mention is known to mean something in these files, so a short name needs no more to go by."""
     hints = list(hints)
     if m.kind == PATH:
@@ -502,7 +503,7 @@ def resolve(m: Mention, idx: SymbolIndex, hints: list[str] = (), *, known: bool 
             return Resolution(m, RESOLVED if len(cands) == 1 else SUPERSET, tuple(cands), "path#symbol")
         # A path names the file; a TS/JS/Astro module's default export (a component, a defineConfig
         # object) is named too. Whether the whole file binds is stamp's rule (P29: small modules do).
-        cands = [c for f in files for c in ([idx.at(f, idx.defaults[f])] if f in idx.defaults else []) + [Symbol(f, "", FILE)]]
+        cands = [c for f in files for c in (idx.at(f, idx.defaults[f]) if f in idx.defaults else None, Symbol(f, "", FILE)) if c]
         rule = "path:default" if any(c.kind != FILE for c in cands) else "path"
         return Resolution(m, RESOLVED if len(files) == 1 else SUPERSET, tuple(cands), rule)
 
@@ -620,7 +621,7 @@ class _FilesView:
         return getattr(self._idx, name)
 
     def _keep(self, cands: list[Symbol]) -> list[Symbol]:
-        return [s for s in cands if s.path in self._files and (self._files[s.path] is None or s.qualname in self._files[s.path])]
+        return [s for s in cands if s.path in self._files and ((own := self._files[s.path]) is None or s.qualname in own)]
 
     def by_qualname(self, q: str) -> list[Symbol]:
         return self._keep(self._idx.by_qualname(q))
@@ -684,8 +685,8 @@ def _respelled(ms: list[Mention], before: dict[str, dict[str, set[str]]]) -> dic
     was: dict[tuple[str, str | None], dict[str, set[str]]] = {}
     for raw in before.keys() - now:
         for m in mentions(f"`{raw}`"):
-            for f, names in before[raw].items():
-                was.setdefault((m.text, m.symbol), {}).setdefault(f, set()).update(names)
+            for f, meant in before[raw].items():
+                was.setdefault((m.text, m.symbol), {}).setdefault(f, set()).update(meant)
     return {**{m.raw: was[m.text, m.symbol] for m in ms if (m.text, m.symbol) in was}, **before}
 
 
@@ -698,7 +699,7 @@ def _pointed(note_path: str, text: str, was: str, idx: SymbolIndex, ms: list[Men
     old_hints = module_hints(note_path, was)
     hints = [h for h in module_hints(note_path, text)[:-1] if h not in old_hints]
     titled = {f for h in hints for f in idx.files if _hint_matches(f, h)}
-    files = lambda m: set(idx.files_matching(m.text)) if m.kind == PATH and not m.symbol else set()  # noqa: E731
+    files = lambda m: set(idx.files_matching(m.text)) if m.kind == PATH and not m.symbol else set()
     old = {m.text for m in mentions(was)}
     if not titled and all(m.text in old or not files(m) for m in ms if m.kind == PATH):
         return {}
@@ -706,7 +707,7 @@ def _pointed(note_path: str, text: str, was: str, idx: SymbolIndex, ms: list[Men
     for line in text.split("\n"):
         block += bool(_BLOCK.match(line))
         blocks.append(block)
-    of = lambda m: blocks[min(m.line, len(blocks)) - 1]  # noqa: E731
+    of = lambda m: blocks[min(m.line, len(blocks)) - 1]
     named: dict[int, set[str]] = {}
     new: dict[int, set[str]] = {}
     for m in ms:
@@ -722,11 +723,11 @@ def _kept(r: Resolution, idx: SymbolIndex, meant: dict[str, set[str]], spelled: 
     """What the mention meant: the same names, else whatever it can mean in the same files. `load()` may have
     been a method: a function of that name that appears next to it, or anywhere else, is not what it meant."""
     here = {f: names for f, names in meant.items() if f in idx.all_files}
-    within = lambda files, known: resolve(r.mention, _FilesView(idx, files), hints, known=known)  # type: ignore[arg-type]  # noqa: E731
+    within = lambda files, known: resolve(r.mention, _FilesView(idx, files), hints, known=known)  # type: ignore[arg-type]
     # A name that only the file itself has by now (`checkout()` was the default export of checkout.ts) isn't kept so, unless
     # the file was bound (an ack keeps it whatever the settings are now), or is what the settings bind.
     filed = any("" in names for names in here.values())
-    none = lambda own, any_name: (own.status == UNRESOLVED or own.rule.startswith(MODULE)  # noqa: E731
+    none = lambda own, any_name: (own.status == UNRESOLVED or own.rule.startswith(MODULE)
                                   and not (filed and (whole or keep > 1) or whole and any_name))
     if new and here and r.mention.kind != PATH and not named & here.keys():
         own = within(dict.fromkeys(new), False)
@@ -758,7 +759,7 @@ def _settle(rs: list[Resolution], before: dict[str, dict[str, set[str]]]) -> lis
     for r in rs:
         if r.status in (SUPERSET, CONSTANT_ONLY) and len({c.path for c in r.candidates}) > 1 and not r.rule.endswith(KEPT):
             raw = r.mention.raw
-            for means in (lambda c: c.path in before.get(raw, ()), lambda c: r.mention.kind != PATH and c.path in named):
+            for means in (lambda c: c.path in before.get(raw, ()), lambda c: r.mention.kind != PATH and c.path in named):  # noqa: B023  (each is used at once)
                 own = tuple(c for c in r.candidates if means(c))
                 if len({c.path for c in own}) == 1:
                     status = r.status if r.status == CONSTANT_ONLY else RESOLVED if len({c.drift_target for c in own}) == 1 else SUPERSET

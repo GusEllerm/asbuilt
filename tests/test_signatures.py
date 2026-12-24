@@ -3,6 +3,8 @@
 import json
 import subprocess
 
+import pytest
+
 from asbuilt import cli, signatures as sg
 
 TS = '''\
@@ -39,12 +41,14 @@ def kinds(path, old, new):
     return {(c.qualname, c.kind) for c in sg.compare(path, old, new)}
 
 
+@pytest.mark.unit
 def test_ts_exported_surface():
     names = set(sg.api("src/api.ts", TS))
     assert names == {"fileCard", "listCards", "Card", "Id", "Store", "Store.version", "Store.save", "util", "main"}
     # not exported: internal, helper under its own name; not API: #hidden, private cache
 
 
+@pytest.mark.unit
 def test_ts_what_counts():
     p = "src/api.ts"
     edit = lambda a, b: TS.replace(a, b)
@@ -64,6 +68,7 @@ def test_ts_what_counts():
     assert kinds(p, TS, TS + "export const VERSION = '1'\n") == {("VERSION", "added")}
 
 
+@pytest.mark.unit
 def test_python_what_counts():
     p = "pkg/models.py"
     edit = lambda a, b: PY.replace(a, b)

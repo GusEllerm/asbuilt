@@ -94,7 +94,7 @@ _SQUASHED = re.compile(r"^commit ([0-9a-f]{40,64})$", re.M)
 
 def merging(repo: str | Path) -> list[str]:
     """The commits being merged into HEAD, while a merge (or a `merge --squash`) waits to be committed."""
-    there = lambda name: Path(repo) / run(repo, "rev-parse", "--git-path", name).strip()  # noqa: E731
+    there = lambda name: Path(repo) / run(repo, "rev-parse", "--git-path", name).strip()
     if (p := there("MERGE_HEAD")).is_file():
         return p.read_text().split()
     # A squash leaves only the message it proposes: the branch's commits, newest first.
@@ -169,11 +169,11 @@ def diff_bases(repo: str | Path, doc: str, target: str, sig: str, lock_path: str
     """
     block = lock_block(doc, target, sig)
     seen: set[str] = set()
-    for line, block in ((["--first-parent"], block), ([], block), (["--full-history"], block), ([], block.split("\n", 1)[1])):
-        for commit in run(repo, "log", *line, "--format=%H", f"-S{block}", "--", lock_path, check=False).split():
+    for line, part in ((["--first-parent"], block), ([], block), (["--full-history"], block), ([], block.split("\n", 1)[1])):
+        for commit in run(repo, "log", *line, "--format=%H", f"-S{part}", "--", lock_path, check=False).split():
             if commit in seen:
                 continue
             seen.add(commit)
             blob = blob_at(repo, commit, lock_path)
-            if blob and block in blob:
+            if blob and part in blob:
                 yield commit

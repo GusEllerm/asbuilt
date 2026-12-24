@@ -1,17 +1,81 @@
-"""A tiny git repo with a Python package and two notes, rebuilt per test session."""
+"""The repositories that tests work in, and what `unit` means."""
 
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from asbuilt import install
+from _helpers import _commit, _git, clone, template
+
 # Tests run git merge and commit themselves, and a CI runner has no name or email set up for git.
 for _who in ("AUTHOR", "COMMITTER"):
     os.environ.setdefault(f"GIT_{_who}_NAME", "t")
     os.environ.setdefault(f"GIT_{_who}_EMAIL", "t@t")
+# After a commit git tidies up in the background, and a repository that is being copied has to hold still.
+os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false")
+
+
+def pytest_collection_modifyitems(items):
+    """`pytest -m unit` for the seconds between two edits: tests that start no program. All others are `integration`."""
+    for item in items:
+        if not item.get_closest_marker("unit"):
+            item.add_marker(pytest.mark.integration)
+
+
+@pytest.fixture(autouse=True)
+def _a_unit_test_starts_no_program(request, monkeypatch):
+    if request.node.get_closest_marker("unit"):
+        def refuse(*args, **_kw):
+            raise AssertionError(f"a test marked `unit` starts no program, and this one starts {args[0]}")
+        monkeypatch.setattr(subprocess, "Popen", refuse)
+
+
+@pytest.fixture(scope="session")
+def _repo_made(tmp_path_factory) -> Path:
+    if shutil.which("drift") is None:
+        pytest.skip("drift is not installed")
+    with template(tmp_path_factory.mktemp("made") / "r", cwd=True) as r:
+        (r / "src/pkg").mkdir(parents=True)
+        (r / "docs/vault/.asbuilt").mkdir(parents=True)
+        (r / ".asbuilt").mkdir()
+        (r / ".asbuilt/config.json").write_text('{"vault": "docs/vault"}')
+        (r / "docs/vault/.asbuilt/.gitignore").write_text("cache/\n")
+        install.install_attributes(r / "docs/vault/.asbuilt", install.Writer(r))
+        (r / "src/pkg/a.py").write_text("def foo(x):\n    # c1\n    return x\n\n\n\n\n\n\n\ndef bar(y):\n    return y\n")
+        (r / "docs/vault/A.md").write_text("# A\n\nUses `foo()`.\n")
+        (r / "docs/vault/B.md").write_text("# B\n\nUses `bar()`.\n")
+        _git(r, "init", "-q", "-b", "main")
+        _commit(r)
+    return r
+
+
+@pytest.fixture
+def repo(_repo_made, tmp_path, monkeypatch) -> Path:
+    """Notes A (`foo`) and B (`bar`), stamped, committed; the gate is called, not installed as a hook."""
+    r = clone(_repo_made, (tmp_path / "r").resolve())
+    monkeypatch.chdir(r)
+    return r
+
+
+def _made(folder: Path, files: dict[str, str]) -> Path:
+    """A repository with these files, committed, and nothing stamped."""
+    with template(folder) as root:
+        for rel, content in files.items():
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content)
+        _git(root, "init", "-q", "-b", "main")
+        _git(root, "config", "user.email", "t@t")
+        _git(root, "config", "user.name", "t")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "init")
+    return root
+
 
 FILES = {
     "src/pkg/__init__.py": "",
@@ -60,20 +124,14 @@ class Qux:
 }
 
 
-@pytest.fixture  # per test: the stamp/check tests mutate the repo
-def mini_repo(tmp_path_factory) -> Path:
-    root = tmp_path_factory.mktemp("mini")
-    for rel, content in FILES.items():
-        p = root / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(content)
-    run = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True)
-    run("init", "-q", "-b", "main")
-    run("config", "user.email", "t@t")
-    run("config", "user.name", "t")
-    run("add", "-A")
-    run("commit", "-q", "-m", "init")
-    return root
+@pytest.fixture(scope="session")
+def _mini_repo_made(tmp_path_factory) -> Path:
+    return _made(tmp_path_factory.mktemp("made"), FILES)
+
+
+@pytest.fixture  # per test: the tests change it
+def mini_repo(_mini_repo_made, tmp_path_factory) -> Path:
+    return clone(_mini_repo_made, tmp_path_factory.mktemp("mini"))
 
 
 TS_FILES = {
@@ -142,17 +200,11 @@ const { title } = Astro.props;
 }
 
 
+@pytest.fixture(scope="session")
+def _ts_repo_made(tmp_path_factory) -> Path:
+    return _made(tmp_path_factory.mktemp("made"), TS_FILES)
+
+
 @pytest.fixture
-def ts_repo(tmp_path_factory) -> Path:
-    root = tmp_path_factory.mktemp("tsmini")
-    for rel, content in TS_FILES.items():
-        p = root / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(content)
-    run = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True)
-    run("init", "-q", "-b", "main")
-    run("config", "user.email", "t@t")
-    run("config", "user.name", "t")
-    run("add", "-A")
-    run("commit", "-q", "-m", "init")
-    return root
+def ts_repo(_ts_repo_made, tmp_path_factory) -> Path:
+    return clone(_ts_repo_made, tmp_path_factory.mktemp("tsmini"))

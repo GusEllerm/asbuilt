@@ -1,16 +1,12 @@
 """Step 4: the briefing (P47), the scaffold (P48) and claims that expire (P49)."""
 
 import os
-import shutil
 import subprocess
 
 import pytest
 
 from asbuilt import brief as br, check as ck, cli, install, scaffold, stamp as stp, stamps as st
-from asbuilt.hooks import pre_commit
-from test_records import V, _ack, _commit, _git, _state, _sub, _verify, repo  # noqa: F401  (a fixture)
-
-pytestmark = pytest.mark.skipif(shutil.which("drift") is None, reason="drift is not installed")
+from _helpers import BLOCK_0_2, V, _ack, _commit, _git, _state, _sub, _verify, clone, template
 
 
 def _write(r, rel, text):
@@ -62,15 +58,24 @@ LOG = """# Decision Log
 """
 
 
+@pytest.fixture(scope="module")
+def _shop_made(_repo_made, tmp_path_factory):
+    with template(tmp_path_factory.mktemp("made") / "shop", cwd=True) as r:
+        clone(_repo_made, r)
+        _write(r, "Home.md", HOME)
+        _write(r, "Decision Log.md", LOG)
+        _write(r, "Design/Carts.md", "---\nsummary: How a cart is kept.\n---\n# Carts\n\n`foo()` keeps it.\n")
+        _write(r, "Sessions/2026-12-01 Carts.md", "---\nasbuilt: snapshot\n---\n# Carts\n\nBuilt the carts. More text.\n\n## Next\n\n- Payments.\n- Tests.\n")
+        _write(r, "Sessions/2026-11-20 Start.md", "---\nasbuilt: snapshot\n---\n# Start\n\nStarted.\n")
+        _commit(r)
+    return r
+
+
 @pytest.fixture
-def shop(repo):
-    _write(repo, "Home.md", HOME)
-    _write(repo, "Decision Log.md", LOG)
-    _write(repo, "Design/Carts.md", "---\nsummary: How a cart is kept.\n---\n# Carts\n\n`foo()` keeps it.\n")
-    _write(repo, "Sessions/2026-12-01 Carts.md", "---\nasbuilt: snapshot\n---\n# Carts\n\nBuilt the carts. More text.\n\n## Next\n\n- Payments.\n- Tests.\n")
-    _write(repo, "Sessions/2026-11-20 Start.md", "---\nasbuilt: snapshot\n---\n# Start\n\nStarted.\n")
-    _commit(repo)
-    return repo
+def shop(_shop_made, tmp_path, monkeypatch):
+    r = clone(_shop_made, (tmp_path / "r").resolve())
+    monkeypatch.chdir(r)
+    return r
 
 
 def test_a_brief_says_where_things_stand(shop):
@@ -102,19 +107,29 @@ def test_a_brief_flags_a_note_whose_code_changed(shop, capsys):
 
 
 def test_a_brief_names_notes_acked_again_and_again(shop):
-    for i in range(br.MANY_ACKS):
-        assert "since anyone edited them" not in br.brief(shop, V)
-        _sub(shop, "src/pkg/a.py", "return x", "return x + 1")
-        _ack(shop, "A.md")
-        _ack(shop, "Design/Carts.md")
-        _sub(shop, "src/pkg/a.py", "# c1", "# c1!")  # and one the gate acks by itself, which doesn't count
-        _commit(shop)
-    assert "general claims with care: Design/Carts.md (5), A.md (5)" in _part(br.brief(shop, V), "Which notes to trust")
+    for times in (br.MANY_ACKS - 1, br.MANY_ACKS):
+        for note in ("A.md", "Design/Carts.md"):
+            s = st.load(shop / V).latest(note)
+            s.acks = times  # as `test_which_acks_count` gets there
+            st.put(shop / V, s)
+        told = "general claims with care: Design/Carts.md (5), A.md (5)" in _part(br.brief(shop, V), "Which notes to trust")
+        assert told == (times == br.MANY_ACKS)
     stp.compact(shop, V)
     assert st.load(shop / V).latest("A.md").acks == 5
     _write(shop, "A.md", "# A\n\nNow uses `foo()` well.\n")
     _commit(shop)
     assert st.load(shop / V).latest("A.md").acks == 0
+
+
+def test_which_acks_count(shop):
+    for times in (1, 2):
+        _sub(shop, "src/pkg/a.py", "return x", "return x + 1")
+        _ack(shop, "A.md")
+        _ack(shop, "Design/Carts.md")
+        _commit(shop)
+        _sub(shop, "src/pkg/a.py", "# c1", "# c1!")
+        _commit(shop)  # the gate acks a changed comment by itself, and nobody looked
+        assert {st.load(shop / V).latest(n).acks for n in ("A.md", "Design/Carts.md")} == {times}
 
 
 def test_acks_recorded_before_the_count_was_kept(shop):
@@ -438,6 +453,7 @@ def test_a_task_finds_its_note(repo, about, found):
     assert [l.split("`")[1] for l in read.split("\n") if l.startswith("- `")] == [f"{V}/{n}" for n in found]
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize("text, summary", [
     ('---\nsummary: ""\n---\n# T\n\nFirst one. Second.\n', "First one."), ("---\nsummary: |-\n  Kept\n  here.\ntags: [a]\n---\n", "Kept here."),
     ("---\nsummary: >\n  Folded.\n---\n", "Folded."), ("---\nsummary: It goes\n  on.\ntags: a\n---\n", "It goes on."),
@@ -525,19 +541,7 @@ def test_a_new_vault_keeps_the_front_page_that_is_there(tmp_path):
     assert "`docs/vault/Start Here.md`" in (tmp_path / "AGENTS.md").read_text() and "Selling." in br.brief(tmp_path, "docs/vault")
 
 
-BLOCK_0_2 = """## Live documentation (livedocs)
-
-Notes under `docs/vault/` are bound to the code they mention (names in backticks). A pre-commit gate blocks
-any commit that changes code a note mentions until the note is reconciled: edit the note and commit
-again (the commit stamps it), or if the note is still correct run
-`livedocs stamp <note> --ack --reason "<why>"`, `git add -A`, and commit. New and edited notes are stamped
-by the commit that contains them; nothing else to run. `livedocs affected` lists the notes your
-uncommitted changes touch; `livedocs coverage` shows which claims are anchored. In notes, name symbols
-(`getProjects()`, `Box.area`, `<ProjectCard />`): a path to a large module (over 600 lines) binds only
-its default export, and a path to a small one binds the whole file, so every change to it asks again.
-"""
-
-
+@pytest.mark.unit
 def test_an_upgrade_replaces_its_own_instructions_and_nothing_else(tmp_path):
     p = tmp_path / "AGENTS.md"
     p.write_text("# Agents\n\nMine.\n\n" + BLOCK_0_2 + "Our own rule about `docs/vault/` notes.\n\n## Decisions\n\nAlso mine.\n")
@@ -550,6 +554,7 @@ def test_an_upgrade_replaces_its_own_instructions_and_nothing_else(tmp_path):
     assert p.read_text() == text
 
 
+@pytest.mark.unit
 def test_an_upgrade_keeps_instructions_somebody_rewrote(tmp_path):
     p = tmp_path / "AGENTS.md"
     p.write_text(BLOCK_0_2.replace("blocks\nany commit", "stops\nany commit"))
@@ -559,6 +564,7 @@ def test_an_upgrade_keeps_instructions_somebody_rewrote(tmp_path):
     assert any("asbuilt brief" in l for l in w.log)
 
 
+@pytest.mark.unit
 def test_an_upgrade_says_what_is_new_where_a_project_wrote_its_own_section(tmp_path):
     p = tmp_path / "CLAUDE.md"
     p.write_text("# Mine\n\n`livedocs stamp` the notes you change.\n")

@@ -1,4 +1,8 @@
+import pytest
+
 from asbuilt import astdiff
+
+pytestmark = pytest.mark.unit
 
 SRC = '''\
 import x

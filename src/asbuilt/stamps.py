@@ -15,8 +15,9 @@ import os
 import re
 import tempfile
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field, fields, asdict, replace
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Protocol
 
@@ -26,7 +27,7 @@ from .mentions import frontmatter_end
 try:
     import fcntl
 except ImportError:  # Windows: no lock
-    fcntl = None
+    fcntl = None  # type: ignore[assignment]
 
 INITIAL, UPDATE, ACK = "initial", "update", "ack"
 FOUND = "bound as it was found: nobody checked it"  # the reason of a first stamp that no commit of the note made
@@ -91,7 +92,7 @@ class Stamp:
         return json.dumps({"v": max(d.pop("v"), 2), **d}, separators=(",", ":"))  # a v1 line gets the tags of v2
 
     @classmethod
-    def from_json(cls, line: str) -> "Stamp":
+    def from_json(cls, line: str | bytes) -> Stamp:
         d = json.loads(line)
         d.setdefault("v", 1)  # every format reads the same way
         d["bindings"] = {k: _binding_in(v) for k, v in d["bindings"].items()}
@@ -121,7 +122,7 @@ def _binding_in(v: dict) -> Binding:
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 _DEPENDS_ON = re.compile(r"^depends_on:\s*(.*)$", re.M)
@@ -225,7 +226,13 @@ class Stamps:
         stamps = sorted(map(Stamp.from_json, own), key=lambda s: s.stamped) if own else self.for_note(note)
         return vouched(stamps, text_hash, lock, f"{vault_rel}/{note}")[0]
 
-    def __iter__(self):
+    def all_standing(self, vault: Path, vault_rel: str, lock: dict[tuple[str, str], str]) -> Iterator[tuple[str, Stamp]]:
+        """Every note that has a stamp, with what it was checked as."""
+        for note in self.notes():
+            if s := self.standing(vault, vault_rel, note, lock):
+                yield note, s
+
+    def __iter__(self) -> Iterator[Stamp]:
         return (s for n in self.notes() for s in self.for_note(n))
 
 
@@ -394,7 +401,7 @@ def compact(vault: str | Path, lock: dict[tuple[str, str], str], vault_rel: str,
     return before, len(out)
 
 
-def for_note(all_stamps: "Stamps | list[Stamp]", note: str) -> list[Stamp]:
+def for_note(all_stamps: Stamps | list[Stamp], note: str) -> list[Stamp]:
     if isinstance(all_stamps, Stamps):
         return all_stamps.for_note(note)
     return [s for s in all_stamps if s.note == note]
@@ -451,8 +458,8 @@ def vouched(stamps: list[Stamp], text_hash: str, lock: dict[tuple[str, str], str
         every = [s.bindings[t] for s in having]
         first = (trusted or every)[0]
         quals = own.qualnames if own else list(dict.fromkeys(q for b in every for q in b.qualnames))
-        known = lambda q: [b.members[q] for b in trusted if q in b.members] or [b.members[q] for b in every if q in b.members]  # noqa: E731, B023
-        pick = lambda options, fits: next((x for x in options if len(set(options)) > 1 and fits(x)), options[0])  # noqa: E731
+        known = lambda q: [b.members[q] for b in trusted if q in b.members] or [b.members[q] for b in every if q in b.members]  # noqa: B023
+        pick = lambda options, fits: next((x for x in options if len(set(options)) > 1 and fits(x)), options[0])
         bindings[t] = Binding(
             sig=pick([b.sig for b in trusted] or [first.sig], lambda x: code.sig(t, x) if code else x == lock.get((doc, t))),  # noqa: B023
             deco=pick([b.deco for b in trusted] or [first.deco], lambda x: code and code.deco(t, x)),  # noqa: B023
@@ -463,8 +470,9 @@ def vouched(stamps: list[Stamp], text_hash: str, lock: dict[tuple[str, str], str
     odd = {t for t, b in bindings.items() if lock.get((doc, t)) != b.sig}
     bound = {raw for raws in mentions.values() for raw, _line in raws}
     speak = [base] if ours else order
-    left = lambda f: sorted({raw for s in speak for raw in getattr(s, f)} - bound)  # noqa: E731
-    whole = replace(base, bindings=bindings, mentions=mentions, **{f: left(f) for f in ("unresolved", "ambiguous", "dangling")})
+    left = lambda f: sorted({raw for s in speak for raw in getattr(s, f)} - bound)
+    whole = replace(base, bindings=bindings, mentions=mentions,
+                    unresolved=left("unresolved"), ambiguous=left("ambiguous"), dangling=left("dangling"))
     return (base if whole == base else whole), odd
 
 

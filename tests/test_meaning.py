@@ -2,16 +2,11 @@
 name by now must not take its place, and neither must a second definition, a move or a file that can't be read."""
 
 import json
-import shutil
 
 import pytest
 
-from asbuilt import astdiff, check as ck, cli, coverage, stamp as stp, stamps as st, symbols as sy, ts
-from asbuilt.hooks import pre_commit
-from test_records import V, _commit, _git, _sub, _verify, repo  # noqa: F401  (a fixture)
-from test_what_binds import _note, _targets
-
-pytestmark = pytest.mark.skipif(shutil.which("drift") is None, reason="drift is not installed")
+from asbuilt import astdiff, check as ck, cli, coverage, stamp as stp, stamps as st
+from _helpers import V, _commit, _git, _note, _sub, _targets, _verify
 
 
 def _write(r, path, text):
@@ -233,10 +228,6 @@ def test_a_byte_order_mark_hides_nothing(repo):
     assert _targets(repo) == {"src/pkg/c.py#marked", "web/ui/Card.tsx"}
     _sub(repo, "src/pkg/c.py", "return 1", "return 2")
     _commit(repo, blocked=True)
-
-
-def test_a_tsconfig_that_unsets_paths():
-    assert ts.path_aliases({"tsconfig.json": '{"compilerOptions": {"paths": null, "baseUrl": null}}'}.get) == []
 
 
 # --- until ---
