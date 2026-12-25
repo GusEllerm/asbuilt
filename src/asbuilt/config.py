@@ -44,11 +44,19 @@ def from_livedocs(there: Path, name: str, *, staged: bool = False) -> str | None
     """What to do about a file in the old folder, or None if there is none: `there` is the file, and `name` what to call it. `staged`:
     git's index has it. Read as if it weren't there, it would leave notes unchecked without a word. An old folder with only a cache in it
     says nothing: git doesn't track that, so it stays behind when the rest moves."""
+    new = there.parent.with_name(FOLDER) / there.name
+    if there.exists() and new.exists():
+        if there.samefile(new):  # 0.5.1 would join the two, and delete the only one there is
+            return f"{name} and the one in {FOLDER}/ are the same file, by a link. Delete the link, and keep the folder itself, as {FOLDER}/"
+        if there.name == "config.json":  # 0.5.1 joins stamps, but not settings
+            return (f"{name} is from livedocs, as asbuilt was called until 0.3, and there is one in {FOLDER}/ too. Only that one counts. Write into it "
+                    "what you still need from the old one, and delete the old one")
     if there.exists():
         return (f"{name} is from livedocs, as asbuilt was called until 0.3, and this version doesn't read it. Move it with 0.5.1, which also "
                 f"brings the stamps up to date: {bridge('init', 'compact', 'rebind')}. Then `git add -A`, and commit")
     if staged:
-        return f"{name} was moved or deleted here, but it is still staged. Stage that too: `git add -A`"
+        return (f"{name} isn't in this checkout, but git still has it. If it was moved or deleted here, stage that too: `git add -A`. If this is a sparse "
+                f"checkout, run `git sparse-checkout disable`, and then {bridge('init', 'compact', 'rebind')}")
     return None
 
 
@@ -88,10 +96,9 @@ class Config:
 def file(repo: str | Path, *, staged: bool = False) -> Path:
     """Where the settings are, there or not. Raises `ConfigError` if there are any in the old folder, also beside the new one. `staged`:
     git's index has them there."""
-    old, new = (Path(repo) / d / "config.json" for d in (OLD_FOLDER, FOLDER))
-    if why := from_livedocs(old, f"{OLD_FOLDER}/config.json", staged=staged):
-        raise ConfigError(why + (f". Or, if {FOLDER}/config.json has all that you need from it, delete it" if old.exists() and new.exists() else ""))
-    return new
+    if why := from_livedocs(Path(repo) / OLD_FOLDER / "config.json", f"{OLD_FOLDER}/config.json", staged=staged):
+        raise ConfigError(why)
+    return Path(repo) / FOLDER / "config.json"
 
 
 def load(repo: str | Path, **instead: str | None) -> Config:

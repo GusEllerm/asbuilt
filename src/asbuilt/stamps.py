@@ -34,7 +34,7 @@ except ImportError:  # Windows: only the threads of one process take turns
 INITIAL, UPDATE, ACK = "initial", "update", "ack"
 FOUND = "bound as it was found: nobody checked it"  # the reason of a first stamp that no commit of the note made
 MECHANICAL = ("ack", "pre-commit")  # who acks what can't have made a note wrong, without anybody reading it
-VERSION = 3  # of the stamp format, since 0.2.3. An older line is refused (`_checked`), and one of a later version read as far as it goes
+VERSION = 3  # of the stamp format, since 0.5. An older line is refused (`_checked`), and one of a later version read as far as it goes
 
 
 @dataclass
@@ -113,8 +113,9 @@ class Stamp:
                              "Take that line from git again, or delete it, read the note against its code and `asbuilt ack` it") from e
         if old := [q for b in s.bindings.values() for q, h in b.members.items() if h.startswith(_OLD_SCHEMES) or ":" not in h]:
             raise Unreadable(f"the stamp of {s.note} in stamps.jsonl has hashes from before asbuilt 0.5 (of {', '.join(old[:3])}), which this version "
-                             f"can't compare. 0.5.1 can: {config.bridge('rebind')}. It names the notes that it leaves, because their code changed. Edit "
-                             f"those that are wrong, and for the others: {config.bridge('ack')} <note> -m \"<why>\". Then commit")
+                             f"can't compare. 0.5.1 can: {config.bridge('compact', 'rebind')}. It names the notes that it leaves, because their code changed. "
+                             f"Edit those that are wrong, and for the others: {config.bridge('ack')} <note> -m \"<why>\". Then commit. While a file that they "
+                             "name can't be parsed, its old hashes stay: correct the file first, or run 0.5.1 with a newer Python")
         return s
 
 
@@ -131,7 +132,7 @@ _OLD_SCHEMES = ("py2:", "ast:")  # of a member: only the first definition of a n
 
 
 def _old_format(note: object) -> Unreadable:
-    return Unreadable(f"stamps.jsonl has a stamp in the format from before asbuilt 0.2.3 (of {note}), which this version doesn't read. 0.5.1 does, "
+    return Unreadable(f"stamps.jsonl has a stamp in the format from before asbuilt 0.5 (of {note}), which this version doesn't read. 0.5.1 does, "
                       f"and brings the file up to date: {config.bridge('compact', 'rebind')}. Then commit")
 
 

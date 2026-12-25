@@ -26,7 +26,7 @@ from itertools import takewhile
 from pathlib import Path
 from typing import Any
 
-from . import config, githook, stamps as st
+from . import config, githook, gitx, stamps as st
 from .githook import PRE_COMMIT  # noqa: F401  (part of this module's surface)
 from .writer import Writer
 
@@ -219,11 +219,18 @@ def install_attributes(folder: Path, w: Writer) -> None:
     w.write(p, text + ATTRIBUTES)
 
 
+def _only_in_git(repo: Path, folder: Path, name: str) -> bool:
+    """Whether git's index has a file of the old folder that isn't in the checkout, nor what took its place. Where that is there, somebody
+    has moved the folder and not staged it yet, and `init` may go on."""
+    return not (folder / config.FOLDER / name).exists() and gitx.tracked(repo, (folder / config.OLD_FOLDER / name).relative_to(repo).as_posix())
+
+
 def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] = (), w: Writer | None = None,
                    gate: str | None = None) -> Path:
     """Refuses, before anything is written, a project whose records this version can't read."""
     w = w or Writer(repo)
-    p = config.file(repo)
+    p = config.file(repo, staged=_only_in_git(repo, repo, "config.json"))
+    st.refuse_old(repo / vault_rel, staged=_only_in_git(repo, repo / vault_rel, "stamps.jsonl"))
     for _ in st.load(repo / vault_rel, as_written=True):  # each line of them
         pass
     text = w.read(p)
@@ -269,7 +276,7 @@ path to a larger one binds only its default export. When you write that somethin
 when: "no export yet, until `run_export()`". The commit that adds it then asks about that line.
 """ + _END
 
-_BLOCK_HEADING = re.compile(r"^## Live documentation \(asbuilt\)\n", re.M)
+_BLOCK_HEADING = re.compile(r"^## Live documentation \(asbuilt\)\r?\n", re.M)
 # What `init` wrote below the heading before it put its lines around the block: a hash of its words, with the vault's path filled back in,
 # and how many words. What follows them is the project's.
 _UNMARKED_BLOCKS = {"cefe5f03a20dffce": 218, "30212a159e9218dd": 232}  # 0.5.0, 0.5.1
@@ -277,7 +284,7 @@ _WRONG_ON_PYTHON = "A path to a module of up to 600 lines binds the whole file" 
 
 
 def _marker(line: str) -> re.Pattern[str]:
-    return re.compile(rf"^{re.escape(line.rstrip())}[ \t]*$", re.M)
+    return re.compile(rf"^{re.escape(line.rstrip())}[ \t\r]*$", re.M)
 
 
 def _update_block(text: str, vault_rel: str) -> str | None:
@@ -299,7 +306,7 @@ def _update_block(text: str, vault_rel: str) -> str | None:
         words = generic(body).split()[:n]
         if len(words) == n and hashlib.sha256(" ".join(words).encode(errors="surrogateescape")).hexdigest()[:16] == digest:
             upto = next(w.end() for w in re.finditer(r"\S+", body) if generic(body[:w.end()]).split() == words)
-            rest = re.sub(r"\A(?:[ \t]*\n)+", "", body[upto:])  # blank lines, and not the first line's indentation
+            rest = re.sub(r"\A(?:[ \t\r]*\n)+", "", body[upto:])  # blank lines, and not the first line's indentation
             rest = rest if rest != body[upto:] else rest.lstrip()
             # What follows is the project's, or another tool's, which may compare its own block to the letter
             # (`<!-- its marker -->` straight above its heading): its last line ends as it did.
@@ -355,7 +362,7 @@ def check_drift(repo: Path) -> str | None:
 def check_languages(repo: Path) -> str | None:
     """A warning if the repository has TypeScript/JavaScript/Astro but the parser can't load: without it
     those notes would silently bind nothing (the failure the 0.1.2 code-discovery fix was about)."""
-    from . import gitx, langs
+    from . import langs
     from .langs import typescript
     try:
         files = gitx.paths(repo, "ls-files")

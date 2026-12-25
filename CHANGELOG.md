@@ -5,6 +5,48 @@ What changed for people who use asbuilt. How to upgrade is in
 
 ## 0.6.0 (not released)
 
+**A project from before 0.5 goes through 0.5.1 first**
+
+This version reads what 0.5 writes, and nothing older. If livedocs set a project up, or if notes in it were last stamped before 0.5, bring
+it up to date once, with nothing uncommitted, and commit what changes:
+
+```bash
+uvx 'asbuilt==0.5.1' init && uvx 'asbuilt==0.5.1' compact && uvx 'asbuilt==0.5.1' rebind
+```
+
+`rebind` names the notes that it leaves as they are, because their code changed or they were edited past the gate. Edit those that are
+wrong, and for the others run `uvx 'asbuilt==0.5.1' ack <note> -m "<why>"`. Put a code file that can't be parsed right first: 0.5.1 can't
+bring the notes that name it up to date. In a sparse checkout, run `git sparse-checkout disable` before.
+
+You can't miss it by accident. Where this version finds something older, `verify`, the gate, `init` and every command that reads the
+records stop, name it, and say which command helps. That goes for:
+
+- `.livedocs/config.json`, and stamps in the vault's `.livedocs/`, also when a branch from before the move brings them back in a merge. An
+  old folder with only a cache in it is no reason to stop.
+- Stamps in a format, or with hashes, from before 0.5, whichever note they are about.
+- `"file_anchors"` in `config.json`. Write `"path_anchors": "file"` in its place, or delete it if it is `false`.
+- `LIVEDOCS_VAULT` in the environment, if it names another vault than the settings do.
+
+Gone without such a word: the command `livedocs`, the hook `livedocs-gate` for the pre-commit framework (it is `asbuilt-gate`),
+`LIVEDOCS_DRIFT` and `git config livedocs.drift`. A git hook of your own that still runs `livedocs` doesn't count as the gate any more,
+and `init` says so. What stays for good: `livedocs: snapshot` in a note, and `.livedocs/` as a folder that holds no notes.
+
+**The section in `AGENTS.md`**
+
+- What `init` writes there now stands between `<!-- >>> asbuilt >>> -->` and `<!-- <<< asbuilt <<< -->`. A later `init` replaces what is
+  between the two lines, and nothing else. **Write your own rules above or below them.**
+- A section from 0.5 that nobody changed gets the lines from `init`, and what follows it stays as it is. One that was edited, or is older,
+  is left alone, and `init` says what is new.
+- What `new-vault` says about the layout of a vault stands below the lines, so that `init` doesn't take it away.
+
+**Damaged records**
+
+- A stamp that was cut off or damaged, and a note that isn't UTF-8, are named, with what to do. `verify` ends with 2, a commit is
+  blocked, and `brief` says that nothing was checked and prints the rest. `verify` and `brief` ended in a traceback, and `verify` with 1,
+  which says that a note needs somebody.
+
+**Settings and files**
+
 - A `tsconfig.json` that holds a list, or that is nested too deeply to read, no longer stops every command with a traceback.
 - A setting in `.asbuilt/config.json` with a value it can't have stops every command, and the message names it. Until now some
   were misread without a word: `"ignore_paths": "*.md"`, a string where a list belongs, was read letter by letter, and its
@@ -141,6 +183,8 @@ What was only there for the experiments behind the design:
   it does nothing.
 - The log that the gate kept in `<vault>/.asbuilt/cache/precommit.jsonl`. You can delete that file, and `bypass.jsonl` beside it.
 - `asbuilt install-hooks`, an old name for `asbuilt init`.
+
+And everything that read what livedocs wrote: see the beginning.
 
 For scripts that read `check --json`: the key `refined` is gone. It was always empty.
 

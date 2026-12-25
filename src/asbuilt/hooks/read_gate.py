@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from . import UNKNOWN_CONTEXT, deadline, emit, in_vault, read_input, repo_root, vault_rel_for
+from . import deadline, emit, in_vault, read_input, repo_root, unknown, vault_rel_for
 
 EVENT = "PostToolUse"
 
@@ -33,7 +33,7 @@ def _main() -> int:
         emit(EVENT, render.render(rep))
         return 0
     except Exception as e:  # fail closed
-        emit(EVENT, UNKNOWN_CONTEXT.format(why=f"{type(e).__name__}: {e}"[:200]))
+        emit(EVENT, unknown(e))
         return 0
 
 

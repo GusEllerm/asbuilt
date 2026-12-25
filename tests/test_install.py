@@ -291,6 +291,8 @@ def test_init_keeps_the_claude_hooks_a_project_chose(tmp_path):
     ('uv run asbuilt hook pre-commit || exit $?\n', True),
     ('A=$(command -v asbuilt)\nexec "$A" hook pre-commit\n', True),
     ('exec "${ASBUILT:-asbuilt}" hook pre-commit\n', True),
+    ('A="$HOME/work/asbuilt/.venv/bin/asbuilt"  # ours\n"$A" hook pre-commit\n', True),
+    ('"$HOME/.local/bin/asbuilt" hook pre-commit || exit $?\n', True),
     ('# after asbuilt\nB=$(command -v baesian)\n"$B" hook pre-commit\n', False),
     ('echo "asbuilt is next door"\nB=other\n"$B" hook pre-commit\n', False),
     ('# asbuilt hook pre-commit\nmake lint\n', False),
@@ -352,6 +354,14 @@ def test_lines_at_the_very_end_or_with_spaces_after_them_count(tmp_path):
     for was in (START + "x\n" + END.strip(), START.replace("\n", "  \n") + "x\n" + END.replace("\n", "\t\n")):
         text, log = _agents(tmp_path, "# Rules\n\n" + was)
         assert text.rstrip("\n") == ("# Rules\n" + NOW).rstrip("\n") and log == ["update AGENTS.md"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("block", [NOW.lstrip("\n").replace("Before you start", "First"), BLOCK_0_5_1, BLOCK_0_5_0])
+def test_a_file_with_both_kinds_of_line_ends_gets_the_block_too(tmp_path, block):
+    text, log = _agents(tmp_path, "# Rules\n\n" + block.replace("\n", "\r\n") + "\r\n    Mine.\r\n")
+    assert text.replace("\r\n", "\n") == "# Rules\n" + NOW + "\n    Mine.\n" and log == ["update AGENTS.md"]
+    assert _agents(tmp_path, text) == (text, [])
 
 
 @pytest.mark.unit

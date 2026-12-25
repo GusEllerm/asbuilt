@@ -98,7 +98,7 @@ def main() -> int:
 def _gate(repo: Path, vault_rel: str, cfg: Config) -> int:
     from .. import gitx, stamps as st
     from ..workspace import RecordStore, Workspace
-    st.refuse_old(repo / vault_rel, staged=bool(gitx.paths(repo, "ls-files", "--", f"{vault_rel}/{config.OLD_FOLDER}/stamps.jsonl")))
+    st.refuse_old(repo / vault_rel, staged=gitx.tracked(repo, f"{vault_rel}/{config.OLD_FOLDER}/stamps.jsonl"))
     changed = gitx.changed_files(repo, cached=True)
     if not changed:
         return 0  # the commit has what the last one had

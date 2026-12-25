@@ -58,7 +58,7 @@ class Workspace:
 
 def staged_config(repo: Path) -> Config:
     """The settings that a commit of what is staged would have, before there is a copy of it to read them from."""
-    config.file(repo, staged=bool(gitx.paths(repo, "ls-files", "--", f"{config.OLD_FOLDER}/config.json")))
+    config.file(repo, staged=gitx.tracked(repo, f"{config.OLD_FOLDER}/config.json"))
     rel = f"{config.FOLDER}/config.json"
     text = gitx.blob_bytes(repo, "", rel, checked_out=True)
     return config.load(repo) if text is None else config.read(config.parse(text, rel))

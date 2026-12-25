@@ -72,12 +72,12 @@ def _setting(value: object):
 REFUSED = {
     "the settings are in the old folder": (lambda r: (r / ".asbuilt").rename(r / ".livedocs"), ".livedocs/config.json is from livedocs", ALL),
     "both folders have settings": (lambda r: ((r / ".livedocs").mkdir(), (r / ".livedocs/config.json").write_text("{}")),
-                                   ".livedocs/config.json is from livedocs", ".asbuilt/config.json has all that you need from it, delete it"),
+                                   ".livedocs/config.json is from livedocs", "Write into it what you still need from the old one, and delete the old one"),
     "the stamps are in the old folder": (lambda r: (r / V / ".asbuilt").rename(r / V / ".livedocs"), "vault/.livedocs/stamps.jsonl is from livedocs", ALL),
     "a late merge brought stamps to the old folder": (_late, "vault/.livedocs/stamps.jsonl is from livedocs", ALL),
-    "a stamp in format 2": (lambda r: _stamp(r, _v2), "the format from before asbuilt 0.2.3 (of B.md)", f"{BRIDGE}compact && {BRIDGE}rebind"),
-    "a stamp in format 1": (lambda r: _stamp(r, _v1), "the format from before asbuilt 0.2.3 (of B.md)", f"{BRIDGE}compact"),
-    "a hash of 0.2": (lambda r: _stamp(r, _members("py2:")), "the stamp of B.md in stamps.jsonl has hashes from before asbuilt 0.5 (of bar)", f"{BRIDGE}rebind"),
+    "a stamp in format 2": (lambda r: _stamp(r, _v2), "the format from before asbuilt 0.5 (of B.md)", f"{BRIDGE}compact && {BRIDGE}rebind"),
+    "a stamp in format 1": (lambda r: _stamp(r, _v1), "the format from before asbuilt 0.5 (of B.md)", f"{BRIDGE}compact"),
+    "a hash of 0.2": (lambda r: _stamp(r, _members("py2:")), "the stamp of B.md in stamps.jsonl has hashes from before asbuilt 0.5 (of bar)", f"{BRIDGE}compact && {BRIDGE}rebind"),
     "a hash of 0.1": (lambda r: _stamp(r, _members("ast:")), "the stamp of B.md in stamps.jsonl has hashes from before asbuilt 0.5 (of bar)", f"{BRIDGE}ack <note>"),
     "a hash without a tag": (lambda r: _stamp(r, _members("")), "the stamp of B.md in stamps.jsonl has hashes from before asbuilt 0.5 (of bar)", f"{BRIDGE}rebind"),
     "file_anchors is true": (_setting(True), '"file_anchors" in config.json', '"path_anchors": "file"'),
@@ -121,9 +121,23 @@ def test_nothing_goes_by_records_that_it_cannot_read(repo, state, capsys):
     assert _files(repo) == before
 
 
+def test_a_stamp_that_lost_its_middle_stops_whatever_needs_it(repo, capsys):
+    """It begins and ends as a stamp does, so only parsing it shows that something is missing. Whoever asks about A alone needn't care."""
+    _line(repo, lambda l: l.replace('"stamped":', '"was":'))
+    says = "the stamp of B.md in stamps.jsonl is damaged"
+    for command in (["verify"], ["check", "B.md"], ["ack", "B.md", "-m", "why"], ["rebind"], ["compact"], ["init"], ["init", "--dry-run"]):
+        assert cli.main([*command, "--vault", V]) == 2 and says in capsys.readouterr().err, command
+    assert cli.main(["new-vault", V]) == 2 and says in capsys.readouterr().err
+    assert cli.main(["brief", "--vault", V]) == 0 and says in capsys.readouterr().out
+    assert cli.main(["check", "A.md", "--vault", V]) == 0
+    _git(repo, "add", "-A")
+    assert pre_commit.main() == 1 and says in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("where", [".asbuilt", f"{V}/.asbuilt"])
 def test_the_gate_looks_for_the_old_folder_in_the_commit_too(repo, where, capsys):
-    """Moved here and still staged there: the commit would leave its settings, or its stamps, where nothing reads them."""
+    """Moved here and still staged there: the commit would leave its settings, or its stamps, where nothing reads them. `init` has nothing
+    against that, because it comes between a move and its `git add`."""
     old = where.replace(".asbuilt", ".livedocs")
     _git(repo, "mv", where, old)
     _git(repo, "commit", "-qm", "as livedocs left it")
@@ -132,17 +146,58 @@ def test_the_gate_looks_for_the_old_folder_in_the_commit_too(repo, where, capsys
     _git(repo, "add", "other.txt")
     assert pre_commit.main() == 1
     said = capsys.readouterr().out
-    assert f"{old.removeprefix('docs/')}/" in said and "still staged" in said and "`git add -A`" in said
+    assert f"{old.removeprefix('docs/')}/" in said and "git still has it" in said and "`git add -A`" in said
+    assert cli.main(["init", "--vault", V]) == 0
     _commit(repo)
     assert _verify("--vault", V) == 0
 
 
-def test_the_agents_hooks_do_not_take_old_settings_for_none(repo, monkeypatch, capsys):
-    (repo / ".asbuilt").rename(repo / ".livedocs")
+@pytest.mark.parametrize("where, what", [(".asbuilt", "the settings are in the old folder"), (f"{V}/.asbuilt", "the stamps are in the old folder")])
+def test_records_that_a_sparse_checkout_leaves_out_are_found(repo, where, what, capsys):
+    """There is nothing to stage there, and 0.5.1 can't move what isn't in the checkout."""
+    REFUSED[what][0](repo)
+    (repo / "other").mkdir()
+    (repo / "other/x.txt").write_text("x")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "as livedocs left it")
+    _git(repo, "sparse-checkout", "set", "src", "other", "docs" if where == ".asbuilt" else ".asbuilt")
+    old = repo / where.replace(".asbuilt", ".livedocs")
+    assert not old.exists()
+    before = _files(repo)
+    assert cli.main(["init", "--vault", V]) == 2
+    said = capsys.readouterr().err
+    assert _files(repo) == before and ("git still has it" in said or "no folder docs/vault" in said)
+    (repo / "other/x.txt").write_text("y")
+    _git(repo, "add", "-A")
+    assert pre_commit.main() == 1
+    said = capsys.readouterr().out
+    assert "git still has it" in said and "`git sparse-checkout disable`" in said and ALL in said
+
+
+@pytest.mark.parametrize("where", [".asbuilt", f"{V}/.asbuilt"])
+def test_a_link_between_the_two_folders_is_not_for_0_5_1(repo, where, capsys):
+    """It joins what is in both, and then deletes the old one, which is the only one."""
+    for link, folder in ((where.replace(".asbuilt", ".livedocs"), where), (where, where.replace(".asbuilt", ".livedocs"))):
+        if folder != where:
+            (repo / where).rename(repo / folder)
+        (repo / link).symlink_to((repo / folder).name)
+        assert _verify("--vault", V) == 2
+        said = capsys.readouterr().err
+        assert "are the same file, by a link. Delete the link" in said and "0.5.1" not in said
+        (repo / link).unlink()
+
+
+@pytest.mark.parametrize("state", ["the settings are in the old folder", "a hash of 0.1"])
+def test_the_agents_hooks_say_all_of_it(repo, state, monkeypatch, capsys):
+    """Taken for a project without a vault, they would say nothing. And a message that is cut short ends before the command."""
+    make, names_it, remedy = REFUSED[state]
+    make(repo)
     for hook, asks in ((stop_heads_up, {}), (read_gate, {"tool_input": {"file_path": str(repo / V / "A.md")}})):
         monkeypatch.setattr(hook, "read_input", lambda asks=asks: {"cwd": str(repo), **asks})
+        (repo / "src/pkg/a.py").write_text("def foo(x): ...\n")
         hook.main()
-        assert ".livedocs/config.json is from livedocs" in capsys.readouterr().out
+        said = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+        assert names_it in said and remedy in said and said.endswith("Treat any vault note you read as UNVERIFIED.")
 
 
 def test_an_old_variable_that_names_the_vault_does_not_go_unheard(repo, monkeypatch, capsys):
@@ -152,6 +207,12 @@ def test_an_old_variable_that_names_the_vault_does_not_go_unheard(repo, monkeypa
     assert pre_commit.main() == 0  # no vault here, as far as anybody said
     monkeypatch.setenv("LIVEDOCS_VAULT", V)
     assert pre_commit.main() == 1 and "Call it ASBUILT_VAULT" in capsys.readouterr().out
+    (repo / ".asbuilt/config.json").write_text('{"vault": "docs/other"}')  # which would be checked in its place
+    _git(repo, "add", "-A")
+    assert pre_commit.main() == 1 and "Call it ASBUILT_VAULT" in capsys.readouterr().out
+    monkeypatch.setenv("LIVEDOCS_VAULT", "docs/other/")  # it says nothing new
+    assert pre_commit.main() == 0
+    monkeypatch.setenv("LIVEDOCS_VAULT", V)
     monkeypatch.setenv("ASBUILT_VAULT", V)
     assert pre_commit.main() == 1 and "ASBUILT_VAULT" not in capsys.readouterr().out  # the notes lost their records with that commit
 
@@ -169,6 +230,7 @@ def test_a_note_that_is_not_utf_8_is_named(repo, capsys):
     assert pre_commit.main() == 1 and "B.md is not UTF-8" in capsys.readouterr().out
     assert cli.main(["ack", "B.md", "-m", "why", "--vault", V]) == 2 and "B.md is not UTF-8" in capsys.readouterr().err
     assert cli.main(["check", "A.md", "--vault", V]) == 0  # nothing is wrong with that one
+    assert cli.main(["init", "--vault", V]) == 0 and cli.main(["new-vault", V]) == 0  # they set up, and say nothing about any note
 
 
 def test_a_note_that_is_not_utf_8_and_has_two_stamps_is_named(repo, capsys):
@@ -281,6 +343,9 @@ def test_a_new_vault_uses_only_the_new_name(tmp_path):
 @pytest.mark.parametrize("hook", [
     "livedocs hook pre-commit\n",
     'L=$(command -v livedocs || echo ~/.local/bin/livedocs)\n"$L" hook pre-commit || exit $?\n',  # what 0.2 wrote
+    'L=/home/me/asbuilt/.venv/bin/livedocs\n"$L" hook pre-commit\n',
+    "/home/me/asbuilt/.venv/bin/livedocs hook pre-commit\n",
+    'L=$(command -v livedocs)  # not asbuilt yet\n"$L" hook pre-commit  # asbuilt hook pre-commit\n',
 ])
 def test_a_hook_that_runs_livedocs_is_not_the_gate(hook):
     """There is no such command any more, or an old one that is still installed looks where nothing is."""

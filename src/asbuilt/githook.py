@@ -49,9 +49,10 @@ FIRST = "before any other command"  # a hook often ends in `exec` or `exit`, and
 def runs_gate(text: str, tool: str = "asbuilt") -> bool:
     """Whether a hook calls the gate: by name, or through a variable it set to asbuilt's launcher. One that
     only mentions asbuilt, or runs another tool's `hook pre-commit`, doesn't."""
-    code = "\n".join(l for l in text.split("\n") if not l.lstrip().startswith("#"))
-    calls = re.finditer(rf"""(?:(?<![\w.])(?<!\w-){tool}|\$\{{?(\w+))[}}"']* +hook +pre-commit""", code)
-    return any(m[1] is None or re.search(rf"\b{m[1]}=[^\n]*{tool}", code) for m in calls)
+    code = re.sub(r"(?m)(?:^|(?<=\s))#.*", "", text)
+    command = rf"(?<![\w.])(?<!\w-){tool}(?![\w/-])"  # the end of a path to it, and not a folder in one
+    calls = re.finditer(rf"""(?:{command}|\$\{{?(\w+))[}}"']* +hook +pre-commit""", code)
+    return any(m[1] is None or re.search(rf"\b{m[1]}=[^\n]*{command}", code) for m in calls)
 
 
 def hook_text(text: str | None) -> tuple[str | None, str]:

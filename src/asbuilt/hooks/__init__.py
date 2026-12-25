@@ -38,6 +38,11 @@ def _answer(event: str, context: str) -> str:
     return json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}})
 
 
+def unknown(e: Exception) -> str:
+    """What an agent is told when the check could not run: all of the message, because the commands that put it right are at its end."""
+    return UNKNOWN_CONTEXT.format(why=f"{type(e).__name__}: {e}"[:1000])
+
+
 def emit(event: str, context: str) -> None:
     print(_answer(event, context))
 
@@ -80,9 +85,11 @@ def vault_rel_for(repo: Path, cfg: Config | None = None) -> str | None:
     """The vault path, from ASBUILT_VAULT or the repository's config.json (`cfg`: from these settings)."""
     from .. import config
     vault = os.environ.get("ASBUILT_VAULT") or (cfg or config.load(repo)).vault
-    if not vault and os.environ.get("LIVEDOCS_VAULT"):  # without a vault there is nothing to check, and this one was meant to be checked
+    here = config.vault_path(repo, vault) if vault else None
+    old = os.environ.get("LIVEDOCS_VAULT")
+    if old and not os.environ.get("ASBUILT_VAULT") and config.vault_path(repo, old) != here:  # it was meant to be checked, and wouldn't be
         raise config.ConfigError("LIVEDOCS_VAULT is no longer read. Call it ASBUILT_VAULT")
-    return config.vault_path(repo, vault) if vault else None
+    return here
 
 
 def in_vault(path: str, repo: Path, vault_rel: str) -> str | None:
