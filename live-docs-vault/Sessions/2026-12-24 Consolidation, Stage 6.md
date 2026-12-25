@@ -15,7 +15,7 @@ Follows [[2026-12-24 Consolidation, Stage 5]].
 
 ## Goal
 
-The user passed on the architect's brief for stage 6 (D42): move the Markdown and the conventions of a vault out of `brief.py` into a module that knows no git, records or code; let the five settings under `memory` count (D8 of the blueprint); have `brief` go by `audit_vault`. On a branch of its own, `consolidation/stage-6-memory-vault`, up to a pull request that waits for review. No new version.
+The user passed on the architect's brief for stage 6 (D42): move the Markdown and the conventions of a vault out of `brief.py` into a module that knows no git, records or code; let the five settings under `memory` count (D8 of the blueprint); have `brief` go by `audit_vault`. On a branch of its own, `consolidation/stage-6-memory-vault`, up to a pull request that waits for review. No new version. It was merged the same day, after a review (D44).
 
 ## What was done
 
@@ -76,7 +76,7 @@ What `new-vault` can't stop: somebody who changes `memory` later by hand can sti
 
 ## Open threads / next steps
 
-- **The pull request waits for the architect's last look** at the fixes above. Nothing after it is started. Gate C of the blueprint comes before stage 7: `brief` without settings as before, the settings working in `brief` and `new-vault`, and `brief` ending with 0 where the records are missing or in conflict. All three have tests.
+- **Stage 7 waits for the architect's brief.** Nothing of it is started. Gate C of the blueprint, which comes before it, is passed: `brief` without settings as before, the settings working in `brief` and `new-vault`, and `brief` ending with 0 where the records are missing or in conflict. All three have tests.
 - **For stage 7:** a line of the stamps that is cut off in the middle, and a note that isn't UTF-8, both end `verify` and `brief` in a traceback, with exit code 1. No commit passes by it, but nobody is told what to do. `main` did the same. `Stamp.from_json` is the place to raise `Unreadable`.
 - **For stage 7:** `scaffold._memory` finds `.livedocs/` through `names.folder`, like everything else that has to go.
 - A file name that a Mac keeps in decomposed Unicode counts as not bound in `brief`. It did before too.
