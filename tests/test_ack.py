@@ -46,7 +46,8 @@ def test_one_command_after_a_blocked_commit(repo, capsys):
     assert pre_commit.main() == 0  # nothing left to `git add`
     _git(repo, "commit", "-qm", "x")
     assert _verify() == 0 and not gitx.changed_files(repo)
-    assert cli.main(["ack", "A.md", "-m", "again"]) == 0 and "nothing to ack" in capsys.readouterr().out
+    assert cli.main(["ack", "A.md", "docs/vault/A.md", "-m", "again"]) == 0  # one note
+    assert capsys.readouterr().out.endswith("\nnothing to ack, the last stamp covers this code: A.md\n")
     assert not _staged(repo)
 
 

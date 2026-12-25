@@ -539,17 +539,26 @@ def forget(vault: str | Path, note: str) -> None:
             _write(p, kept)
 
 
+def of_two_names(stamps: list[Stamp]) -> list[Stamp]:
+    """What counts of the stamps that one note got under two names. One that only says how the note was found was made because its other name
+    wasn't looked up. Beside a stamp that somebody made of the same text it would answer for a change that nobody has read about."""
+    read = {s.note_hash for s in stamps if s.reason != FOUND}
+    return [s for s in stamps if s.reason != FOUND or s.note_hash not in read]
+
+
 def rename(vault: str | Path, old: str, new: str) -> None:
     """Move a note's stamps to its new name: all of them, because after a merge it takes several to say what it
-    was checked as."""
+    was checked as. If the new name has some too, those that count of both (`of_two_names`), each once."""
     p = stamps_path(vault)
     with writing(vault):
         lines = _lines(vault)
-        moved = [replace(Stamp.from_json(l), note=new).to_json().encode() for l in lines if _note_of(l) == old]
+        moved = [replace(Stamp.from_json(l), note=new) for l in lines if _note_of(l) == old]
         if moved:
-            kept = [l for l in lines if _note_of(l) != old]
+            there = [Stamp.from_json(l) for l in lines if _note_of(l) == new]
+            count = of_two_names([*there, *moved]) if there else moved
+            kept = [l for l in lines if (n := _note_of(l)) != old and (n != new or Stamp.from_json(l) in count)]
             at = next((i for i, l in enumerate(kept) if _note_of(l) > new), len(kept))
-            _write(p, kept[:at] + moved + kept[at:])
+            _write(p, kept[:at] + [s.to_json().encode() for s in count if s in moved and s not in there] + kept[at:])
 
 
 def compact(vault: str | Path, lock: Mapping[tuple[str, str], str], vault_rel: str, code: Code | None = None) -> tuple[int, int]:

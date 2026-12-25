@@ -18,13 +18,14 @@ import re
 import shlex
 import subprocess
 import threading
-from collections.abc import Callable
+import unicodedata
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import Future
 from pathlib import Path
 
 from . import audit as au, checker as ck, drift_io, gitx, staged, stamps as st, vault as vt
 from .checker import ReportDisposition as Is
-from .config import MemoryConfig
+from .config import MemoryConfig, dated_by
 from .vault import Ages, Item, Note, cut, day_of, plain
 from .workspace import RecordStore, Workspace
 
@@ -88,6 +89,7 @@ class Brief:
         self.notes, self.home = self.vault.notes, self.vault.home
         self.status_day = ""  # when the status was written, once known
         self.changed: dict[str, str] = {}  # notes whose code changed, with the state that the check gives them
+        self.bindings: list[tuple[str, str]] = []  # (note, code) for each, once the audit has read them (`bind`)
         self.out: list[str] = []
 
     def git(self, *args: str) -> list[str]:
@@ -101,14 +103,19 @@ class Brief:
     def shallow(self) -> bool:
         return self.git("rev-parse", "--is-shallow-repository") == ["true"]
 
-    @functools.cached_property
-    def bindings(self) -> list[tuple[str, str]]:
-        """(note, code) for each binding; none while `drift.lock` can't be read, which `trust` says."""
+    def bind(self, lock: Iterable[tuple[str, str]]) -> None:
+        """Take the bindings of this vault's notes, (note, code), out of drift.lock."""
         prefix = f"{self.vault_rel}/"
-        try:
-            return [(doc.removeprefix(prefix), target) for doc, target in drift_io.lock(self.repo) if doc.startswith(prefix)]
-        except drift_io.DriftError:
-            return []
+        self.bindings = [(self.named(doc.removeprefix(prefix)), target) for doc, target in lock if doc.startswith(prefix)]
+
+    @functools.cached_property
+    def _spelled(self) -> dict[str, str]:
+        return {vt.path(rel): rel for rel in self.notes}
+
+    def named(self, note: str) -> str:
+        """What the vault calls a note that git or a record names. A Mac can have `é` as two characters on the disk where they have
+        it as one, and such a note was taken for one that nothing checks."""
+        return note if note in self.notes else self._spelled.get(vt.path(note), note)
 
     def path(self, note: Note | str) -> str:
         return f"{self.vault_rel}/{note.rel if isinstance(note, Note) else note}"
@@ -136,7 +143,19 @@ class Brief:
             if (ahead := "".join(self.git("rev-list", "--count", f"{base}..HEAD"))) != "0":
                 lines.append(f"- This branch is {_n(ahead, 'commit')} ahead of `{base}`.")
         lines += [f"- config.json says that `{key}` is `{path}`, and the vault has no note there." for key, path in self.vault.missing.items()]
+        lines += [f"- `snapshot_globs` in config.json has `{glob}`, which makes {what}, `{rel}`, a dated record, so nothing checks what it says."
+                  for what, rel, glob in self.unwatched()]
         self.say("This checkout", lines + self.elsewhere())
+
+    def unwatched(self) -> list[tuple[str, str, str]]:
+        """The home note and the decision log, if a pattern for other notes leaves them unchecked: `new-vault` refuses such places, and
+        nothing did after an edit of config.json. A home note counts if it is one by the settings or by its name, and not if it is only
+        the first with a status. A decision log is often a dated record because somebody wants that, so it counts only where `memory`
+        names it, and what a note says of itself never does."""
+        home = self.home if self.home and vt.is_home(self.home.rel, self.vault.memory) else None
+        log = self.vault.decision_log if self.vault.memory.decision_log else None
+        return [(what, n.rel, glob) for what, n in (("the home note", home), ("the decision log", log))
+                if n and (glob := dated_by(n.rel, self.ws.config))]
 
     def elsewhere(self) -> list[str]:
         """The branches with recent work that isn't here."""
@@ -211,14 +230,14 @@ class Brief:
 
     def session(self) -> None:
         prefix = f"{self.vault_rel}/"
-        added = {p.removeprefix(prefix): self.now for p in gitx.paths(self.repo, "ls-files", "--others", "--exclude-standard", "--", self.vault_rel)}
-        added |= {p.removeprefix(prefix): self.now for p, how in gitx.staged_status(self.repo).items() if how == "A"}
+        added = {self.named(p.removeprefix(prefix)): self.now for p in gitx.paths(self.repo, "ls-files", "--others", "--exclude-standard", "--", self.vault_rel)}
+        added |= {self.named(p.removeprefix(prefix)): self.now for p, how in gitx.staged_status(self.repo).items() if how == "A"}
         when = 0.0
         for l in self.git(*self.log("--diff-filter=A", "--no-renames", "--name-only", "--format=@%at", "--", self.vault_rel)):
             if l.startswith("@"):
                 when = float(l[1:])
             else:
-                added.setdefault(l.removeprefix(prefix), when)
+                added.setdefault(self.named(l.removeprefix(prefix)), when)
         day = {n.rel: d[0] if d else day_of(added[n.rel]) for n in self.vault.session_logs if (d := vt.DATE.search(Path(n.rel).name)) or n.rel in added}
         if not day:
             return
@@ -238,25 +257,33 @@ class Brief:
         out += [f"- {w.title}: {w.total}." + (f" Latest: {w.latest[0]} — {cut(w.latest[1], 200)}" if w.latest else "") for w in waiting[:2]]
         self.say(f"Newest decisions, from {self.path(log)}" + (f" (~{log.tokens:,} tokens: search it, don't read it through)" if log.tokens > 8000 else ""), out)
 
-    def audit(self, ws: Workspace) -> au.VaultAudit | str:
-        """What the check says of the vault, or why it couldn't run. It runs beside the rest, so it has a store of its own."""
+    def audit(self, ws: Workspace) -> tuple[au.VaultAudit | str, Mapping[tuple[str, str], str]]:
+        """What the check says of the vault, or why it couldn't run; and drift.lock as the check has read it, empty if it can't be read.
+        It runs beside the rest, so it has a store of its own."""
+        records = RecordStore(ws)
         try:
-            audit = au.audit_vault(RecordStore(ws), include_unchecked=True, include_ack_counts=True)
+            lock = records.lock
+        except drift_io.DriftError as e:
+            return str(e), {}
+        try:
+            audit = au.audit_vault(records, include_unchecked=True, include_ack_counts=True)
+            return audit.failed or audit, lock
         except (au.CannotVerify, drift_io.DriftError, st.Unreadable) as e:
-            return str(e)
-        return audit.failed or audit
+            return str(e), lock
 
     def trust(self, audit: au.VaultAudit | str) -> None:
         if isinstance(audit, str):
             self.say("Which notes to trust", [f"- Not checked: {audit}. Treat what notes say about code as unverified."])
             return
         bad = audit.actionable
-        self.changed = {r.note: r.state for r in bad}
+        self.changed = {self.named(r.note): r.state for r in bad}
+        said = {self.named(note): kind for note, kind in audit.dispositions.items()}
         # Each note has one of these, and each of these is said, or a note that nothing checks would look like one that is checked.
-        kinds = {n.rel: Is.SNAPSHOT if self._dated(n) else audit.dispositions.get(n.rel, Is.UNBOUND) for n in self.notes.values()}
+        kinds = {n.rel: Is.SNAPSHOT if self._dated(n) else said.get(n.rel, Is.UNBOUND) for n in self.notes.values()}
         # A harmless change to the code of a note that was bound as found doesn't mean that anybody has read the note.
-        kinds |= {r.note: Is.FOUND_UNCHECKED for r in audit.benign if kinds.get(r.note) is Is.BENIGN and r.stamp and r.stamp.reason == st.FOUND}
-        was_dated = {r.note for r in audit.reports if ck.WAS_DATED in r.reasons}
+        kinds |= {n: Is.FOUND_UNCHECKED for r in audit.benign
+                  if kinds.get(n := self.named(r.note)) is Is.BENIGN and r.stamp and r.stamp.reason == st.FOUND}
+        was_dated = {self.named(r.note) for r in audit.reports if ck.WAS_DATED in r.reasons}
 
         def those(*wanted: Is) -> list[str]:
             return [rel for rel, kind in kinds.items() if kind in wanted]
@@ -286,7 +313,8 @@ class Brief:
             lines.append(f"- N{unparsed[1:]}")
         if unsaid:
             lines.append(f"- {_n(len(unsaid), 'note')} of which the check can't say anything (`asbuilt verify` says why): {cut(', '.join(unsaid), 200)}")
-        often = sorted(((times, note) for note, times in audit.ack_counts.items() if times >= MANY_ACKS and note in self.notes), reverse=True)
+        often = sorted(((times, n) for note, times in audit.ack_counts.items() if times >= MANY_ACKS and (n := self.named(note)) in self.notes),
+                       reverse=True)
         if often:
             lines.append(f"- Acked {MANY_ACKS} times or more since anyone edited them, so read their general claims with care: "
                          + ", ".join(f"{note} ({times})" for times, note in often[:6]))
@@ -341,10 +369,11 @@ class Brief:
     def matching(self, limit: int = 6) -> list[Note]:
         """Notes about the task: bound to a path it names, or using its words in the title, summary or headings."""
         score = vt.scores(" ".join(self.about), self.notes.values())
-        for a in self.about:
-            path = a.removeprefix(f"{self.repo.resolve()}/").removeprefix("./").rstrip("/")
+        one: Callable[[str], str] = lambda text: unicodedata.normalize("NFC", text)  # a Mac's shell completes a code file's name in the other form
+        for a in map(one, self.about):
+            path = a.removeprefix(one(f"{self.repo.resolve()}/")).removeprefix("./").rstrip("/")
             symbols = re.findall(r"[\w.]+", a)
-            for doc, target in self.bindings:
+            for doc, target in ((doc, one(target)) for doc, target in self.bindings):
                 file, _, sym = target.partition("#")
                 if path in (file, target) or file.startswith(path + "/") or sym and sym in symbols:
                     score[doc] = score.get(doc, 0) + 5
@@ -366,7 +395,9 @@ class Brief:
             self.status()
             self.session()
             self.decisions()
-            self.trust(audit.result())
+            said, lock = audit.result()
+            self.bind(lock)
+            self.trust(said)
         self.reading()
         self.out.append("Look things up in the vault as you need them; `asbuilt brief <words or paths>` finds the notes about a task.")
         return "\n".join(self.out)

@@ -83,7 +83,7 @@ def test_compact_keeps_what_the_lock_matches_and_drops_deleted_notes(tmp_path):
 def test_rebind_records_nothing_when_nothing_changed(mini_repo):
     stp.stamp(mini_repo, "vault", "Modules/a.md", by="test")
     before = st.stamps_path(mini_repo / "vault").read_bytes()
-    assert au.rebind(mini_repo, "vault", reason="again") == ([], [], [], 1, {}, [], {}, {}, [])
+    assert au.rebind(mini_repo, "vault", reason="again") == ([], [], [], 1, {}, [], {}, {}, [], [])
     assert st.stamps_path(mini_repo / "vault").read_bytes() == before
 
 

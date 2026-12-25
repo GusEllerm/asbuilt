@@ -4,7 +4,7 @@ status: active
 authority: describes
 summary: "Entry point to this vault: what the project is, where it stands, and what to read first."
 created: 2026-09-21
-updated: 2026-12-24
+updated: 2026-12-25
 reviewed: 2026-12-23
 tags: [live-docs, index]
 ---
@@ -19,7 +19,7 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 
 ## Current status
 
-*As of 2026-12-24.*
+*As of 2026-12-25.*
 
 - **Steps 1–4 of the [[Roadmap]] are built, and released as asbuilt 0.5.0** (2026-12-23, D27). livedocs 0.2.3, the last version under that name, went out the same morning (D26). The user's global tool is asbuilt 0.5.0 (D28).
 - **What is new:** the stamps file stays small, hashes survive Python 3.15, the name asbuilt with every old name still read, config files bind by key, ambiguous names ask, code that arrives late binds, `asbuilt ack`, `"gate": "branch"`, `asbuilt brief`, claims that expire (*until* and a name), `asbuilt stamp --all`, a new README and guide. How each was built: [[Decision Log#Where the proposals stand (agent summary, 2026-10-23)]].
@@ -30,7 +30,8 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 - **Stage 5 is on `main` too** (2026-12-24, D39 to D41), after an audit by the user's architect. Six older ways in which a real change could pass are closed with it. The engine is `moves`, `planner`, `checker` and `audit`, in layers that `tests/test_architecture.py` holds in place, and all commands go by one classification of a report. Not released. See [[2026-12-24 Consolidation, Stage 5]].
 - **Stage 6 is on `main` too** (2026-12-24, D42 to D44), after a review by the user's architect, who passed the blueprint's Gate C with it: `vault.py`, a vault that names its own home note, decision log and folders under `memory` in config.json, and `brief` on top of `audit_vault`. Without those settings nothing changes but a few lines that were wrong or missing. Not released. See [[2026-12-24 Consolidation, Stage 6]].
 - **Stage 7 is on `main` too** (2026-12-24, D45 to D47), after a review by the user's architect, who passed the blueprint's Gate D with it: asbuilt reads only what 0.5 and later wrote, refuses anything older, and says how 0.5.1 brings it up to date. The section in `AGENTS.md` has markers. Not released. See [[2026-12-24 Consolidation, Stage 7]].
-- **Stage 8 is built, and waits for the architect's Gate E review** (2026-12-24, D48; reviewed once on 2026-12-25, D49), as a pull request from `consolidation/stage-8-release-0.6.0`: the guide, README and changelog describe 0.6.0, and the version is 0.6.0. By the review it also has four small fixes in `src/`: the steps in the message about old hashes, a launcher in uv's cache that `init` replaces, exit 2 and the settings from git where the checkout has none, and `ack`, which reports only what git has taken. **`v0.6.0` is not tagged and not published:** PyPI still has 0.5.1. A tag `v*` publishes, so nobody pushes one before the user says so. See [[2026-12-24 Consolidation, Stage 8]].
+- **Stage 8 is built and has passed the architect's Gate E, and waits for the user's word to merge it** (2026-12-24, D48; reviews on 2026-12-25, D49 and D50), as a pull request from `consolidation/stage-8-release-0.6.0`: the guide, README and changelog describe 0.6.0, and the version is 0.6.0. By the review it also has four small fixes in `src/`: the steps in the message about old hashes, a launcher in uv's cache that `init` replaces, exit 2 and the settings from git where the checkout has none, and `ack`, which reports only what git has taken. **`v0.6.0` is not tagged and not published:** PyPI still has 0.5.1. A tag `v*` publishes, so nobody pushes one before the user says so. See [[2026-12-24 Consolidation, Stage 8]].
+- **The first work after 0.6.0 is on a branch of its own,** `post-0.6/hardening` (2026-12-25, D49), stacked on stage 8 and no part of 0.6.0: `brief` reads `drift.lock` once and knows names with accents in either form, `signatures` lists what a namespace exports by itself, and CI also tests with the newest `tree-sitter`. Records that a Mac left under a second spelling of a note's name are joined as after a merge. A draft pull request; the fixes for the architect's first review are in it (D50), and wait for the second look. See [[2026-12-25 Hardening after 0.6.0]].
 - **Open for the user:** [[Decision Log#Open for the user (2026-12-24)]].
 - **Known stale notes in adopters:** ten in Baesian, which `verify` names. Its CI doesn't run `verify`.
 - **Note for agents:** develop in a worktree or on a branch here; the user's global tool is the PyPI release (D20), so neither reaches other projects' gates. While you work: `uv run pytest -m unit` (seconds), `uv run ruff check src tests eval`, `uv run mypy src`; before you hand over, `uv run pytest -n auto`.
@@ -112,6 +113,7 @@ Quick triage without opening every note: `grep -rh --include='*.md' '^summary:' 
   - [[Obsidian Platform Constraints]]: what Obsidian can and can't do here.
 - **Decisions:** [[Decision Log]]
 - **Sessions** (newest first):
+  - [[2026-12-25 Hardening after 0.6.0]]
   - [[2026-12-24 Consolidation, Stage 8]]
   - [[2026-12-24 Consolidation, Stage 7]]
   - [[2026-12-24 Consolidation, Stage 6]]

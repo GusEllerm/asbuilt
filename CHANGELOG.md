@@ -3,6 +3,54 @@
 What changed for people who use asbuilt. How to upgrade is in
 [the guide](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#upgrading).
 
+## Unreleased
+
+**`signatures`: what an exported namespace exports is listed by itself**
+
+- A function in `export namespace Geo` is `Geo.area`, with the signature that it would have outside, and so are classes, types, constants
+  and namespaces in it. The namespace was one signature with everything that is in it, so a change in the body of a function, or to a
+  name that isn't exported, was listed as a change of `Geo`. **If you have a rule for `Geo`, look for `Geo.` as well.**
+- `export namespace A.B` and `export declare namespace` are listed. They were left out.
+- Names that a namespace exports without declaring them are listed too: `export { x }` with an `x` from outside, `export import S = O.S`,
+  and `export const { a, b } = c`.
+
+**`signatures`: exports that it missed, in modules too**
+
+- A type and a value can have one name (`export const Info = …; export type Info = …`). Only the first of the two counted: a change of the
+  other wasn't listed, or only as `Info.id` if it was to one member, and a type that isn't exported could hide a function that is. Now
+  each counts by itself, and both are `Info`.
+- In a `.d.ts` file, or in a `declare namespace`, everything is exported without the word, unless an `export { … }` says what is.
+- `export { f, f as g }` lists both. Only `g` was listed. So does `export default f` beside an `export { f as g }`.
+- `export default function V` exports only the function. A type or a namespace of that name was listed with it. `export default V` means all
+  that is `V`.
+- `export type { V }` lists the type `V`, and not a constant or function of that name.
+- A default export can be written in two ways, `export default function f` or `export default f`, and to go from one to the other is no change.
+  A named export that becomes the default one is, because `import { f }` no longer finds it. The text says which it is: `default function f()`.
+- Names with letters like `ö` are listed.
+- `export function f` that becomes `function f` with an `export { f }` is no change.
+
+**`brief`**
+
+- In a sparse checkout that leaves out `drift.lock`, it finds the notes for what was worked on lately, and those about a file. It reads
+  that file once now.
+- It says so if a pattern in `snapshot_globs` makes the home note a dated record, or the decision log that `memory` names. Nothing checks
+  them then. `new-vault` refuses such places, but `config.json` can be edited later.
+
+**Names with accents on a Mac**
+
+- macOS can keep `é` as two characters, where git has one. `brief` and `coverage` took a note with such a name for one that nothing checks.
+- `ack`, `check` and `stamp` take the name of such a note as the shell completes it. `ack` said "acked and staged", made records under a
+  second name, and the commit was still blocked. The next `ack`, `compact`, `rebind` or commit that has to do with the notes joins the
+  records of the two names, as after a merge of two branches: the newer answer counts, and nothing that somebody recorded is dropped.
+- The folder of the vault can have an accent too. Typed from the root of the repository, no note in it was found, and the hook for notes that
+  are read said nothing about any of them.
+- `asbuilt brief <code file>` and `snapshot_globs` find a name in either form.
+
+**`ack`**
+
+- If it fails halfway, nothing of it is recorded. What it had written by then stayed in the records without a word, and the next commit was
+  blocked because that wasn't staged.
+
 ## 0.6.0
 
 **A project from before 0.5 goes through 0.5.1 first**

@@ -71,7 +71,7 @@ def _run(records: RecordStore, asked: list[tuple[list[str], str]], by: str) -> i
         print(f"kept the records of both branches in {' and '.join(joined)}")
     if not (repo / "drift.lock").exists() and not gitx.sparse(repo) and (why := au.records_missing(None, records.stamps, vault_rel)):
         raise AckError(f"{why}: git checkout HEAD -- drift.lock")  # an ack would make one with nothing else in it
-    named = [([stp.find_note(repo, vault_rel, n) for n in notes], why) for notes, why in asked]
+    named = [(list(dict.fromkeys(stp.find_note(repo, vault_rel, n) for n in notes)), why) for notes, why in asked]
     not_staged = set(gitx.unstaged_files(repo)) | set(gitx.paths(repo, "ls-files", "--others", "--exclude-standard", "--", vault_rel))
     if edited := [n for notes, _ in named for n in notes if ws.doc(n) in not_staged]:
         raise AckError(f"{', '.join(edited)} {'has' if len(edited) == 1 else 'have'} an edit that isn't staged. The commit that contains an "
@@ -84,7 +84,8 @@ def _run(records: RecordStore, asked: list[tuple[list[str], str]], by: str) -> i
             rc = _ack(session.records, named, by, not_staged, said)
             session.commit_records()  # with notes left that need somebody, too: what was acked is acked
     else:
-        rc = _ack(records, named, by, not_staged, said)
+        with records.or_as_they_were():  # an ack that fails leaves nothing of the ones before it, as with a session
+            rc = _ack(records, named, by, not_staged, said)
         records.stage()
     for line in said:  # not before: if git can't stage the records, there is an error instead
         print(line)
@@ -93,6 +94,8 @@ def _run(records: RecordStore, asked: list[tuple[list[str], str]], by: str) -> i
 
 def _ack(records: RecordStore, named: list[tuple[list[str], str]], by: str, not_staged: set[str], said: list[str]) -> int:
     """`said`: takes what there is to say, which is true once the records are staged."""
+    if twice := records.one_name():
+        said.append(f"joined the records under another spelling of the name: {', '.join(sorted({*twice.values()}))}")
     code, index = CodeView(records.ws), au.indexed(records)
     if not named:
         return _benign(records, code, index, said)

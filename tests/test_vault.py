@@ -195,5 +195,14 @@ def test_a_name_in_the_other_unicode_form_is_the_same_name():
         assert vt.is_session_log(there, MemoryConfig(sessions_dir=said.split("/")[0])) and vt.is_template(there, MemoryConfig(templates_dir=said.split("/")[0]))
 
 
+def test_a_link_and_a_task_find_a_name_in_the_other_unicode_form():
+    one, two = "R\u00e9sum\u00e9", "Re\u0301sume\u0301"
+    for disk, said in ((one, two), (two, one)):
+        note = vt.Note(f"Design/{disk}.md", "# T\n")
+        for link in (f"[[{said}]]", f"[[Design/{said}|it]]", f"[it](Design/{said}.md)"):
+            assert vt.linked(link, [note]) == [note]
+        assert vt.scores(f"the {said}", [note]) == {note.rel: 4} and vt.words(said) == vt.words(disk) == {one.lower()}
+
+
 def test_the_limit_for_a_home_note_is_said_in_one_place():
     assert vt.HOME_MAX_WORDS == MemoryConfig().home_max_words == 2000

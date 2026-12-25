@@ -11,6 +11,29 @@ from _helpers import V, _git, _sub
 
 
 @pytest.mark.unit
+@pytest.mark.unit
+def test_a_folder_is_the_same_however_it_is_reached(tmp_path):
+    vault = tmp_path / "docs/v"
+    (vault / "sub").mkdir(parents=True)
+    (tmp_path / "docs/v2").mkdir()
+    (tmp_path / "link").symlink_to(vault)
+    for folder in (vault, tmp_path / "link", tmp_path / "docs/../docs/v"):
+        assert config.inside(folder, vault / "sub/a.md") == config.inside(folder, tmp_path / "link/sub/a.md") == "sub/a.md"
+        assert config.inside(folder, vault / "new/b.md") == "new/b.md"  # that isn't there yet
+        assert config.inside(folder, tmp_path / "docs/v2/a.md") is config.inside(folder, vault) is None
+    assert config.inside(tmp_path / "none", tmp_path / "none/a.md") is None
+
+
+@pytest.mark.parametrize("note, glob", [("Re\u0301sume\u0301/1.md", "R\u00e9sum\u00e9/*"), ("R\u00e9sum\u00e9/1.md", "Re\u0301sume\u0301/*"),
+                                        ("R\u00e9sum\u00e9/1.md", "R?sum?/*"), ("Re\u0301sume\u0301/1.md", "R[\u00e9]sum?/*")])
+def test_a_pattern_finds_a_name_in_either_unicode_form(note, glob):
+    """`é` is one character or two, and somebody who types the pattern can't see which the disk has."""
+    cfg = Config(snapshot_globs=("Old/*", glob))
+    assert config.is_snapshot("", note, cfg=cfg) and config.dated_by(note, cfg) == glob
+    assert not config.is_snapshot("", "Rsm/1.md", cfg=cfg) and config.dated_by("Rsm/1.md", cfg) is None
+
+
+@pytest.mark.unit
 def test_what_holds_when_nothing_is_said(tmp_path):
     assert config.load(tmp_path) == config.read({}) == Config()
     assert Config() == Config(vault=None, snapshot_globs=(), gate="commit", action_versions="ask", code_roots=(), ignore_paths=(),

@@ -29,3 +29,22 @@ jobs:
       - run: uv sync
       - run: uv run pytest -q -n auto
       - run: uv build
+  newest-tree-sitter:
+    # `uv.lock` has one version, and who installs asbuilt gets the newest. The grammar stays at its exact version: another one can give
+    # other hashes for the same code.
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: install drift (end-to-end tests skip if this fails)
+        run: curl -fsSL https://drift.fp.dev/install.sh | sh && echo "$HOME/.local/bin" >> "$GITHUB_PATH" || true
+      - run: uv sync --frozen
+      # `uv sync --upgrade-package` would write uv.lock, and does nothing with --frozen.
+      - run: uv pip install --python .venv --upgrade tree-sitter
+      - name: only that one is newer
+        run: |
+          uv run --no-sync python -c "from importlib.metadata import version as v; print(v('tree-sitter')); assert v('tree-sitter-typescript') == '0.23.2'"
+          git diff --exit-code uv.lock
+      - run: uv run --no-sync pytest -q -n auto

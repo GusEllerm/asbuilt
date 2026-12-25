@@ -118,9 +118,11 @@ class RecordStore:
         return self._stamps
 
     def _notes(self) -> Mapping[str, list[str]]:
-        """The vault's texts, for `stamps.load`. Kept when a record is written: that changes no note."""
+        """The vault's texts, for `stamps.load`, by the names that git has. Kept when a record is written: that changes no note."""
         if self._texts is None:
-            self._texts = st.texts(self.ws.vault)
+            texts = st.texts(self.ws.vault)
+            git = gitx.spelled(self.ws.git_root, self.ws.vault_rel, [n for notes in texts.values() for n in notes])
+            self._texts = {h: [git[n] for n in notes] for h, notes in texts.items()}
         return self._texts
 
     def targets(self, note: str) -> list[str]:
@@ -211,17 +213,46 @@ class RecordStore:
             with self._changing():
                 st.forget(self.ws.vault, note)
 
+    def one_name(self) -> dict[str, str]:
+        """Bring the records of each note under git's spelling of its name. Returns the other spellings that had some, each with git's. Up to
+        0.6.0, `ack` made such on a Mac (`gitx.spelled`). To the gate they were a second note, which no ack gets to now that `ack` goes by
+        git's name. They are often the newer ones, so nothing of them is dropped: see `rename`."""
+        with self.writing():
+            if all(n.isascii() for n in {*self.bound_notes(), *self.stamps.notes()}):
+                return {}
+            names = {*self.bound_notes(), *st.load(self.ws.vault, as_written=True).notes()}
+            others = {n: git for n, git in gitx.spelled(self.ws.git_root, self.ws.vault_rel, sorted(names)).items() if n != git}
+            for n, git in others.items():
+                self.rename(n, git)
+        return others
+
     def rename(self, old: str, new: str) -> None:
         """Give a renamed note its records under its new name. A rename vouches for nothing: stamped as a new
-        note, one whose code had changed came out verified."""
+        note, one whose code had changed came out verified. If the new name has records too, they are as a merge leaves those of two
+        branches: every stamp that somebody made stays, for `stamps.vouched` to say what they come to, and every binding."""
         with self.all_or_nothing():
+            for target, name in self._superseded(old, new).items():
+                self.unlink(name, target)
             drift_io.rename(self.ws.files_root, self.ws.doc(old), self.ws.doc(new))
             st.rename(self.ws.vault, old, new)
+
+    def _superseded(self, old: str, new: str) -> dict[str, str]:
+        """The targets that drift.lock has under both names, each with the name whose binding goes. The one stays that the newest stamp of the
+        note's text is about, or without such a stamp the one under the new name."""
+        both = {*self.targets(old)} & {*self.targets(new)}
+        if not both:
+            return {}
+        written, p = st.load(self.ws.vault, as_written=True), self.ws.vault / new
+        stamps = sorted(st.of_two_names([*written.for_note(new), *written.for_note(old)]), key=lambda s: s.stamped)
+        text = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
+        says = st.vouched(stamps, st.note_hash(text), {}, "")[0].bindings if stamps else {}
+        return {t: new if t in says and says[t].sig == self.lock[self.ws.doc(old), t] else old for t in both}
 
     def compact(self, code: st.Code) -> tuple[int, int]:
         """Drop superseded stamps, and the stamps and bindings of notes that are gone."""
         vault = self.ws.vault
         with self.writing():
+            self.one_name()
             for note in sorted(n for n in self.bound_notes() if not (vault / n).exists()):
                 for target in self.targets(note):
                     self.unlink(note, target)
@@ -240,24 +271,30 @@ class RecordStore:
         with self._changing():
             return staged.join(self.ws.files_root, self.ws.vault_rel)
 
-    def take(self, other: Workspace) -> None:
-        """Have the records of another tree in place of these, and stage them. If git doesn't take them (`drift.lock` is ignored, or
-        another git command has the index), these stay: the bindings that git doesn't have are nowhere else."""
-        here, vault_rel = self.ws.files_root, self.ws.vault_rel
+    @contextlib.contextmanager
+    def or_as_they_were(self) -> Iterator[None]:
+        """For what several notes get at once: if it fails halfway, both records are put back."""
         with self._changing():
-            had = {p: p.read_bytes() if p.is_file() else None for p in (here / r for r in staged.records(other.files_root, vault_rel))}
+            had = {p: p.read_bytes() if p.is_file() else None for p in (self.ws.files_root / r for r in staged.records(self.ws.files_root, self.ws.vault_rel))}
             try:
-                staged.copy_records(other.files_root, here, vault_rel)
-                staged.stage_records(self.ws.git_root, vault_rel)
-            except BaseException as e:
+                yield
+            except BaseException:
                 for p, data in had.items():
                     if data is None:
                         p.unlink(missing_ok=True)
                     else:
                         writer.replace_file(p, data)
-                if isinstance(e, gitx.GitError):
-                    raise gitx.GitError(f"nothing was recorded, because git can't stage the records: {e}") from e
                 raise
+
+    def take(self, other: Workspace) -> None:
+        """Have the records of another tree in place of these, and stage them. If git doesn't take them (`drift.lock` is ignored, or
+        another git command has the index), these stay: the bindings that git doesn't have are nowhere else."""
+        try:
+            with self.or_as_they_were():
+                staged.copy_records(other.files_root, self.ws.files_root, self.ws.vault_rel)
+                staged.stage_records(self.ws.git_root, self.ws.vault_rel)
+        except gitx.GitError as e:
+            raise gitx.GitError(f"nothing was recorded, because git can't stage the records: {e}") from e
 
     def stage(self) -> None:
         """`git add` them, so that the next commit has them."""

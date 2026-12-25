@@ -102,12 +102,11 @@ def vault_rel_for(repo: Path, cfg: Config | None = None) -> str | None:
 
 def in_vault(path: str, repo: Path, vault_rel: str) -> str | None:
     """Vault-relative note path if `path` is a markdown note inside the vault, else None."""
+    from .. import config, gitx
     try:
-        rel = Path(path).resolve().relative_to((repo / vault_rel).resolve())
+        note = config.inside(repo / vault_rel, Path(path).resolve())
     except (ValueError, OSError):
         return None
-    s = str(rel)
-    from .. import config
-    if not s.endswith(".md") or config.in_hidden(s):
+    if not note or not note.endswith(".md") or config.in_hidden(note):
         return None
-    return s
+    return gitx.spelled(repo, vault_rel, [note])[note]

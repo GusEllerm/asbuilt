@@ -217,12 +217,27 @@ def _on_disk(root: str, parts: tuple[str, ...]) -> str:
     return Path(*out).as_posix()
 
 
+def inside(folder: Path, path: Path) -> str | None:
+    """The rest of the path from this folder on, None if it doesn't go through it. That is decided by which folder it is, and not by how it is
+    written: the settings have `Café` as git does, and a path that was completed or listed on a Mac can have it in the disk's two characters."""
+    if not folder.is_dir():
+        return None
+    return next((path.relative_to(d).as_posix() for d in path.parents if d.is_dir() and os.path.samefile(d, folder)), None)
+
+
 def ignored(repo: str | Path, path: str, cfg: Config | None = None) -> bool:
     """Whether a repo-relative path is out of asbuilt's scope by `ignore_paths` (globs, e.g. "content/**"):
     it never resolves as a code mention, never binds, and a commit touching only such paths passes the gate
     without running anything (the Obsidian Git plugin committing site content)."""
     cfg = load(repo) if cfg is None else cfg
     return any(fnmatch.fnmatch(path, g) or path.startswith(g.rstrip("*").rstrip("/") + "/") for g in cfg.ignore_paths if g)
+
+
+def dated_by(note: str, cfg: Config) -> str | None:
+    """The one of `snapshot_globs` that makes this note a dated record. A Mac may have the note's name in another Unicode form than the
+    one that the setting was typed in, or than git has: `é` can be one character or two."""
+    name = unicodedata.normalize("NFC", note)
+    return next((g for g in cfg.snapshot_globs if fnmatch.fnmatch(name, unicodedata.normalize("NFC", g))), None)
 
 
 _FLAG = re.compile(r"^(?:asbuilt|livedocs):\s*snapshot\s*$", re.M)
@@ -232,9 +247,8 @@ def is_snapshot(repo: str | Path, note: str, text: str | None = None, cfg: Confi
     """Snapshot notes (P25) are dated records — reviews, reports, logs — that describe the code as it
     was, not as it is. They bind nothing and never block. Declared per note (`asbuilt: snapshot` in
     the frontmatter) or in bulk (`snapshot_globs` in config, matched against the vault-relative path)."""
-    for g in (load(repo) if cfg is None else cfg).snapshot_globs:
-        if fnmatch.fnmatch(note, g):
-            return True
+    if dated_by(note, load(repo) if cfg is None else cfg):
+        return True
     if text:
         lines = text.replace("\r\n", "\n").split("\n")
         end = frontmatter_end(lines)
