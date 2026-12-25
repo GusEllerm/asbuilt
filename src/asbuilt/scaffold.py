@@ -86,7 +86,7 @@ a few dated lines, and move what is finished to a session log. `asbuilt brief` s
 """
 
 DECISIONS = """\
-# Decision Log
+# {title}
 
 Every decision that would be costly to rediscover: what was decided, when, by whom, and why. An agent never
 moves a row to *Accepted*; only the user does.
@@ -150,6 +150,8 @@ tags: [concept]
 ## How it works
 """
 
+NOTE_TEMPLATES = {"Module note.md": MODULE_TEMPLATE, "Session log.md": SESSION_TEMPLATE, "Concept.md": CONCEPT_TEMPLATE}
+
 FOLDER_NOTE = "# {folder}\n\n{blurb}\n"
 
 FOLDERS = {
@@ -189,31 +191,78 @@ def new_vault(repo: Path, vault_rel: str, *, name: str | None = None, scaffold_m
     return carry_out(repo, lambda w: _build(repo, vault_rel, name, scaffold_modules, w), dry)
 
 
+def _refused(memory: config.MemoryConfig, key: str, why: str) -> SetupError:
+    return SetupError(f'"memory.{key}" in config.json is {getattr(memory, key)!r}, {why}. Nothing was changed.')
+
+
 def _memory(repo: Path, vault_rel: str, w: Writer) -> config.MemoryConfig:
-    """What config.json says already of where these go."""
+    """What config.json says already of where these go, if each of them can be there."""
     p = names.folder(repo) / "config.json"
     raw = config.parse((w.read(p) or "{}").encode("utf-8", "surrogateescape"), w.rel(p))
     memory = config.read({**raw, "vault": vault_rel}).memory
     for key in ("home", "decision_log", "sessions_dir", "templates_dir"):
-        said: str | None = getattr(memory, key)
-        if said is None:
+        if (said := getattr(memory, key)) is None:
             continue
-        if key in ("home", "decision_log") and not said.endswith(".md"):
-            raise SetupError(f'"memory.{key}" in config.json is {said!r}, and a note\'s name ends in .md. Nothing was changed.')
+        rel = vt.path(said)
+        if key in ("home", "decision_log") and PurePosixPath(rel).suffix != ".md":
+            raise _refused(memory, key, "and a note needs a name that ends in .md")
+        if names.in_hidden(rel.lower()):  # to a Mac `.Trash` is `.trash`
+            raise _refused(memory, key, "and that folder holds no notes")
         at = repo / vault_rel
-        for part in PurePosixPath(vt.path(said)).parts:  # a Mac finds `Sessions` under `sessions`; git, and the patterns in config.json, don't
+        for part in PurePosixPath(rel).parts:  # a Mac finds `Sessions` under `sessions`; git, and the patterns in config.json, don't
             if (at / part).exists() and part not in (there := [vt.path(x.name) for x in at.iterdir()]):
                 real = next((x for x in there if x.lower() == part.lower()), "another")
-                raise SetupError(f'"memory.{key}" in config.json is {said!r}, and the vault has {real!r}, not {part!r}. Nothing was changed.')
+                raise _refused(memory, key, f"and the vault has {real!r}, not {part!r}")
             at /= part
     return memory
+
+
+def _fit_together(memory: config.MemoryConfig, home: str, log: str, sessions: str, templates: str, snapshots: tuple[str, ...]) -> None:
+    """Refuse places that get in each other's way: `brief` wouldn't find what `new-vault` had just made, or nothing would check it."""
+    planned: list[tuple[str, str | None]] = [(f"{f}/{f}.md", None) for f in FOLDERS if f != vt.SESSIONS]  # a note, and the setting that puts it there
+    planned += [(f"{templates}/{name}", "templates_dir") for name in NOTE_TEMPLATES]
+    planned += [(f"{sessions}/{PurePosixPath(sessions).name}.md", "sessions_dir"), (home, "home"), (log, "decision_log")]
+
+    def refused(why: str, *keys: str | None) -> SetupError:
+        return _refused(memory, next(k for k in keys if k and getattr(memory, k) is not None), why)  # the usual places fit together
+
+    taken: dict[str, tuple[str, str | None, bool]] = {}  # by the name as a Mac compares it: the name, the setting, and whether it is a note
+    for note, key in planned:
+        parts = PurePosixPath(note).parts
+        for n in range(1, len(parts) + 1):
+            here, is_note = "/".join(parts[:n]), n == len(parts)
+            if (before := taken.get(here.casefold())) is None:
+                taken[here.casefold()] = here, key, is_note
+                continue
+            there, other, was_note = before
+            if here != there:
+                raise refused(f"and {here!r} and {there!r} are the same to a Mac", key, other)
+            if is_note or was_note:
+                raise refused(f"and new-vault needs {here!r} for something else", key, other)
+    dated = config.Config(snapshot_globs=snapshots)
+    for note, key in planned:
+        if key == "templates_dir":
+            continue
+        if vt.is_template(note, memory):
+            raise refused(f"and {note!r} would be a template there", key, "templates_dir")
+        if key != "sessions_dir" and config.is_snapshot("", note, cfg=dated):
+            raise refused(f"and {note!r} would be a dated record there, which nothing checks", key, "sessions_dir")
+    found = vt.Vault({note: vt.Note(note, "") for note, _ in planned}, memory)  # one of the two may have the usual name of the other
+    if found.home is None or found.home.rel != home:
+        raise refused("and that would be taken for the home note", "decision_log")
+    if found.decision_log is None or found.decision_log.rel != log:
+        raise refused("and that would be taken for the decision log", "home")
 
 
 def _build(repo: Path, vault_rel: str, name: str | None, scaffold_modules: bool, out: Writer) -> None:
     vault = repo / vault_rel
     memory = _memory(repo, vault_rel, out)
-    home, log = memory.home and vt.path(memory.home), vt.path(memory.decision_log or vt.DECISION_LOG)
+    log = vt.path(memory.decision_log or vt.DECISION_LOG)
     sessions, templates = vt.path(memory.sessions_dir or vt.SESSIONS), vt.path(memory.templates_dir or vt.TEMPLATES)
+    snapshots = (f"{escape(sessions)}/*", "Reference/Review *", f"{escape(templates)}/*")
+    there = vt.usual_home(p.name for p in vault.glob("*.md"))
+    home = vt.path(memory.home or there or vt.HOME)
+    _fit_together(memory, home, log, sessions, templates, snapshots)
     project = repo.name
     name = name or f"{project} vault"
 
@@ -225,18 +274,14 @@ def _build(repo: Path, vault_rel: str, name: str | None, scaffold_modules: bool,
         folder = sessions if usual == vt.SESSIONS else usual
         title = PurePosixPath(folder).name
         w(vault / folder / f"{title}.md", FOLDER_NOTE.format(folder=title, blurb=blurb))
-    there = vt.usual_home(p.name for p in vault.glob("*.md"))
-    if home is None and there and there.lower() != vt.HOME.lower():  # `asbuilt brief` would read the empty Home instead
-        home = there
+    if memory.home is None and there and there.lower() != vt.HOME.lower():  # `asbuilt brief` would read the empty Home instead
         out.say(f"keep {vault_rel}/{home} as the vault's front page, without a Home.md next to it")
     else:
-        home = home or there or vt.HOME
         w(vault / home, HOME.format(name=name, project=project, today=date.today().isoformat(), log=PurePosixPath(log).stem,
                                     sessions=sessions, logs=PurePosixPath(sessions).name, templates=templates))
-    w(vault / log, DECISIONS)
-    w(vault / templates / "Module note.md", MODULE_TEMPLATE)
-    w(vault / templates / "Session log.md", SESSION_TEMPLATE)
-    w(vault / templates / "Concept.md", CONCEPT_TEMPLATE)
+    w(vault / log, DECISIONS.format(title=PurePosixPath(log).stem))
+    for file, text in NOTE_TEMPLATES.items():
+        w(vault / templates / file, text)
     for fname, data in {**OBSIDIAN, "templates.json": {"folder": templates}}.items():
         w(vault / ".obsidian" / fname, json.dumps(data, indent=2) + "\n")
 
@@ -266,7 +311,7 @@ def _build(repo: Path, vault_rel: str, name: str | None, scaffold_modules: bool,
         out.write(gi, ignored + ("" if not ignored or ignored.endswith("\n") else "\n") + GITIGNORE.format(vault=vault_rel))
 
     # asbuilt config with the vault's snapshot conventions, then the gate and adapter
-    install.install_config(repo, vault_rel, (f"{escape(sessions)}/*", "Reference/Review *", f"{escape(templates)}/*"), w=out)
+    install.install_config(repo, vault_rel, snapshots, w=out)
     install.install_git(repo, out)
     install.install_gitguardian(repo, vault_rel, w=out)
     install.install_claude(repo, w=out)

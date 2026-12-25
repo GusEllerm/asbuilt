@@ -2,6 +2,7 @@
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -153,6 +154,20 @@ def test_a_brief_finds_the_newer_log_on_another_branch(shop):
     _git(shop, "checkout", "-q", "main")
     out = br.brief(shop, V)
     assert "Not merged here: `side`, 1 commit, last today; its session log: `git show 'side:docs/vault/Sessions/2026-12-02 Payments.md'`" in out
+
+
+def test_what_is_no_log_on_another_branch_is_not_shown_as_its_log(shop):
+    _git(shop, "checkout", "-qb", "side")
+    for rel in ("Sessions/Templates/Session log.md", "Sessions/Zoo/Decisions.md", ".trash/Sessions/2026-12-09 Old.md"):
+        _write(shop, rel, "# Not it\n")
+    _commit(shop)
+    _git(shop, "checkout", "-q", "main")
+    assert "- Not merged here: `side`, 1 commit, last today\n" in br.brief(shop, V)
+    _git(shop, "checkout", "-q", "side")
+    _write(shop, "Sessions/2026-12-02 Payments.md", "# Payments\n")
+    _commit(shop)
+    _git(shop, "checkout", "-q", "main")
+    assert "2 commits, last today; its session log: `git show 'side:docs/vault/Sessions/2026-12-02 Payments.md'`" in br.brief(shop, V)
 
 
 @pytest.mark.parametrize("about, first", [(["src/pkg/a.py"], "vault/A.md"), (["how", "carts", "work"], "Design/Carts.md"), (["bar()"], "vault/B.md")])
@@ -536,14 +551,19 @@ def test_a_brief_that_fails_leaves_no_copy_of_a_sparse_checkout(repo, tmp_path, 
     (tmp_path / "tmp").mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
     copies = lambda: [p.name for p in (tmp_path / "tmp").iterdir() if p.name.startswith("asbuilt-index-")]
+    over = threading.Event()
+    monkeypatch.setattr(au, "audit_vault", lambda *a, **kw: over.wait(60))  # no drift that still reads the copy while it is being removed
 
     def fails(self):
         assert len(copies()) == 1
         raise RuntimeError("no status")
     monkeypatch.setattr(br.Brief, "status", fails)
-    with pytest.raises(RuntimeError, match="no status"):
-        br.brief(repo, V)
-    assert copies() == []
+    try:
+        with pytest.raises(RuntimeError, match="no status"):
+            br.brief(repo, V)
+        assert copies() == []
+    finally:
+        over.set()
 
 
 def test_a_note_that_was_a_dated_record_is_not_passed_over(repo):
@@ -561,7 +581,8 @@ def test_a_note_that_was_a_dated_record_is_not_passed_over(repo):
     assert trust()[0] == "- 3 notes checked against the code since it last changed." and len(trust()) == 2
 
 
-def test_a_brief_reads_the_records_and_the_settings_once(repo, monkeypatch):
+def test_a_brief_loads_the_stamps_and_the_settings_once(repo, monkeypatch):
+    """`stamps.load` and `config.load`, however many notes there are. `drift.lock` is read twice: by the audit, and for what to read next."""
     for i in range(3):
         _write(repo, f"N{i}.md", f"# N{i}\n\nUses `foo()`.\n")
     _commit(repo)
@@ -602,16 +623,18 @@ def test_an_error_does_not_wait_for_the_check(repo, monkeypatch):
         raise RuntimeError("no status")
     monkeypatch.setattr(br.Brief, "status", fails)
     start = time.monotonic()
-    with pytest.raises(RuntimeError, match="no status"):
-        br.brief(repo, V)
-    assert time.monotonic() - start < 20 and not over.is_set()
-    over.set()
+    try:
+        with pytest.raises(RuntimeError, match="no status"):
+            br.brief(repo, V)
+        assert time.monotonic() - start < 20
+    finally:
+        over.set()
 
 
 def test_the_command_ends_with_its_error(repo, tmp_path):
     """Python waits for the threads of an executor when it ends, so there the error came at once and the command stayed."""
-    slow = tmp_path / "drift"
-    slow.write_text("#!/bin/sh\ntouch '%s'\nexec sleep 25\n" % (tmp_path / "begun"))
+    slow, pid = tmp_path / "drift", tmp_path / "pid"
+    slow.write_text(f"#!/bin/sh\necho $$ > '{pid}'\ntouch '{tmp_path / 'begun'}'\nexec sleep 25\n")  # `exec`: the sleep keeps that id
     slow.chmod(0o755)
     code = f"""if True:
         import time
@@ -625,10 +648,15 @@ def test_the_command_ends_with_its_error(repo, tmp_path):
         br.Brief.status = fails
         raise SystemExit(cli.main(["brief"]))"""
     start = time.monotonic()
-    p = subprocess.run([sys.executable, "-c", code], cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=60,
-                       env=os.environ | {"ASBUILT_DRIFT": str(slow)})
+    try:
+        p = subprocess.run([sys.executable, "-c", code], cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=60,
+                           env=os.environ | {"ASBUILT_DRIFT": str(slow)})
+        took = time.monotonic() - start
+    finally:  # nobody waits for it any more; after 25 seconds it is gone by itself, and its id may be another's
+        if (tmp_path / "begun").exists() and time.monotonic() - start < 25:
+            os.kill(int(pid.read_text()), signal.SIGTERM)
     assert p.returncode == 2 and p.stderr == "asbuilt: no status\n"
-    assert (tmp_path / "begun").exists() and time.monotonic() - start < 20
+    assert (tmp_path / "begun").exists() and took < 20
 
 
 def test_a_note_whose_code_does_not_parse_is_said_to_be_unchecked(repo):
@@ -772,6 +800,7 @@ def test_a_new_vault_with_names_of_its_own(tmp_path):
     assert made["config"]["snapshot_globs"] == ["Reference/Review *", "docs/forms[?]/*", "docs/journal [[]old]/*"]
     r = tmp_path / "a"
     assert config.is_snapshot(r, "docs/journal [old]/1 Start.md") and not config.is_snapshot(r, "docs/journal o/1.md")
+    assert made["vault/docs/adr/Log.md"].startswith("# Log\n")
     assert "(see `vault/docs/Front page.md` for" in made["AGENTS.md"] and "go in `docs/journal [old]/` and" in made["AGENTS.md"]
     out = br.brief(r, "vault")
     assert "Status, from vault/docs/Front page.md" in out and "no note there" not in out  # no log yet, but the note about the logs
@@ -808,11 +837,65 @@ def test_a_new_vault_keeps_the_front_page_that_the_settings_name(tmp_path):
     assert made["vault/Page.md"] == "# Page\n" and "vault/Home.md" not in made and "`vault/Page.md`" in made["AGENTS.md"]
 
 
-def test_a_front_page_that_would_be_no_note_is_refused(tmp_path):
-    for key in ("home", "decision_log"):
-        with pytest.raises(SetupError, match=f'"memory.{key}" in config.json is \'Page\', and a note\'s name ends in .md'):
-            _made(tmp_path / key, {key: "Page"})
-        assert not (tmp_path / key / "vault").exists()
+NO_PLACE = [({key: said}, key, why) for key in ("home", "decision_log") for said, why in {
+    "Page": "needs a name that ends in .md", ".md": "needs a name that ends in .md", "docs/.md/": "needs a name that ends in .md",
+    ".trash/Page.md": "holds no notes", ".Trash/Page.md": "holds no notes", "docs/.obsidian/Page.md": "holds no notes",
+    "Sessions/Page.md": "would be a dated record", "Reference/Review of it.md": "would be a dated record", "Templates/Page.md": "would be a template",
+    "docs/Templates/Page.md": "would be a template", "Modules/Modules.md": "for something else", "Concepts/Concepts.md/Page.md": "for something else",
+    "Templates": "needs a name", "sessions/Page.md": "'sessions' and 'Sessions' are the same to a Mac", "modules/Page.md": "are the same to a Mac",
+    "reference/Reference.md": "are the same to a Mac"}.items()] + [
+    ({"home": "Decision Log.md"}, "home", "for something else"), ({"home": "decision log.md"}, "home", "are the same to a Mac"),
+    ({"decision_log": "Home.md"}, "decision_log", "for something else"),
+    ({"home": "Page.md", "decision_log": "./Page.md"}, "decision_log", "for something else"),
+    ({"home": "docs/Page.md", "decision_log": "docs/page.md"}, "decision_log", "are the same to a Mac"),
+    ({"home": "docs/Front.md", "decision_log": "Docs/Log.md"}, "decision_log", "'Docs' and 'docs' are the same to a Mac"),
+    ({"home": "docs.md", "decision_log": "docs.md/Log.md"}, "decision_log", "needs 'docs.md' for something else"),
+    ({"home": "Log.md", "sessions_dir": "Log.md"}, "home", "needs 'Log.md' for something else"),
+    ({"home": "Log/Page.md", "sessions_dir": "Log"}, "home", "would be a dated record"), ({"home": "forms/Page.md", "templates_dir": "forms"}, "home", "would be a template"),
+    ({"sessions_dir": "reference"}, "sessions_dir", "'reference' and 'Reference' are the same to a Mac"), ({"sessions_dir": "Modules/"}, "sessions_dir", "for something else"),
+    ({"sessions_dir": ".trash"}, "sessions_dir", "holds no notes"), ({"sessions_dir": "Templates/logs"}, "sessions_dir", "would be a template"),
+    ({"sessions_dir": "Log", "templates_dir": "Log"}, "sessions_dir", "would be a template"), ({"sessions_dir": "home.md"}, "sessions_dir", "are the same to a Mac"),
+    ({"templates_dir": "Concepts"}, "templates_dir", "'Concepts/Concepts.md' would be a template"), ({"templates_dir": "Sessions"}, "templates_dir", "would be a template"),
+    ({"templates_dir": ".obsidian/templates"}, "templates_dir", "holds no notes"), ({"templates_dir": "concepts"}, "templates_dir", "are the same to a Mac")]
+
+
+@pytest.mark.parametrize("front, memory, taken_for", [
+    ("Index.md", {"decision_log": "Home.md"}, "the home note"), (None, {"home": "DECISION.md"}, "the decision log")])
+def test_a_place_with_the_usual_name_of_another_is_refused(tmp_path, front, memory, taken_for):
+    (tmp_path / "vault").mkdir()
+    if front:
+        (tmp_path / "vault" / front).write_text("# Mine\n")
+    with pytest.raises(SetupError, match=f"and that would be taken for {taken_for}. Nothing was changed"):
+        _made(tmp_path, memory)
+    assert [p.name for p in (tmp_path / "vault").iterdir()] == ([front] if front else [])
+
+
+def test_places_that_do_not_fit_together_are_refused(tmp_path):
+    """On every system, because a Mac may check it out. Nothing is written, not even the part that would be right."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".asbuilt").mkdir()
+    settings = tmp_path / ".asbuilt/config.json"
+    for memory, key, why in NO_PLACE:
+        settings.write_text(text := json.dumps({"vault": "vault", "memory": memory}))
+        for dry in (True, False):
+            with pytest.raises(SetupError) as e:
+                scaffold.new_vault(tmp_path, "vault", dry=dry)
+            said = str(e.value)
+            assert said.startswith(f'"memory.{key}" in config.json is {memory[key]!r}, and ') and why in said and said.endswith(". Nothing was changed."), (memory, said)
+        assert sorted(p.name for p in tmp_path.iterdir()) == [".asbuilt", ".git"] and settings.read_text() == text
+
+
+@pytest.mark.parametrize("memory", [
+    {"home": "Home.md/", "decision_log": "./docs//Log.md/"}, {"home": "Modules/Page.md", "decision_log": "Reference/Log.md"},
+    {"sessions_dir": "Modules/Log", "templates_dir": "Modules/Log/forms"}, {"home": "Templates/Page.md", "templates_dir": "forms"},
+    {"home": "Sessions/Page.md", "decision_log": "Sessions/Log.md", "sessions_dir": "log"}, {"home": "Decisions.md"}])
+def test_a_brief_finds_what_a_new_vault_has_made(tmp_path, memory):
+    """And the commit checks the home note and the decision log."""
+    made = _made(tmp_path, memory)
+    there = vt.Vault.load(tmp_path / "vault", config.load(tmp_path).memory)
+    assert not there.missing and there.session_logs == []
+    assert (there.home.rel, there.decision_log.rel) == (vt.path(memory.get("home", "Home.md")), vt.path(memory.get("decision_log", "Decision Log.md")))
+    assert not any(config.is_snapshot(tmp_path, n.rel, n.text) for n in (there.home, there.decision_log)) and f"vault/{there.home.rel}" in made
 
 
 @pytest.mark.unit

@@ -318,9 +318,10 @@ def _under(folder: str, rel: str) -> bool:
 
 
 def is_home(note_rel: str, memory: MemoryConfig = USUAL) -> bool:
+    rel = path(note_rel)
     if memory.home is not None:
-        return path(note_rel) == path(memory.home)
-    return "/" not in note_rel and Path(note_rel).stem.lower() in HOMES
+        return rel == path(memory.home)
+    return "/" not in rel and Path(rel).suffix == ".md" and Path(rel).stem.lower() in HOMES
 
 
 def usual_home(rels: Iterable[str]) -> str | None:
@@ -331,15 +332,16 @@ def usual_home(rels: Iterable[str]) -> str | None:
 def is_decision_log(rel: str, memory: MemoryConfig = USUAL) -> bool:
     if memory.decision_log is not None:
         return path(rel) == path(memory.decision_log)
-    return bool(DECISIONS.fullmatch(Path(rel).stem))
+    return Path(rel).suffix == ".md" and bool(DECISIONS.fullmatch(Path(rel).stem))
 
 
 def is_session_log(rel: str, memory: MemoryConfig = USUAL) -> bool:
-    """Not the note about their folder, and not a note that the settings say is something else."""
+    """Not the note about their folder, and nothing that is something else. A path may come from another branch, so this doesn't count on
+    `Vault.load` to have left the hidden ones and the templates out."""
     p = Path(rel)
-    if p.suffix != ".md" or p.stem == p.parent.name or path(rel) in {path(x) for x in (memory.home, memory.decision_log) if x is not None}:
+    if p.suffix != ".md" or p.stem == p.parent.name:
         return False
-    if memory.templates_dir is not None and _under(memory.templates_dir, rel):
+    if names.in_hidden(rel) or is_home(rel, memory) or is_decision_log(rel, memory) or is_template(rel, memory):
         return False
     return "session" in p.parent.as_posix().lower() if memory.sessions_dir is None else _under(memory.sessions_dir, rel)
 

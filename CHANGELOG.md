@@ -37,8 +37,11 @@ uses others can say so in `.asbuilt/config.json`, with paths in the vault. Each 
   without the setting, and never with `0`.
 - What a setting names is all that counts. If there is no note there, `brief` says so, and doesn't take another one for it.
 - `new-vault` makes the notes and folders in those places if the settings are there before it runs, and leaves the logs and templates
-  there unchecked. Obsidian's templates point to the same folder. It refuses a home note or a decision log whose name doesn't end in
-  `.md`, and on a Mac a folder that the vault has in other letters, `sessions` for `Sessions`.
+  there unchecked. Obsidian's templates point to the same folder.
+- `new-vault` refuses places that can't work, and then writes nothing: a home note or a decision log whose name doesn't end in `.md`, that
+  is in `.trash/`, or that would be among the session logs or the templates, where nothing checks it; two things in one place; and names
+  that differ only in upper and lower case (`docs/` and `Docs/`, or `sessions` where the vault has `Sessions`), because a Mac takes them
+  for the same.
 
 **`brief`**
 
@@ -46,6 +49,8 @@ uses others can say so in `.asbuilt/config.json`, with paths in the vault. Each 
   checks them until `asbuilt ack` does, and those that the check can't say anything about.
 - A note that was bound as found, and that nobody ever read against its code, isn't listed as checked because a comment in that code
   has changed.
+- A decision log or a template in a folder of session logs, and what is in `.trash/`, isn't shown as a session log. With another branch it
+  could be.
 - With a merge conflict in the stamps it says that nothing was checked, and prints everything else, as with one in `drift.lock`. It
   printed only the error.
 - When something goes wrong in it, it ends at once. It could wait three minutes for drift first.

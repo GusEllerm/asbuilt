@@ -163,12 +163,28 @@ def test_what_else_is_among_the_session_logs_is_none_of_them(tmp_path):
     assert [n.rel for n in v.session_logs] == ["Log/1 Start.md"] and not vt.is_session_log("Log/Forms/New log.md", memory)  # as on another branch
 
 
+@pytest.mark.parametrize("memory, folder", [(vt.USUAL, "Sessions"), (MemoryConfig(sessions_dir="Log"), "Log")])
+def test_what_has_a_usual_name_among_the_session_logs_is_none_of_them(tmp_path, memory, folder):
+    """The path may come from another branch, where nothing has left out the templates and what is in the trash."""
+    others = [f"{folder}/Templates/Session log.md", f"{folder}/.trash/2026-12-01.md", f".trash/{folder}/2026-12-01.md", f"{folder}/Decision Log.md"]
+    assert [rel for rel in [f"{folder}/2026-12-01.md", *others] if vt.is_session_log(rel, memory)] == [f"{folder}/2026-12-01.md"]
+    v = _vault(tmp_path, f"{folder}/2026-12-01.md", *others, memory=memory)
+    assert v.decision_log.rel == f"{folder}/Decision Log.md" and [n.rel for n in v.session_logs] == [f"{folder}/2026-12-01.md"]
+    named = MemoryConfig(sessions_dir=folder, decision_log="adr/Log.md", templates_dir="forms")  # with those said, the usual names are names like others
+    assert vt.is_session_log(f"{folder}/Decision Log.md", named) and vt.is_session_log(f"{folder}/Templates/Session log.md", named)
+
+
 @pytest.mark.parametrize("memory, homes", [
     (vt.USUAL, {"Home.md", "start here.md", "INDEX.md"}), (MemoryConfig(home="docs/Front page.md"), {"docs/Front page.md"}),
     (MemoryConfig(home="./Home.md"), {"Home.md"}), (MemoryConfig(home="docs/Home.md"), {"docs/Home.md"})])
 def test_which_note_is_the_home_note(memory, homes):
     every = {"Home.md", "start here.md", "INDEX.md", "docs/Front page.md", "docs/Home.md", "A.md", "Home page.md"}
-    assert {n for n in every if vt.is_home(n, memory)} == homes
+    assert {n for n in every if vt.is_home(n, memory)} == homes == {n for n in every if vt.is_home(f"./{n}", memory)}
+
+
+def test_only_a_note_is_a_home_note_or_a_decision_log():
+    assert vt.is_decision_log("./Decision Log.md") and vt.is_decision_log("adr/decisions.md")
+    assert not any(vt.is_home(n) or vt.is_decision_log(n) for n in ("Home.txt", "Home", "Decision Log.txt", "Decisions"))
 
 
 def test_a_name_in_the_other_unicode_form_is_the_same_name():
