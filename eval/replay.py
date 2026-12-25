@@ -95,7 +95,9 @@ def note_events(wt: Path, commit: str, vault_rel: str) -> dict[str, list]:
 def _settings_of_today(wt: Path) -> None:
     """A commit from before 0.6 may have its settings where, or as, only older versions read them."""
     old, new = (wt / d / "config.json" for d in (config.OLD_FOLDER, config.FOLDER))
-    if old.exists():
+    if old.exists() and new.exists():  # the new one counted, and `config.file` refuses the two together
+        old.unlink()
+    elif old.exists():
         new.parent.mkdir(exist_ok=True)
         old.replace(new)
     if new.exists() and "file_anchors" in (raw := config.parse(new.read_bytes(), new)):

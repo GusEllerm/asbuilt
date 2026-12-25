@@ -402,6 +402,16 @@ def test_the_instructions_name_the_vault_that_is_checked(tmp_path, was):
 
 @pytest.mark.unit
 @UNMARKED
+@pytest.mark.parametrize("vault", ["path", "path/to"])
+def test_a_vault_that_is_called_as_the_path_in_the_example_is(tmp_path, was, vault):
+    """The block has `path/to/file.py#name` in it, which isn't about the vault."""
+    for now in (vault, "docs/vault"):
+        text, log = _agents(tmp_path, "# Rules\n\n" + was.replace("docs/vault", vault) + "\nMine.\n", vault=now)
+        assert text == "# Rules\n" + NOW.replace("docs/vault", now) + "\nMine.\n" and log == ["update AGENTS.md"]
+
+
+@pytest.mark.unit
+@UNMARKED
 def test_an_upgrade_reaches_the_instructions_in_both_files(tmp_path, was):
     _agents(tmp_path, "# Claude\n\n" + was, name="CLAUDE.md")
     (tmp_path / "CLAUDE.md").write_text("# Claude\n\n" + was)
@@ -531,10 +541,11 @@ def test_a_byte_that_is_not_utf_8_stays(project):
     (project / "AGENTS.md").write_bytes(b"# R\xe8gles\n")
     hook = project / ".githooks/pre-commit"
     hook.parent.mkdir()
-    hook.write_bytes(b"#!/bin/sh\n# v\xe9rifier\n" + githook.PRE_COMMIT.encode())
+    ours = githook.PRE_COMMIT.removeprefix("#!/bin/sh\n")
+    hook.write_bytes(b"#!/bin/sh\n# v\xe9rifier\n" + ours.replace("GUI apps", "Some apps").encode())  # as another version wrote it
     assert _cli(project) == 0
     assert (project / "AGENTS.md").read_bytes().startswith(b"# R\xe8gles\n\n<!-- >>> asbuilt >>> -->\n## Live documentation (asbuilt)\n")
-    assert hook.read_bytes().startswith(b"#!/bin/sh\n# v\xe9rifier\n") and b"asbuilt" in hook.read_bytes()
+    assert hook.read_bytes() == b"#!/bin/sh\n# v\xe9rifier\n" + ours.encode()
 
 
 # --- hook managers: git runs what they generate, and the project's own hooks are in another file ---

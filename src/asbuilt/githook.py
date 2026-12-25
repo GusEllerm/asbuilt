@@ -50,7 +50,8 @@ def runs_gate(text: str, tool: str = "asbuilt") -> bool:
     """Whether a hook calls the gate: by name, or through a variable it set to asbuilt's launcher. One that
     only mentions asbuilt, or runs another tool's `hook pre-commit`, doesn't."""
     code = re.sub(r"(?m)(?:^|(?<=\s))#.*", "", text)
-    command = rf"(?<![\w.])(?<!\w-){tool}(?![\w/-])"  # the end of a path to it, and not a folder in one
+    # The end of a path to it, and not a folder in one, as `asbuilt.git/` may be. `asbuilt.launcher` is git's setting with that path.
+    command = rf"(?<![\w.])(?<!\w-){tool}(?:\.(?:exe|launcher))?(?![\w./-])"
     calls = re.finditer(rf"""(?:{command}|\$\{{?(\w+))[}}"']* +hook +pre-commit""", code)
     return any(m[1] is None or re.search(rf"\b{m[1]}=[^\n]*{command}", code) for m in calls)
 

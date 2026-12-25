@@ -174,6 +174,23 @@ def test_records_that_a_sparse_checkout_leaves_out_are_found(repo, where, what, 
     assert "git still has it" in said and "`git sparse-checkout disable`" in said and ALL in said
 
 
+@pytest.mark.parametrize("where, what", [(".asbuilt", "the settings are in the old folder"), (f"{V}/.asbuilt", "the stamps are in the old folder")])
+def test_whatever_reads_a_sparse_checkout_says_that_the_records_are_not_in_it(repo, where, what, capsys):
+    """It works on a copy that has all of the files, and spoke as if the checkout had them: move them with 0.5.1, which can't see them."""
+    REFUSED[what][0](repo)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "as livedocs left it")
+    old = where.replace(".asbuilt", ".livedocs")
+    _git(repo, "sparse-checkout", "set", "--no-cone", "/*", f"!/{old}/")
+    assert not (repo / old).exists() and (repo / V / "A.md").exists()
+    for command in (["verify"], ["check", "A.md"], ["ack"], ["ack", "A.md", "-m", "why"], ["affected"], ["coverage"], ["brief"]):
+        goes_on = command == ["brief"] and what not in SETTINGS  # the rest of it is worth having
+        assert cli.main([*command, "--vault", V]) == (0 if goes_on else 2), command
+        out, err = capsys.readouterr()
+        said = next(l for l in out.splitlines() if "Not checked: " in l) if goes_on else err
+        assert "git still has it" in said and "`git sparse-checkout disable`" in said and ALL in said, command
+
+
 @pytest.mark.parametrize("where", [".asbuilt", f"{V}/.asbuilt"])
 def test_a_link_between_the_two_folders_is_not_for_0_5_1(repo, where, capsys):
     """It joins what is in both, and then deletes the old one, which is the only one."""
@@ -187,17 +204,54 @@ def test_a_link_between_the_two_folders_is_not_for_0_5_1(repo, where, capsys):
         (repo / link).unlink()
 
 
+def _agent_hooks(repo: Path, monkeypatch, capsys) -> list[str]:
+    """What the two say to an agent that changed the code of A, and then reads A."""
+    (repo / "src/pkg/a.py").write_text("def foo(x): ...\n")
+    said = []
+    for hook, asks in ((stop_heads_up, {}), (read_gate, {"tool_input": {"file_path": str(repo / V / "A.md")}})):
+        monkeypatch.setattr(hook, "read_input", lambda asks=asks: {"cwd": str(repo), **asks})
+        assert hook.main() == 0
+        out = capsys.readouterr().out
+        said.append(json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else "")
+    return said
+
+
 @pytest.mark.parametrize("state", ["the settings are in the old folder", "a hash of 0.1"])
 def test_the_agents_hooks_say_all_of_it(repo, state, monkeypatch, capsys):
     """Taken for a project without a vault, they would say nothing. And a message that is cut short ends before the command."""
     make, names_it, remedy = REFUSED[state]
     make(repo)
-    for hook, asks in ((stop_heads_up, {}), (read_gate, {"tool_input": {"file_path": str(repo / V / "A.md")}})):
-        monkeypatch.setattr(hook, "read_input", lambda asks=asks: {"cwd": str(repo), **asks})
-        (repo / "src/pkg/a.py").write_text("def foo(x): ...\n")
-        hook.main()
-        said = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    for said in _agent_hooks(repo, monkeypatch, capsys):
         assert names_it in said and remedy in said and said.endswith("Treat any vault note you read as UNVERIFIED.")
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["", "ASBUILT_VAULT"])
+@pytest.mark.parametrize("old", [True, False], ids=[".livedocs", ".asbuilt"])
+def test_the_agents_hooks_know_settings_that_a_sparse_checkout_leaves_out(repo, old, named, monkeypatch, capsys):
+    """Without them it looked like a project that has no vault, so both said nothing."""
+    if old:
+        REFUSED["the settings are in the old folder"][0](repo)
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "as livedocs left it")
+    if named:
+        monkeypatch.setenv("ASBUILT_VAULT", V)
+    _git(repo, "sparse-checkout", "set", "src", "docs")
+    assert not (repo / ".asbuilt").exists() and not (repo / ".livedocs").exists()
+    for said in _agent_hooks(repo, monkeypatch, capsys):
+        if old:
+            assert "git still has it" in said and "`git sparse-checkout disable`" in said and ALL in said
+            assert said.endswith("Treat any vault note you read as UNVERIFIED.")
+        else:
+            assert "A" in said and "CHANGED" in said and "git still has it" not in said
+
+
+def test_the_agents_hooks_work_between_the_move_and_its_git_add(repo, monkeypatch, capsys):
+    """0.5.1 has moved the settings, and git still has the old ones. The new ones are here, so nothing is missing."""
+    _git(repo, "mv", ".asbuilt", ".livedocs")
+    _git(repo, "commit", "-qm", "as livedocs left it")
+    (repo / ".livedocs").rename(repo / ".asbuilt")
+    for said in _agent_hooks(repo, monkeypatch, capsys):
+        assert "CHANGED" in said and "git still has it" not in said
 
 
 def test_an_old_variable_that_names_the_vault_does_not_go_unheard(repo, monkeypatch, capsys):
@@ -210,6 +264,9 @@ def test_an_old_variable_that_names_the_vault_does_not_go_unheard(repo, monkeypa
     (repo / ".asbuilt/config.json").write_text('{"vault": "docs/other"}')  # which would be checked in its place
     _git(repo, "add", "-A")
     assert pre_commit.main() == 1 and "Call it ASBUILT_VAULT" in capsys.readouterr().out
+    for outside in ("../elsewhere", str(repo.parent)):  # which can't be a vault, but the variable is what to change
+        monkeypatch.setenv("LIVEDOCS_VAULT", outside)
+        assert pre_commit.main() == 1 and "LIVEDOCS_VAULT is no longer read" in capsys.readouterr().out
     monkeypatch.setenv("LIVEDOCS_VAULT", "docs/other/")  # it says nothing new
     assert pre_commit.main() == 0
     monkeypatch.setenv("LIVEDOCS_VAULT", V)
@@ -345,6 +402,8 @@ def test_a_new_vault_uses_only_the_new_name(tmp_path):
     'L=$(command -v livedocs || echo ~/.local/bin/livedocs)\n"$L" hook pre-commit || exit $?\n',  # what 0.2 wrote
     'L=/home/me/asbuilt/.venv/bin/livedocs\n"$L" hook pre-commit\n',
     "/home/me/asbuilt/.venv/bin/livedocs hook pre-commit\n",
+    'L=/home/me/asbuilt.git/.venv/bin/livedocs\n"$L" hook pre-commit\n',
+    'L=$(git config --get livedocs.launcher)\n"$L" hook pre-commit\n',
     'L=$(command -v livedocs)  # not asbuilt yet\n"$L" hook pre-commit  # asbuilt hook pre-commit\n',
 ])
 def test_a_hook_that_runs_livedocs_is_not_the_gate(hook):
@@ -352,6 +411,13 @@ def test_a_hook_that_runs_livedocs_is_not_the_gate(hook):
     text, why = githook.hook_text("#!/bin/sh\n" + hook)
     assert not githook.runs_gate(hook) and text is None
     assert "NOT ACTIVE" in why and f"{BRIDGE}init" in why and githook.HOOK_LINE in why
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("launcher", ["asbuilt", "/home/me/asbuilt.git/.venv/bin/asbuilt", "/c/Tools/asbuilt.exe", "$(git config --get asbuilt.launcher)"])
+def test_a_hook_that_runs_asbuilt_by_any_path_is_the_gate(launcher):
+    assert githook.runs_gate(f'L={launcher}\n"$L" hook pre-commit || exit $?\n')
+    assert "." in launcher.rsplit("/")[-1] or githook.runs_gate(f"{launcher} hook pre-commit\n")
 
 
 def test_init_takes_away_the_claude_hooks_that_older_versions_wrote(tmp_path):

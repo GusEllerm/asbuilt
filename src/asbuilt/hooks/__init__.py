@@ -85,10 +85,18 @@ def vault_rel_for(repo: Path, cfg: Config | None = None) -> str | None:
     """The vault path, from ASBUILT_VAULT or the repository's config.json (`cfg`: from these settings)."""
     from .. import config
     vault = os.environ.get("ASBUILT_VAULT") or (cfg or config.load(repo)).vault
+    if not vault and cfg is None:  # a sparse checkout may leave the settings out, and that isn't a project without a vault
+        from ..workspace import staged_config
+        vault = staged_config(repo).vault
     here = config.vault_path(repo, vault) if vault else None
     old = os.environ.get("LIVEDOCS_VAULT")
-    if old and not os.environ.get("ASBUILT_VAULT") and config.vault_path(repo, old) != here:  # it was meant to be checked, and wouldn't be
-        raise config.ConfigError("LIVEDOCS_VAULT is no longer read. Call it ASBUILT_VAULT")
+    if old and not os.environ.get("ASBUILT_VAULT"):
+        try:
+            same = config.vault_path(repo, old) == here
+        except config.ConfigError:  # a path outside the repository, and that message doesn't name the variable
+            same = False
+        if not same:  # it was meant to be checked, and wouldn't be
+            raise config.ConfigError("LIVEDOCS_VAULT is no longer read. Call it ASBUILT_VAULT")
     return here
 
 

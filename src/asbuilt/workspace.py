@@ -94,6 +94,8 @@ class RecordStore:
     @property
     def stamps(self) -> st.Stamps:
         if self._stamps is None:
+            if self.ws.is_copy:  # old ones that are in the copy may not be here, for 0.5.1 to move
+                st.refuse_old(self.ws.git_root / self.ws.vault_rel, staged=(self.ws.vault / config.OLD_FOLDER / "stamps.jsonl").exists())
             self._stamps = st.load(self.ws.vault, notes=self._notes)
         return self._stamps
 

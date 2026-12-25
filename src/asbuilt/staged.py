@@ -59,7 +59,9 @@ def tree(repo: Path, vault_rel: str) -> Iterator[Path]:
         lock = tmp / "drift.lock"
         if not lock.exists():
             lock.write_text("version = 1\n")
-        here, there = config.file(repo), config.file(tmp)
+        # Old settings that only git has are refused as that. Found in the copy, they would sound as if they were here, for 0.5.1 to move.
+        here = config.file(repo, staged=(tmp / config.OLD_FOLDER / "config.json").exists())
+        there = config.file(tmp)
         if not there.exists() and here.exists():  # a clone that keeps it out of git
             there.parent.mkdir(exist_ok=True)
             shutil.copy(here, there)
@@ -87,14 +89,14 @@ def complete(repo: Path, vault_rel: str) -> Iterator[Path]:
 def join(repo: Path, vault_rel: str) -> list[str]:
     """Settle a merge conflict in the records by keeping what both sides have. By hand that is easy to get wrong:
     git's conflict covers only the lines that differ, so in drift.lock both sides together often aren't a
-    table any more. Returns the files that had one."""
+    table any more. Returns the files that had one. A byte that isn't UTF-8 stays as it is: whoever reads the records next says where it is."""
     done = []
     for rel in records(repo, vault_rel):
         p = repo / rel
-        text = p.read_text(encoding="utf-8") if p.is_file() else ""
+        text = p.read_text(encoding="utf-8", errors="surrogateescape") if p.is_file() else ""
         new = drift_io.joined(repo, text) if rel == "drift.lock" else st.joined(text)
         if new is not None:
-            writer.replace_file(p, new.encode("utf-8"))
+            writer.replace_file(p, new.encode("utf-8", "surrogateescape"))
             gitx.run(repo, "add", "--", rel)
             done.append(rel)
     return done

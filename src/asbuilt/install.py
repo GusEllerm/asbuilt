@@ -301,7 +301,8 @@ def _update_block(text: str, vault_rel: str) -> str | None:
     after = re.compile(r"^#{1,2} ", re.M).search(text, m.end())
     body = text[m.end():after.start() if after else len(text)]
     was = re.search(r"^Notes under `(.+?)/` are bound", body, re.M)  # the vault may have moved since
-    generic: Callable[[str], str] = lambda t: t.replace(f"`{was[1]}/" if was else "`{vault}/", "`{vault}/")
+    # Once: after it comes `path/to/file.py#name`, and a vault may be called `path` too.
+    generic: Callable[[str], str] = lambda t: t.replace(f"`{was[1]}/" if was else "`{vault}/", "`{vault}/", 1)
     for digest, n in _UNMARKED_BLOCKS.items():
         words = generic(body).split()[:n]
         if len(words) == n and hashlib.sha256(" ".join(words).encode(errors="surrogateescape")).hexdigest()[:16] == digest:

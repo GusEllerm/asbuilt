@@ -150,10 +150,10 @@ def _binding_out(b: Binding) -> dict[str, Any]:
 
 
 def _binding_in(v: dict[str, Any]) -> Binding:
-    b = Binding(sig=_untag(v["fp"]), deco=_untag(v["deco"]), qualnames=v["qualnames"], members=dict(v["members"]))
-    if not (isinstance(b.qualnames, list) and all(isinstance(x, str) for x in (*b.qualnames, *b.members, *b.members.values()))):
+    fp, deco, names, members = v["fp"], v["deco"], v["qualnames"], dict(v["members"])
+    if not (isinstance(names, list) and all(isinstance(x, str) for x in (fp, deco, *names, *members, *members.values()))):
         raise ValueError("a binding holds something else than names and hashes")
-    return b
+    return Binding(sig=_untag(fp), deco=_untag(deco), qualnames=names, members=members)
 
 
 def now_iso() -> str:
@@ -220,6 +220,15 @@ def _note_of(line: bytes) -> str:
     except (ValueError, KeyError, TypeError, RecursionError):
         raise Unreadable(f"stamps.jsonl has a line that is no stamp: {line[:40].decode(errors='replace')!r}. If that is from a "
                          "merge conflict, `asbuilt ack` keeps the stamps of both sides") from None
+
+
+def _hash_of(line: bytes) -> str | None:
+    """The hash of the text that a line is about, without parsing the rest of it."""
+    m = _HASH_FIELD.search(line)
+    try:
+        return m[1].decode() if m else None
+    except UnicodeDecodeError:
+        return Stamp.from_json(line).note_hash  # raises, and says whose stamp it is
 
 
 class Unreadable(RuntimeError):
@@ -354,10 +363,10 @@ def _former(vault: Path, lines: list[bytes], notes: Texts | None = None) -> list
     it, so the merge has the stamp of its text under a name that is gone. Left there, a change to what
     the edit named passed."""
     gone = {n for n in {_note_of(l) for l in lines} if not (vault / n).is_file()}
-    orphans = {m[1].decode(): i for i, l in enumerate(lines) if (m := _HASH_FIELD.search(l)) and _note_of(l) in gone}
+    orphans = {h: i for i, l in enumerate(lines) if (h := _hash_of(l)) and _note_of(l) in gone}
     if not orphans:
         return []
-    known = {(_note_of(l), m[1].decode()) for l in lines if (m := _HASH_FIELD.search(l))}
+    known = {(_note_of(l), _hash_of(l)) for l in lines}
     there = notes() if notes else texts(vault)
     return [(i, new) for h, i in orphans.items() if (new := next((n for n in there.get(h, ()) if (n, h) not in known), None))]
 

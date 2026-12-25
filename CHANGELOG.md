@@ -44,6 +44,8 @@ and `init` says so. What stays for good: `livedocs: snapshot` in a note, and `.l
 - A stamp that was cut off or damaged, and a note that isn't UTF-8, are named, with what to do. `verify` ends with 2, a commit is
   blocked, and `brief` says that nothing was checked and prints the rest. `verify` and `brief` ended in a traceback, and `verify` with 1,
   which says that a note needs somebody.
+- The same goes for a `drift.lock` that has a number, say, where a path belongs. `ack` ended in a traceback if either file had a byte in it
+  that isn't UTF-8. It names the damage now, and still settles a merge conflict in that file.
 
 **Settings and files**
 
@@ -57,6 +59,8 @@ and `init` says so. What stays for good: `livedocs: snapshot` in a note, and `.l
   message. `verify` ended in a traceback, and with 1, which says that a note needs somebody.
 - A config file with a line of many thousand opening brackets is read at once. It took seconds.
 - `signatures` reads Python files that begin with a byte-order mark. It saw no names in them, so their changes were not listed.
+- In a sparse checkout that leaves out `.asbuilt/`, the hooks for Claude Code find the settings in git. They took it for a project
+  without a vault, and said nothing about any note.
 - `coverage` also says of a mention that it waits for a `.toml` file which isn't `git add`ed yet, as it did for `.json` and code.
 - Names in a file with a line break in its path are found.
 

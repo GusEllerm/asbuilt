@@ -197,7 +197,10 @@ BROKEN_CODES = frozenset({"symbol_not_found", "file_not_found"})
 
 def parse_lock(text: str) -> dict[tuple[str, str], str]:
     try:
-        return {(b["doc"], b["target"]): b["sig"] for b in tomllib.loads(text).get("bindings", ())}
+        lock = {(b["doc"], b["target"]): b["sig"] for b in tomllib.loads(text).get("bindings", ())}
+        if not all(isinstance(x, str) for (doc, target), sig in lock.items() for x in (doc, target, sig)):
+            raise TypeError("a binding holds something else than text")
+        return lock
     except (tomllib.TOMLDecodeError, KeyError, TypeError) as e:
         raise DriftError(f"drift.lock can't be read ({e}). If that is from a merge conflict, `asbuilt ack` keeps the bindings of both "
                          "sides") from None

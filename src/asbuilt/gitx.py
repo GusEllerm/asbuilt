@@ -29,8 +29,8 @@ def paths(repo: str | Path, *args: str) -> list[str]:
 
 
 def tracked(repo: str | Path, path: str) -> bool:
-    """Whether git's index has this file, in the checkout or not."""
-    return bool(paths(repo, "ls-files", "--", path))
+    """Whether git's index has this file, in the checkout or not. Without `:(literal)`, `docs/[v]` finds `docs/v` too, and `:v` nothing."""
+    return bool(paths(repo, "ls-files", "--", f":(literal){path}"))
 
 
 def grep(repo: str | Path, *args: str) -> list[str]:

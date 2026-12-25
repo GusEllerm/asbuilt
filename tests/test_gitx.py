@@ -34,6 +34,19 @@ def test_diff_base_survives_shared_and_recurring_sigs(tmp_path):
     assert gitx.blob_at(repo, c1, "nope") is None
 
 
+def test_a_file_is_tracked_by_its_name_and_not_by_a_pattern(tmp_path):
+    git = lambda *a: subprocess.run(["git", "-C", str(tmp_path), *a], check=True, capture_output=True)
+    git("init", "-q")
+    names = ["docs/[v]/x", "docs/v*/x", ":v/x", ":(top)/x"]
+    for name in (*names, "docs/v/x"):
+        (tmp_path / name).parent.mkdir(parents=True)
+        (tmp_path / name).write_text("x")
+    git("add", "docs/v/x")
+    assert gitx.tracked(tmp_path, "docs/v/x") and not any(gitx.tracked(tmp_path, n) for n in names)
+    git("add", "-A")
+    assert all(gitx.tracked(tmp_path, n) for n in names) and not gitx.tracked(tmp_path, "docs/?/x")
+
+
 NAMES = ['a.md', 'Café "x" \\y.md', 'ends in \\', '\\"', "it's.md", "tab\there", "a\u2028b", "日本.md", "\x07 bell", "\x7f"]
 
 

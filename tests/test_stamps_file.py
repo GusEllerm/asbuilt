@@ -144,7 +144,7 @@ GOOD = st.Stamp("A.md", "sha256:1", {"a.py#f": st.Binding("0011", "2233", ["f"],
         ("bindings", {"a.py#f": {"fp": "drift:0", "deco": "", "qualnames": ["f"], "members": ["f"]}}),
         ("bindings", {"a.py#f": {"fp": "drift:0", "deco": "", "qualnames": ["f"], "members": [["f", 1]]}}),
         ("bindings", {"a.py#f": {"fp": "drift:0", "deco": "", "qualnames": [1], "members": []}}),
-        ("bindings", {"a.py#f": {"fp": 0, "deco": "", "qualnames": [], "members": []}}),
+        *(("bindings", {"a.py#f": {"fp": "drift:0", "deco": "", "qualnames": [], "members": []} | {k: x}}) for k in ("fp", "deco") for x in (0, None, [], {}, ["drift:0"])),
         ("mentions", []), ("mentions", {"a.py#f": 1}), ("mentions", {"a.py#f": [["f()"]]}), ("mentions", {"a.py#f": [["f()", "3"]]}),
         ("unresolved", None), ("dangling", "f"), ("ambiguous", [1]), ("stamped", 5), ("reason", None), ("snapshot", 1), ("acks", "1")]),
 ])
@@ -161,6 +161,17 @@ def test_a_damaged_stamp_is_unreadable_and_nothing_else(damage):
 def test_a_line_that_is_not_utf_8_is_unreadable():
     with pytest.raises(st.Unreadable):
         st.Stamp.from_json(GOOD.to_json().encode().replace(b"A.md", b"\xe9.md"))
+
+
+@pytest.mark.unit
+def test_a_hash_that_is_not_utf_8_is_unreadable_too_when_its_note_is_gone(tmp_path):
+    """Such a stamp may be of a note that has another name now, and its hash is what tells."""
+    (tmp_path / "B.md").write_text("b")
+    st.stamps_path(tmp_path).parent.mkdir(parents=True)
+    st.stamps_path(tmp_path).write_bytes(GOOD.to_json().encode().replace(b"sha256:1", b"sha256:\xe9") + b"\n")
+    for reads in (lambda: st.load(tmp_path), lambda: st.former_names(tmp_path, "B.md")):
+        with pytest.raises(st.Unreadable, match="the stamp of A.md in stamps.jsonl is damaged"):
+            reads()
 
 
 @pytest.mark.unit

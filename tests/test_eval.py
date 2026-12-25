@@ -10,10 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from asbuilt import gitx
+from asbuilt import config, gitx
 from _helpers import _git, needs_drift
 
 EVAL = Path(__file__).resolve().parents[1] / "eval"
+needs_eval = pytest.mark.skipif(not EVAL.is_dir(), reason="the sdist has no eval/")
 
 
 def _run(script: str, *args: object) -> str:
@@ -22,8 +23,23 @@ def _run(script: str, *args: object) -> str:
     return r.stdout
 
 
+@pytest.mark.unit
+@needs_eval
+def test_a_replayed_commit_goes_by_the_settings_that_counted_then(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(EVAL)
+    import replay
+    old, new = tmp_path / ".livedocs/config.json", tmp_path / ".asbuilt/config.json"
+    old.parent.mkdir()
+    old.write_text('{"vault": "old"}')
+    replay._settings_of_today(tmp_path)
+    assert config.load(tmp_path).vault == "old" and new.exists()
+    old.write_text('{"vault": "older", "file_anchors": true}')  # a late merge brought it back
+    replay._settings_of_today(tmp_path)
+    assert config.load(tmp_path) == config.Config(vault="old") and not old.exists()
+
+
 @needs_drift
-@pytest.mark.skipif(not EVAL.is_dir(), reason="the sdist has no eval/")
+@needs_eval
 def test_a_replay_and_its_grading(mini_repo, tmp_path):
     (mini_repo / ".asbuilt").rename(mini_repo / ".livedocs")  # a history begins as the versions of its day left it
     (mini_repo / ".livedocs/config.json").write_text('{"vault": "vault", "file_anchors": true}')
