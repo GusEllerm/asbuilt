@@ -1,0 +1,183 @@
+"""What the notes of a vault say, and which note is what (`asbuilt.vault`). Nothing here needs git."""
+
+import pytest
+
+from asbuilt import vault as vt
+from asbuilt.config import MemoryConfig
+
+pytestmark = pytest.mark.unit
+
+
+def _vault(folder, *notes, memory=vt.USUAL, **texts):
+    """A vault with these notes; a text may be given by the note's name."""
+    for rel in notes:
+        p = folder / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(texts.get(p.stem, f"# {p.stem}\n\nWords.\n"))
+    return vt.Vault.load(folder, memory)
+
+
+# --- what a text says
+
+@pytest.mark.parametrize("text, summary", [
+    ('---\nsummary: ""\n---\n# T\n\nFirst one. Second.\n', "First one."), ("---\nsummary: |-\n  Kept\n  here.\ntags: [a]\n---\n", "Kept here."),
+    ("---\nsummary: >\n  Folded.\n---\n", "Folded."), ("---\nsummary: It goes\n  on.\ntags: a\n---\n", "It goes on."),
+    ("---\ndescription: 'It''s'\n---\n", "It''s"), ("# T\n\n```sh\nmake it\n```\n\nA line\nthat goes on. More.\n", "A line that goes on."),
+    ("# T\n\n1. One.\n\n*As of today.*\n", "*As of today.*"), ("# T\n", "")])
+def test_what_a_note_says_it_is_about(text, summary):
+    assert vt.Note("T.md", text).summary == summary
+
+
+def test_a_section_ends_where_the_next_of_its_level_begins():
+    text = "# T\n\n## One\n\na\n\n### Below\n\nb\n\n```sh\n# no heading\n```\n\n## Status ##\n\n## Where things stand\n\nc\n"
+    assert [(s.title, s.level, s.start, s.end) for s in vt.sections(text)] == [
+        ("T", 1, 1, 20), ("One", 2, 3, 14), ("Below", 3, 7, 14), ("Status", 2, 15, 16), ("Where things stand", 2, 17, 20)]
+    assert vt.find(text, vt.STATUS).title == "Where things stand"  # the other has nothing in it
+    assert vt.find("# Status\n\nThe whole note.\n", vt.STATUS) is None
+
+
+def test_an_item_goes_on_until_the_next_one():
+    lines = "- one\n  goes on\n  - its own detail\n- two\n\nA paragraph\nof two lines.\n\n| ID | What |\n|---|---|\n| 1 | a |\n".split("\n")
+    assert [(i.start, i.end, i.text) for i in vt.items(lines, 10)] == [
+        (10, 12, "- one goes on - its own detail"), (13, 13, "- two"), (15, 16, "A paragraph of two lines."), (20, 20, "| 1 | a |")]
+    assert [vt.plain(t) for t in ("- two", "3. three", "## Four", "| 1 | a \\| b |")] == ["two", "three", "Four", "1 — a \\| b"]
+
+
+def _status(*rows):
+    return vt.sections("## Status\n\n" + "\n".join(rows) + "\n")[0]
+
+
+def test_an_entry_is_as_old_as_its_newest_line():
+    s = _status(*(f"- Entry {i} " + "goes on " * 50 + "\n  to its end." for i in range(6)))
+    days = {0: 2, 1: 2, 2: 2, 3: 2, 4: 2}
+    ages = {line: (float(days.get((line - 3) // 2, 1)), "c") for line in range(3, 15)} | {14: (3.0, "c")}  # the last line of the last entry
+    shown, left = vt.entries(s, ages)
+    assert [t[:7] for t in shown] == ["Entry 0", "Entry 1", "Entry 2", "Entry 5"] and left == 2
+
+
+def test_a_status_entry_is_cut_only_if_the_space_is_needed():
+    long = "- Carts " + "work well " * 100 + "to the end."
+    assert vt.entries(_status(long), {})[0][0].endswith("to the end.")
+    old = ["- **Next:** payments.", "- Release 1", "  - **Next**: refunds."]
+    shown, left = vt.entries(_status(*old, *[long] * 5), {3: (1.0, "a"), 4: (1.0, "a"), 5: (1.0, "a")} | {n: (2.0, "b") for n in range(6, 11)})
+    assert shown[:2] == ["**Next:** payments.", "**Next**: refunds."] and left == 2  # older than the rest, and shown all the same
+    assert all(t.endswith(" …") for t in shown[2:])
+
+
+def test_a_decision_without_a_date_has_that_of_its_line():
+    log = "# Log\n\n- D1\n- D2\n- D3\n"
+    noon = 1767268800.0  # 2026-01-01T12:00Z
+    made, waiting = vt.decisions(log, lambda: {3: (noon, "a"), 4: (noon + 86400, "b")})
+    assert made == [("2026-01-02", "D2"), ("2026-01-01", "D1")] and waiting == []  # nothing is known of the third
+
+    def ages():
+        raise AssertionError("asked git for the age of lines that have dates")
+    assert vt.decisions("- 2026-01-01: D1\n- D2\n", ages)[0] == [("2026-01-01", "D1")]
+
+
+def test_a_link_is_found_however_it_is_written():
+    notes = [vt.Note(r, "") for r in ("Rules.md", "Design/Carts.md", "Old/Carts.md", "Start Here.md")]
+    text = "[[carts#How|it]] [[Old/Carts]] [r](./Rules.md#x) [s](Start%20Here.md) [[Rules]] [[Nowhere]] [out](https://a.b/c)"
+    assert [n.rel for n in vt.linked(text, notes)] == ["Design/Carts.md", "Old/Carts.md", "Rules.md", "Start Here.md"]
+
+
+@pytest.mark.parametrize("task, found", [("how the store keeps the state of a card", ["Relay.md"]), ("cardStates", ["Relay.md"]), ("expire", ["Expired.md"]),
+                                         ("art", []), ("what is it for", [])])
+def test_a_task_finds_notes_by_its_words(task, found):
+    notes = [vt.Note("Relay.md", "# Relay\n\nWhere each card's states are kept.\n"), vt.Note("Expired.md", "# Expired\n\nIt started then.\n"),
+             vt.Note("Theory.md", "# Theory of the thing\n\nHow it is, and what the plan for it was.\n")]
+    assert list(vt.scores(task, notes)) == found
+
+
+# --- which note is what, by the names that vaults have
+
+def test_what_is_no_note_of_a_vault(tmp_path):
+    (tmp_path / "Gone.md").symlink_to("nowhere.md")
+    (tmp_path / "folder.md").mkdir()
+    v = _vault(tmp_path, "A.md", ".trash/B.md", ".obsidian/C.md", "Templates/D.md", "Old/Templates/E.md", "Old/F.md")
+    assert list(v.notes) == ["A.md", "Old/F.md"]
+
+
+@pytest.mark.parametrize("notes, home", [
+    (["Status.md", "Start Here.md", "home.md"], "home.md"), (["README.md", "Index.md"], "Index.md"), (["Sub/Home.md", "Where.md"], "Where.md"),
+    (["Sub/Home.md", "B.md"], None)])
+def test_the_usual_home_note(tmp_path, notes, home):
+    v = _vault(tmp_path, *notes, Where="# W\n\n## Status\n\nFine.\n")
+    assert (v.home and v.home.rel) == home and not v.missing
+
+
+def test_the_usual_decision_log_and_session_logs(tmp_path):
+    v = _vault(tmp_path, "Archive/Decision Log.md", "Log/Decisions.md", "Decision.md", ".trash/Decisions.md",
+               "Sessions/Sessions.md", "Sessions/1 Start.md", "Work sessions/2026/2 Carts.md", "Work sessions/2026/2026.md", "A session.md")
+    assert v.decision_log.rel == "Decision.md" and [n.rel for n in v.session_logs] == ["Sessions/1 Start.md", "Work sessions/2026/2 Carts.md"]
+    assert vt.Vault({}).decision_log is vt.Vault({}).home is None
+
+
+def test_a_note_that_only_says_what_its_folder_is():
+    long = "It says it all. " * 50
+    said = lambda rel, text, memory=vt.USUAL: vt.is_folder_note(vt.Note(rel, text), memory)
+    assert said("Design/Design.md", "Short.") and not said("Design/Design.md", long) and not said("Design/Carts.md", "Short.")
+    assert said("Sessions/Sessions.md", long) and not said("Journal/Journal.md", long)
+    assert said("Journal/Journal.md", long, MemoryConfig(sessions_dir="Journal"))
+
+
+# --- and by the settings
+
+NOTES = ("Home.md", "Decision Log.md", "Sessions/1 Start.md", "Templates/T.md", "docs/Front page.md", "docs/adr/Log.md", "docs/journal/2 Carts.md",
+         "docs/journal/journal.md", "docs/journal/2026/3 Pay.md", "docs/journal2/4 No.md", "old/docs/journal/5 No.md", "docs/forms/F.md", "old/docs/forms/G.md")
+
+
+@pytest.mark.parametrize("slash", ["", "/"])
+@pytest.mark.parametrize("dot", ["", "./"])
+def test_a_vault_with_names_of_its_own(tmp_path, slash, dot):
+    memory = MemoryConfig(f"{dot}docs/Front page.md", f"{dot}docs/adr/Log.md", f"{dot}docs/journal{slash}", f"{dot}docs/forms{slash}")
+    v = _vault(tmp_path, *NOTES, memory=memory)
+    assert (v.home.rel, v.decision_log.rel, [n.rel for n in v.session_logs]) == \
+        ("docs/Front page.md", "docs/adr/Log.md", ["docs/journal/2 Carts.md", "docs/journal/2026/3 Pay.md"])
+    assert set(NOTES) - set(v.notes) == {"docs/forms/F.md"} and not v.missing  # and `Templates/` is a folder like others then
+
+
+def test_one_setting_leaves_the_others_as_they_were(tmp_path):
+    usual = _vault(tmp_path, *NOTES)
+    assert (usual.home.rel, usual.decision_log.rel, [n.rel for n in usual.session_logs]) == ("Home.md", "Decision Log.md", ["Sessions/1 Start.md"])
+    for key, said in {"home": "docs/Front page.md", "decision_log": "docs/adr/Log.md", "sessions_dir": "docs/journal", "templates_dir": "docs/forms"}.items():
+        v = vt.Vault.load(tmp_path, MemoryConfig(**{key: said}))
+        same = {"home": v.home.rel == "Home.md", "decision_log": v.decision_log.rel == "Decision Log.md",
+                "sessions_dir": len(v.session_logs) == 1, "templates_dir": "Templates/T.md" not in v.notes}
+        assert {k for k, unchanged in same.items() if not unchanged} == {key}
+
+
+def test_a_setting_that_leads_nowhere_finds_nothing_else_instead(tmp_path):
+    memory = MemoryConfig("Hom.md", "Sessions", "Session", "Template")
+    v = _vault(tmp_path, *NOTES, memory=memory)
+    assert v.home is v.decision_log is None and v.session_logs == [] and "Templates/T.md" in v.notes
+    assert v.missing == {"memory.home": "Hom.md", "memory.decision_log": "Sessions", "memory.sessions_dir": "Session", "memory.templates_dir": "Template"}
+    assert not _vault(tmp_path / "new", "Log/Log.md", "T/N.md", memory=MemoryConfig(sessions_dir="Log", templates_dir="T")).missing  # no log yet
+    hidden = MemoryConfig(home=".trash/Home.md", decision_log="Templates/T.md")
+    assert not vt.Vault.load(tmp_path, hidden).home and not vt.Vault.load(tmp_path, hidden).decision_log
+
+
+def test_what_else_is_among_the_session_logs_is_none_of_them(tmp_path):
+    memory = MemoryConfig("Log/Here.md", "Log/Decisions.md", "Log", "Log/Forms")
+    v = _vault(tmp_path, "Log/Decisions.md", "Log/1 Start.md", "Log/Here.md", "Log/Forms/New log.md", memory=memory)
+    assert [n.rel for n in v.session_logs] == ["Log/1 Start.md"] and not vt.is_session_log("Log/Forms/New log.md", memory)  # as on another branch
+
+
+@pytest.mark.parametrize("memory, homes", [
+    (vt.USUAL, {"Home.md", "start here.md", "INDEX.md"}), (MemoryConfig(home="docs/Front page.md"), {"docs/Front page.md"}),
+    (MemoryConfig(home="./Home.md"), {"Home.md"}), (MemoryConfig(home="docs/Home.md"), {"docs/Home.md"})])
+def test_which_note_is_the_home_note(memory, homes):
+    every = {"Home.md", "start here.md", "INDEX.md", "docs/Front page.md", "docs/Home.md", "A.md", "Home page.md"}
+    assert {n for n in every if vt.is_home(n, memory)} == homes
+
+
+def test_a_name_in_the_other_unicode_form_is_the_same_name():
+    """A Mac keeps the one that a program gave it, and people type the other."""
+    composed, apart = "Caf\u00e9/Log.md", "Cafe\u0301/Log.md"
+    for said, there in ((composed, apart), (apart, composed)):
+        assert vt.is_home(there, MemoryConfig(home=said)) and vt.is_decision_log(there, MemoryConfig(decision_log=said))
+        assert vt.is_session_log(there, MemoryConfig(sessions_dir=said.split("/")[0])) and vt.is_template(there, MemoryConfig(templates_dir=said.split("/")[0]))
+
+
+def test_the_limit_for_a_home_note_is_said_in_one_place():
+    assert vt.HOME_MAX_WORDS == MemoryConfig().home_max_words == 2000

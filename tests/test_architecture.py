@@ -18,6 +18,7 @@ import asbuilt
 # From the bottom up. A module uses what is below it, and in a layer that says so its own layer as well.
 LAYERS = [
     ("primitives", True, "config gitx mentions names workflows writer"),
+    ("vault", False, "vault"),
     ("languages", True, "langs langs.base langs.configkeys langs.python langs.typescript astdiff"),
     ("records", True, "drift_io stamps staged workspace"),
     ("names", False, "symbols"),
@@ -113,6 +114,12 @@ def test_every_module_has_its_layer_and_uses_only_what_is_below():
     sources = _package()
     assert sources.keys() - {"asbuilt"} == RANK.keys(), "a new module needs a place in LAYERS"
     assert _wrong_way(sources) == []
+
+
+@pytest.mark.unit
+def test_a_vault_is_read_without_git_records_or_code():
+    """The layer below has `gitx` in it, too."""
+    assert _imports(_package())["asbuilt.vault"] - {"asbuilt"} == {"asbuilt.config", "asbuilt.mentions", "asbuilt.names"}
 
 
 @pytest.mark.unit

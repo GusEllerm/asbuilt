@@ -291,7 +291,7 @@ def _check(session: SnapshotSession, changed: list[str], waiting: dict[str, list
               "that code, do it now.")
     for line in told:
         print(f"asbuilt: {line}" if not line.startswith(" ") else line)
-    for note in brief.grown(repo, snap, vault_rel, [r.stamp.note for r in stamped]):
+    for note in brief.grown(repo, snap, vault_rel, [r.stamp.note for r in stamped], session.ws.config.memory):
         print(f"asbuilt: {note}")
     if skipped := au.unparsed(reports):
         print(f"asbuilt: {skipped}")

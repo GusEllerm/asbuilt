@@ -28,7 +28,8 @@ PATH_ANCHOR_MAX_LINES = 600  # the user's choice (D18) from TS Run 1's threshold
 @dataclass(frozen=True)
 class MemoryConfig:
     """`"memory"`: where this vault keeps what a session starts from, as paths in the vault. None: found by its
-    usual name. Nothing reads these yet: `brief` and `new-vault` still go by the names alone."""
+    usual name. `vault` says which note is which by these: for `brief`, for the gate's word on a home note that has grown too long, and
+    for `new-vault`, which makes them."""
 
     home: str | None = None
     decision_log: str | None = None
@@ -98,7 +99,7 @@ def read(raw: dict[str, Any]) -> Config:
                           '"file", "default-export" or a number of lines'),
         file_anchors=_get(raw, "file_anchors", False, lambda v: isinstance(v, bool), "true or false"),
         memory=MemoryConfig(path("home"), path("decision_log"), path("sessions_dir"), path("templates_dir"),
-                            _get(memory, "home_max_words", 2000, _count, "a number of words, or 0", "memory.")),
+                            _get(memory, "home_max_words", MemoryConfig.home_max_words, _count, "a number of words, or 0", "memory.")),
     )
 
 
