@@ -516,19 +516,20 @@ class Brief:
         beside the rest, before the brief does without it."""
         until = None if audit_timeout is None else time.monotonic() + audit_timeout
         late = f"drift check timed out (>{audit_timeout:g}s); run asbuilt verify" if audit_timeout is not None else ""
+        to_copy = None if audit_timeout is None else audit_timeout / 2
         audit: Future[tuple[au.VaultAudit | str, Mapping[tuple[str, str], str]]]
         with contextlib.ExitStack() as stack:
             try:
                 # Of a sparse checkout the check needs a complete copy. It is made here, because the thread ends with the command and
                 # wouldn't tidy it up. It gets half of the time: what is too large to copy also takes long to remove.
-                root = stack.enter_context(staged.complete(self.repo, self.vault_rel, None if audit_timeout is None else audit_timeout / 2))
+                root = stack.enter_context(staged.complete(self.repo, self.vault_rel, to_copy))
                 ws = self.ws if root == self.repo else self.ws.with_files_root(root)
                 audit = _aside(lambda: self.audit(ws, until, late))  # drift takes seconds on a large vault; git and the notes don't wait for it
-            except subprocess.TimeoutExpired as e:
+            except subprocess.TimeoutExpired:  # what Python 3.12 says of the time in it is what was left of it
                 with contextlib.suppress(drift_io.DriftError):
                     self.lock = drift_io.lock(self.repo)
                 audit = Future()
-                audit.set_result((f"this sparse checkout took too long to complete (>{e.timeout:g}s); run asbuilt verify", self.lock))
+                audit.set_result((f"this sparse checkout took too long to complete (>{to_copy:g}s); run asbuilt verify", self.lock))
             title = next((s.title for s in vt.sections(self.home.text)), "") if self.home else ""
             title = self.repo.resolve().name if title.lower() in ("", *vt.HOMES) else title
             intro = cut(self.home.summary, 350) if self.home else ""
