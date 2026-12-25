@@ -39,7 +39,7 @@ Also in the changelog. Without `memory`, `brief` and `new-vault` print and write
 
 - **A daemon thread, not an executor with `shutdown(wait=False)`.** With that, the error leaves `render()` at once, but Python waits for an executor's threads when it ends, so the command still hung until drift was done: 25 s with a drift that takes 25 s, and that can be 180 s. A test runs the command and measures it. Such a thread tidies nothing up when the command ends, so the copy that a sparse checkout needs is made, and removed, by the main thread.
 - **`brief` says when a setting leads to no note.** The brief only asked for None. A misspelt path would have looked like a vault without a status.
-- **`new-vault` refuses two kinds of setting:** a `home` or `decision_log` that doesn't end in `.md`, which would be no note, and a path that a Mac finds only because it ignores case. `sessions/*` matches nothing in `Sessions/`, so the logs there would be checked, and stop commits.
+- **`new-vault` refuses settings that can't work,** first of two kinds: a `home` or `decision_log` that doesn't end in `.md`, which would be no note, and a path that a Mac finds only because it ignores case. `sessions/*` matches nothing in `Sessions/`, so the logs there would be checked, and stop commits. The architect asked for more of this; see below.
 - **A home note, a decision log or a template that the settings put in `sessions_dir` isn't a session log.** Otherwise the decision log could be shown as the newest one.
 
 ## What an independent review found
@@ -54,20 +54,33 @@ An agent compared old and new on about 14,600 generated vaults, 171 small reposi
 6. A template could be shown as another branch's session log, and a misspelt `templates_dir` was passed over.
 7. One of the new tests accepted "checked" for every kind of note.
 
+## The architect's review of `650160a`
+
+The user passed it on (D43): three must-fixes and some polish, before the merge. Each was real, and each has a test in the file that owns the subject.
+
+1. **What is a session log.** `brief` asks that of paths from another branch, which `Vault.load` has not sorted out. So a branch that only added `Sessions/Templates/Session log.md`, or something in `.trash/`, had that shown as its session log, and a `Decision Log.md` in `Sessions/` was both. `is_session_log` now asks the same functions as everything else: hidden, home note, decision log, template.
+2. **Places that get in each other's way.** `new-vault` made vaults in which `brief` missed what had just been made, or in which nothing checked the home note. `_fit_together` goes through all the paths it plans, compares them as a Mac does (on every system, because a Mac may check the repository out), and refuses before anything is written. Beside what the review listed it stops five more: a name that is a note and a folder, where the old code gave up halfway and left half a vault; `Reference/Review ….md`; a folder for logs or templates that is `Modules/`; session logs inside the templates, where `brief` finds none; and one that has the usual name of the other, such as `decision_log: "Home.md"` beside an `Index.md`.
+3. **The test with a slow drift** left a `sleep` running. It ends exactly that process now, by its id.
+
+Polish: the usual names only count for `.md` files, `./Home.md` is `Home.md`, a decision log with a name of its own has that as its title, and the test about a sparse checkout no longer runs drift beside the removal of its copy.
+
+What `new-vault` can't stop: somebody who changes `memory` later by hand can still put the home note among the session logs.
+
 ## Verification
 
-- 1116 tests pass, 1 is skipped. The unit tests are 359 of them (303 before this stage) and take 3 to 5 seconds. ruff and strict mypy are clean, and neither package has `eval/` in it.
+- 1128 tests pass, 1 is skipped. The unit tests are 362 of them (303 before this stage) and take 2 to 9 seconds, depending on what else the machine does. ruff and strict mypy are clean, and neither package has `eval/` in it.
 - **`brief` and `new-vault` without settings, before and after:** 105 commands on copies of ten real projects and three new vaults, with code and notes changed past the gate, and with `drift.lock` missing or in conflict. The same output and exit codes, and the same files in the new vaults. One line differed, because a commit became a day old between the two runs.
-- **76 faults put into the new code,** each in a copy of its own: a test notices every one. The first run had missed four of 66, and those got tests.
+- **76 faults put into the new code,** each in a copy of its own: a test notices every one. The first run had missed four of 66, and those got tests. After the architect's review 26 more, for what it changed: the first run missed one, which has a test now.
+- **`new-vault` with 526 random settings,** on a Mac: in the 221 vaults that it made, `brief` finds everything and the commit checks what it should. The 305 it refused have nothing written in them. 160 of those are refused for a name alone, and the other 145 break the code from before the review. An earlier round had found the case of the `Index.md`.
 - `asbuilt brief` with an error in it and a drift that takes 25 seconds ends after 0.4 s. On `main` it took 25 s.
 
 ## Open threads / next steps
 
-- **The pull request waits for the architect's review.** Nothing after it is started. Gate C of the blueprint comes before stage 7: `brief` without settings as before, the settings working in `brief` and `new-vault`, and `brief` ending with 0 where the records are missing or in conflict. All three have tests.
+- **The pull request waits for the architect's last look** at the fixes above. Nothing after it is started. Gate C of the blueprint comes before stage 7: `brief` without settings as before, the settings working in `brief` and `new-vault`, and `brief` ending with 0 where the records are missing or in conflict. All three have tests.
 - **For stage 7:** a line of the stamps that is cut off in the middle, and a note that isn't UTF-8, both end `verify` and `brief` in a traceback, with exit code 1. No commit passes by it, but nobody is told what to do. `main` did the same. `Stamp.from_json` is the place to raise `Unreadable`.
 - **For stage 7:** `scaffold._memory` finds `.livedocs/` through `names.folder`, like everything else that has to go.
 - A file name that a Mac keeps in decomposed Unicode counts as not bound in `brief`. It did before too.
-- A home note or decision log that the settings put under `sessions_dir` or `templates_dir` is a snapshot by `snapshot_globs`, so nothing checks it. `new-vault` doesn't say so.
+- `new-vault` refuses a home note or decision log under `sessions_dir` or `templates_dir`. If the settings are changed later by hand, nothing says that such a note isn't checked.
 - With `sessions_dir` set, a log that has the name of its own folder (`journal/monday/monday.md`) counts as the note about that folder, by the rule in the brief.
 - `brief` reads `drift.lock` twice: in the audit, and for "Read next".
 - `docs/guide.md` says nothing of `memory` yet. That is stage 8.
