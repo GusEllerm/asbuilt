@@ -8,8 +8,6 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from . import names
-
 
 def cmd_stamp(args: argparse.Namespace) -> int:
     from . import stamp as stp, stamps as st
@@ -103,7 +101,7 @@ def cmd_rebind(args: argparse.Namespace) -> int:
 
 
 def cmd_compact(args: argparse.Namespace) -> int:
-    from . import install, stamp as stp, stamps as st
+    from . import install, stamp as stp, stamps as st, writer
     vault = Path(args.repo) / args.vault
     p = st.stamps_path(vault)
     try:
@@ -114,7 +112,7 @@ def cmd_compact(args: argparse.Namespace) -> int:
     except (stp.StampError, st.Busy) as e:
         print(f"asbuilt compact: {e}", file=sys.stderr)
         return 2
-    install.install_attributes(names.folder(vault), install.Writer(Path(args.repo)))
+    install.install_attributes(p.parent, writer.Writer(Path(args.repo)))
     print(f"kept {kept} of {before} stamps ({size / 1e6:.1f} MB → {(p.stat().st_size if p.exists() else 0) / 1e6:.1f} MB); "
           "the dropped ones are superseded" + (", or their note is gone" if gone else "") + ", and stay in git history")
     if gone:
@@ -178,15 +176,6 @@ def _resolve(args: argparse.Namespace) -> None:
         if not args.vault:
             raise SystemExit("asbuilt: which folder holds the notes? Nothing here says yet: `asbuilt init --vault <path>` sets it")
     args.vault = config.vault_path(args.repo, args.vault)
-    if not getattr(args, "dry_run", False):
-        names.take_cache(Path(args.repo) / args.vault)
-
-
-def main_livedocs() -> int:
-    """The command's old name. Scripts read `signatures` and hooks run `hook`, so those stay quiet."""
-    if len(sys.argv) > 1 and sys.argv[1] not in ("hook", "signatures"):
-        print("note: livedocs is now called asbuilt; this command keeps working under both names.", file=sys.stderr)
-    return main()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -214,9 +203,8 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("ack", usage="asbuilt ack [-h] [--repo REPO] [--vault VAULT] [--by BY] [NOTE ... -m WHY] ...",
                        help="say that notes are still right, and why; without notes: ack what can't have made one wrong, list the rest")
     _common(s)
-    step = lambda kind: lambda value: (kind, value)
-    s.add_argument("--note", dest="steps", action="append", type=step("note"), help=argparse.SUPPRESS)
-    s.add_argument("-m", "--reason", dest="steps", action="append", type=step("why"), metavar="WHY",
+    s.add_argument("--note", dest="steps", action="append", type=lambda value: ("note", value), help=argparse.SUPPRESS)
+    s.add_argument("-m", "--reason", dest="steps", action="append", type=lambda value: ("why", value), metavar="WHY",
                    help="why the notes named since the last -m are still right")
     s.add_argument("--by", default="human")
     s.set_defaults(fn=cmd_ack)
@@ -227,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--by", default="human")
     s.set_defaults(fn=cmd_rebind)
 
-    s = sub.add_parser("compact", help="keep only the stamps still in use (for a stamps file written before 0.2.3)")
+    s = sub.add_parser("compact", help="keep one stamp per note, also where a merge left several, and none of a note that is gone")
     _common(s)
     s.set_defaults(fn=cmd_compact)
 
@@ -297,7 +285,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if hasattr(args, "vault") and args.cmd != "new-vault":
             _resolve(args)
-        return args.fn(args)
+        rc: int = args.fn(args)
+        return rc
     except (Busy, ConfigError, DriftError, GitError, Unreadable, SetupError) as e:
         print(f"asbuilt: {e}", file=sys.stderr)
         return 2
@@ -411,8 +400,6 @@ def cmd_install(args: argparse.Namespace) -> int:
     if p.exists():
         print("existing stamps found: after an upgrade, run `asbuilt rebind` once and commit, so that notes nobody edits bind by the "
               "current rules too.")
-        if p.stat().st_size > 1_000_000:
-            print(f"{p.relative_to(repo)} is {p.stat().st_size / 1e6:.0f} MB, mostly superseded stamps: `asbuilt compact` drops them.")
     if never := stp.unchecked(repo, args.vault):
         print(stp.never_stamped(never) + ". Then commit.")
     from . import config
@@ -443,7 +430,8 @@ def cmd_new_vault(args: argparse.Namespace) -> int:
 def cmd_hook(args: argparse.Namespace) -> int:
     mod = {"pre-commit": "pre_commit", "stop": "stop_heads_up", "read-gate": "read_gate"}[args.name]
     import importlib
-    return importlib.import_module(f"asbuilt.hooks.{mod}").main()
+    rc: int = importlib.import_module(f"asbuilt.hooks.{mod}").main()
+    return rc
 
 
 if __name__ == "__main__":

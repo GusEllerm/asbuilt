@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import __version__
+from .config import bridge
 from .writer import Writer
 
 TOOL_DIRS = "$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"  # uv/pipx/drift's installer, Homebrew
@@ -41,42 +42,16 @@ fi
 """ + _END
 PRE_COMMIT = _SHEBANG + _BODY
 
-# The texts `init` wrote when the tool was called livedocs (0.2, then 0.1), to recognise and replace.
-_EARLIER = (f"""# livedocs: block the commit while a staged code change leaves a vault note unreconciled (D11/D14).
-# Versioned in .githooks/; activated per clone with `git config core.hooksPath .githooks`
-# (livedocs init does this). Skipping with --no-verify is caught by the same check in CI.
-# GUI apps (the Obsidian Git plugin, IDEs) run hooks with a minimal PATH, so after PATH this tries the
-# launcher this clone recorded at init (git config livedocs.launcher, never versioned) and the usual
-# install directories, which also lets livedocs find drift.
-L=$(command -v livedocs 2>/dev/null)
-[ -n "$L" ] || {{ L=$(git config --get livedocs.launcher 2>/dev/null); [ -x "$L" ] || L=""; }}
-PATH="$PATH:{TOOL_DIRS}"; export PATH
-[ -n "$L" ] || L=$(command -v livedocs 2>/dev/null)
-if [ -z "$L" ]; then
-  echo "livedocs: not found (PATH, git config livedocs.launcher, ~/.local/bin); install it (uv tool install livedocs) and run livedocs init, or commit with --no-verify." >&2
-  exit 1
-fi
-exec "$L" hook pre-commit
-""", """# livedocs: block the commit while a staged code change leaves a vault note unreconciled (D11/D14).
-# Versioned in .githooks/; activated per clone with `git config core.hooksPath .githooks`
-# (livedocs init does this). Skipping with --no-verify is caught by the same check in CI.
-if ! command -v livedocs >/dev/null 2>&1; then
-  echo "livedocs: not on PATH; install it (uv tool install livedocs) or commit with --no-verify." >&2
-  exit 1
-fi
-exec livedocs hook pre-commit
-""")
-
 HOOK_LINE = "asbuilt hook pre-commit || exit $?"
 FIRST = "before any other command"  # a hook often ends in `exec` or `exit`, and nothing after that runs
-_CALL = re.compile(r"""(?:(?<![\w.])(?<!\w-)(?:asbuilt|livedocs)|\$\{?(\w+))[}"']* +hook +pre-commit""")
 
 
-def runs_gate(text: str) -> bool:
+def runs_gate(text: str, tool: str = "asbuilt") -> bool:
     """Whether a hook calls the gate: by name, or through a variable it set to asbuilt's launcher. One that
     only mentions asbuilt, or runs another tool's `hook pre-commit`, doesn't."""
     code = "\n".join(l for l in text.split("\n") if not l.lstrip().startswith("#"))
-    return any(m[1] is None or re.search(rf"\b{m[1]}=[^\n]*(asbuilt|livedocs)", code) for m in _CALL.finditer(code))
+    calls = re.finditer(rf"""(?:(?<![\w.])(?<!\w-){tool}|\$\{{?(\w+))[}}"']* +hook +pre-commit""", code)
+    return any(m[1] is None or re.search(rf"\b{m[1]}=[^\n]*{tool}", code) for m in calls)
 
 
 def hook_text(text: str | None) -> tuple[str | None, str]:
@@ -86,11 +61,11 @@ def hook_text(text: str | None) -> tuple[str | None, str]:
     text = text.replace("\r\n", "\n")  # sh can't run a hook with CRLF line endings
     if _START in text and _END in text:
         return text[:text.index(_START)] + _BODY + text[text.index(_END) + len(_END):], ""
-    for body in _EARLIER:
-        if body in text:
-            return text.replace(body, _BODY), ""
     if runs_gate(text):
         return None, "it is this project's own hook, and it already runs asbuilt"
+    if runs_gate(text, "livedocs"):
+        return None, ("it runs livedocs, as asbuilt was called until 0.3, so the gate is NOT ACTIVE. 0.5.1 replaces what livedocs wrote there: "
+                      f"{bridge('init')}. In a hook of your own, put this line in place of the one that runs livedocs: {HOOK_LINE}")
     return None, f"asbuilt didn't write it, so the gate is NOT ACTIVE yet. Add this line to it, {FIRST}: {HOOK_LINE}"
 
 
@@ -135,7 +110,7 @@ def _text(path: Path) -> str:
 
 def _leads_here(text: str) -> bool:
     """Whether a hook, or a hook manager's settings, run the gate, or run something that does."""
-    return runs_gate(text) or re.search(r"^[^#\n]*(\.githooks/|\b(asbuilt|livedocs)-gate\b)", text, re.M) is not None
+    return runs_gate(text) or re.search(r"^[^#\n]*(\.githooks/|\basbuilt-gate\b)", text, re.M) is not None
 
 
 _HANDS_OVER = re.compile(r"^[^#\n]*\bgit\b[^#\n]* config\b[^#\n]* (?:--get(?:-all)?|get)\b[^#\n]*\bcore\.hooksPath\b", re.M)

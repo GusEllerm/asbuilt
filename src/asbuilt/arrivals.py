@@ -49,7 +49,7 @@ class _Wanted:
             mentions = [(raw, several, m) for raw, several in waits for m in mn.mentions(f"`{raw}`")]
             p = repo / vault_rel / note
             words = not all(sy.names_code(m) for *_, m in mentions) and p.is_file()  # a word counts in "until `word`"
-            awaited = mn.awaited(p.read_text(encoding="utf-8")) if words else ()
+            awaited = mn.awaited(st.read_note(repo / vault_rel, note)) if words else ()
             for raw, several, m in mentions:
                 if not sy.names_code(m) and raw not in awaited:
                     continue
@@ -110,7 +110,7 @@ def unbound(records: RecordStore, idx: Callable[[], sy.SymbolIndex], only: set[s
         p = ws.vault / note
         if s.snapshot or not (s.unresolved or s.ambiguous) or (only is not None and note not in only) or not p.exists():
             continue
-        text = p.read_text(encoding="utf-8")
+        text = st.read_note(ws.vault, note)
         if st.note_hash(text) != s.note_hash or ws.is_snapshot(note, text):
             continue
         waits = {*s.unresolved, *s.ambiguous}

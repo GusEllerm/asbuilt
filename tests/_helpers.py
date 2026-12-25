@@ -71,15 +71,25 @@ def clone(made, to):
     return to
 
 
-# What `livedocs init` 0.2 wrote to AGENTS.md
-BLOCK_0_2 = """## Live documentation (livedocs)
+# What `init` wrote to AGENTS.md before it put its lines around it, for the vault docs/vault
+BLOCK_0_5_1 = """## Live documentation (asbuilt)
+
+Before you start, run `asbuilt brief`: where the project stands and how old that is, what changed since, which
+notes to trust and which to read. `asbuilt brief <words or paths>` finds the notes about a task.
 
 Notes under `docs/vault/` are bound to the code they mention (names in backticks). A pre-commit gate blocks
 any commit that changes code a note mentions until the note is reconciled: edit the note and commit
-again (the commit stamps it), or if the note is still correct run
-`livedocs stamp <note> --ack --reason "<why>"`, `git add -A`, and commit. New and edited notes are stamped
-by the commit that contains them; nothing else to run. `livedocs affected` lists the notes your
-uncommitted changes touch; `livedocs coverage` shows which claims are anchored. In notes, name symbols
-(`getProjects()`, `Box.area`, `<ProjectCard />`): a path to a large module (over 600 lines) binds only
-its default export, and a path to a small one binds the whole file, so every change to it asks again.
+again (the commit stamps it), or if it is still right run `asbuilt ack <note> ... -m "<why>"` and commit.
+New and edited notes are stamped by the commit that contains them; nothing else to run. `asbuilt affected`
+lists the notes your uncommitted changes touch; `asbuilt coverage` shows which claims are checked.
+
+In notes, name the code a sentence is about: `getProjects()`, `Box.area`, `<ProjectCard />`,
+`package.json#scripts.build`. Where several files define a name, write `path/to/file.py#name`. A path to a
+Python file binds nothing by itself, and a path to a JSON or TOML file only says that the file exists. A path to
+a TypeScript, JavaScript or Astro module of up to 600 lines binds the whole file, so every change to it asks; a
+path to a larger one binds only its default export. When you write that something isn't there yet, say until
+when: "no export yet, until `run_export()`". The commit that adds it then asks about that line.
 """
+BLOCK_0_5_0 = BLOCK_0_5_1.replace(BLOCK_0_5_1[BLOCK_0_5_1.index("A path to a\nPython"):BLOCK_0_5_1.index("When you write that")], """A path to a
+module of up to 600 lines binds the whole file, so every change to it asks; a path to a larger one binds only
+its default export, and a path to a JSON or TOML file only says that the file exists. """)

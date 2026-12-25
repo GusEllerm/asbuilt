@@ -95,7 +95,7 @@ def check(repo: str | Path, vault_rel: str, note: str, *, drift_json: dict[str, 
     if text is None:
         if not note_path.exists():
             return Report(note, UNKNOWN, ["note-missing"])
-        text = note_path.read_text(encoding="utf-8")
+        text = st.read_note(ws.vault, note)
     current = st.note_hash(text)
 
     note_stamps = records.stamps.for_note(note)
@@ -210,11 +210,8 @@ def check(repo: str | Path, vault_rel: str, note: str, *, drift_json: dict[str, 
         if by_key and not changed_members and all(q in binding.members for q in binding.qualnames if q):
             continue  # another key changed
         if a["result"] != "fresh" or deco_now != binding.deco or changed_members:
-            found = _findings_for(ws, code, doc, target, binding, text, stamp, current_text)
-            if a["result"] == "fresh" and deco_now == binding.deco and all(f.kind == astdiff.UNCHANGED for f in found):
-                continue  # an old hash couldn't tell, and the text it was made from is the same
             state = _worse(state, CHANGED)
-            findings.extend(found)
+            findings.extend(_findings_for(ws, code, doc, target, binding, text, stamp, current_text))
     warnings = [f"mentions `{d}`, which does not exist in src" for d in stamp.dangling]
     report = Report(note, state, reasons, findings, stamp, warnings)
     if edited:
@@ -230,7 +227,7 @@ def _is_what_was_checked(git_repo: Path, content: bytes, target: str, b: st.Bind
     if langs.backend_for(path) and b.members:  # drift's fingerprint leaves out decorators, so it can't tell alone
         src = content.decode("utf-8", "replace")
         return (not top or astdiff.decorator_hash(src, top, path=path) == b.deco) \
-            and all(astdiff.member_matches(h, src, q, path=path, first=True) for q, h in b.members.items())
+            and all(astdiff.member_matches(h, src, q, path=path) for q, h in b.members.items())
     return drift_io.fingerprint(target, content, git_repo) == b.sig
 
 
@@ -310,7 +307,7 @@ _ALL_OF = re.compile(r"#\*(:\d+)?\s*$")  # `package.json#*`: every change counts
 def _by_key(path: str, raws: list[list[Any]], cfg: config.Config) -> bool:
     """Whether this whole-file binding stands for the keys the note names, plus the claim that the file is
     there (P42). Read from the note's own words, so it holds for stamps made before the rule."""
-    whole = cfg.whole_files == "file" or any(_ALL_OF.search(raw) for raw, _ in raws)
+    whole = cfg.path_anchors == "file" or any(_ALL_OF.search(raw) for raw, _ in raws)
     return langs.keyed(path) is not None and not whole
 
 
@@ -488,11 +485,9 @@ def _findings_for(ws: Workspace, code: CodeView, doc: str, target: str, binding:
             ch = astdiff.Change(astdiff.UNCHANGED, sx(was_src, q) if was_src else None, sx(now_src, q))
         elif was_src is not None:
             ch = astdiff.classify(was_src, now_src, q, path=path)
-            h = binding.members.get(q, "")
-            if ch.kind in (astdiff.UNCHANGED, astdiff.COMMENT_ONLY) and ":" in h and not astdiff.covers_first_only(h, now_src, q, path=path):
-                # The member hash (current scheme) says this changed; the source text must not overrule it,
-                # or the gate would ack a real change as benign. 0.1's bare Python hashes, which have no
-                # scheme to say what they cover, and those of a first definition are left to the text.
+            if ch.kind in (astdiff.UNCHANGED, astdiff.COMMENT_ONLY) and q in binding.members:
+                # The member hash says this changed; the source text must not overrule it, or the gate would ack a real
+                # change as benign.
                 ch = astdiff.Change(astdiff.BODY, ch.was, ch.now)
         else:
             ch = astdiff.Change("unknown-base", None, sx(now_src, q))

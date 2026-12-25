@@ -1,4 +1,8 @@
-"""Repo-level configuration: .asbuilt/config.json at the repository root."""
+"""What this tool's folders are called, and repo-level configuration: .asbuilt/config.json at the repository root.
+
+It also says what to do about what an older version left (`from_livedocs`, `bridge`). This one reads none of it. The last that does is
+0.5.1, and it brings a project up to date.
+"""
 
 from __future__ import annotations
 
@@ -14,12 +18,38 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import names
 from .mentions import frontmatter_end
+
+FOLDER = ".asbuilt"  # at the repository root with the settings, and in the vault with the stamps
+OLD_FOLDER = ".livedocs"  # until 0.3, when the tool was called livedocs
+HIDDEN = (FOLDER, OLD_FOLDER, ".obsidian", ".trash")  # folders in a vault that hold no notes (Obsidian moves deleted ones to .trash)
+COPY = "asbuilt-index-"  # how the name of a folder with a copy of the staged tree begins (`staged.tree`)
 
 
 class ConfigError(ValueError):
     pass
+
+
+def in_hidden(path: str | Path) -> bool:
+    """Whether a path inside a vault lies in a folder that holds no notes."""
+    return any(p in HIDDEN for p in Path(path).parts)
+
+
+def bridge(*commands: str) -> str:
+    """How to run these commands of the last version that reads what older ones wrote."""
+    return " && ".join(f"uvx 'asbuilt==0.5.1' {c}" for c in commands)
+
+
+def from_livedocs(there: Path, name: str, *, staged: bool = False) -> str | None:
+    """What to do about a file in the old folder, or None if there is none: `there` is the file, and `name` what to call it. `staged`:
+    git's index has it. Read as if it weren't there, it would leave notes unchecked without a word. An old folder with only a cache in it
+    says nothing: git doesn't track that, so it stays behind when the rest moves."""
+    if there.exists():
+        return (f"{name} is from livedocs, as asbuilt was called until 0.3, and this version doesn't read it. Move it with 0.5.1, which also "
+                f"brings the stamps up to date: {bridge('init', 'compact', 'rebind')}. Then `git add -A`, and commit")
+    if staged:
+        return f"{name} was moved or deleted here, but it is still staged. Stage that too: `git add -A`"
+    return None
 
 
 PATH_ANCHOR_MAX_LINES = 600  # the user's choice (D18) from TS Run 1's threshold curve
@@ -49,20 +79,24 @@ class Config:
     action_versions: str = "ask"  # or "pass": a GitHub workflow may use other versions of the same actions without a question
     code_roots: tuple[str, ...] = ()  # none: found
     ignore_paths: tuple[str, ...] = ()  # out of scope (see `ignored`)
-    path_anchors: str | int = PATH_ANCHOR_MAX_LINES  # see `whole_files`
-    file_anchors: bool = False  # 0.1's way to say `"path_anchors": "file"`
+    # Which modules a path in a note binds whole: "file" (each one), "default-export" (none: only the default export binds), or
+    # TS/JS/Astro modules of at most so many lines.
+    path_anchors: str | int = PATH_ANCHOR_MAX_LINES
     memory: MemoryConfig = MemoryConfig()
 
-    @property
-    def whole_files(self) -> str | int:
-        """Which modules a path in a note binds whole: "file" (each one: 0.1's rule), "default-export" (none: only the
-        default export binds), or TS/JS/Astro modules of at most so many lines."""
-        return "file" if self.file_anchors else self.path_anchors
+
+def file(repo: str | Path, *, staged: bool = False) -> Path:
+    """Where the settings are, there or not. Raises `ConfigError` if there are any in the old folder, also beside the new one. `staged`:
+    git's index has them there."""
+    old, new = (Path(repo) / d / "config.json" for d in (OLD_FOLDER, FOLDER))
+    if why := from_livedocs(old, f"{OLD_FOLDER}/config.json", staged=staged):
+        raise ConfigError(why + (f". Or, if {FOLDER}/config.json has all that you need from it, delete it" if old.exists() and new.exists() else ""))
+    return new
 
 
 def load(repo: str | Path, **instead: str | None) -> Config:
     """`instead`: settings that `init` is about to write, so that what they replace may be wrong."""
-    p = names.folder(repo) / "config.json"
+    p = file(repo)
     return read({**parse(p.read_bytes(), p), **{k: v for k, v in instead.items() if v}}) if p.exists() else Config()
 
 
@@ -82,9 +116,12 @@ def parse(text: str | bytes, path: str | Path) -> dict[str, Any]:
 def read(raw: dict[str, Any]) -> Config:
     """The settings that config.json holds. A value that one can't have is said at once, not when something needs it:
     a string where a list belongs was read letter by letter, and `"*"` among those left every note unchecked."""
+    if (old := raw.get("file_anchors")) is not None:  # it said the same as `path_anchors` does until 0.6, and won
+        raise ConfigError('"file_anchors" in config.json is no longer read. ' + (
+            'Delete it: false is what it is without it' if old is False else 'Write "path_anchors": "file" in its place'))
     memory = _get(raw, "memory", {}, lambda v: isinstance(v, dict), "an object, {…}")
 
-    def path(key: str) -> str | None:
+    def place(key: str) -> str | None:
         p: str | None = _get(memory, key, None, _inside, "a path in the vault", "memory.")
         return p
 
@@ -97,8 +134,7 @@ def read(raw: dict[str, Any]) -> Config:
         ignore_paths=_strings(raw, "ignore_paths"),
         path_anchors=_get(raw, "path_anchors", PATH_ANCHOR_MAX_LINES, lambda v: v in ("file", "default-export") or _count(v),
                           '"file", "default-export" or a number of lines'),
-        file_anchors=_get(raw, "file_anchors", False, lambda v: isinstance(v, bool), "true or false"),
-        memory=MemoryConfig(path("home"), path("decision_log"), path("sessions_dir"), path("templates_dir"),
+        memory=MemoryConfig(place("home"), place("decision_log"), place("sessions_dir"), place("templates_dir"),
                             _get(memory, "home_max_words", MemoryConfig.home_max_words, _count, "a number of words, or 0", "memory.")),
     )
 

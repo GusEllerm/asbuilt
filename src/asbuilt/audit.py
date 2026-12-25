@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
-from . import arrivals, checker as ck, drift_io, gitx, names, staged, stamp as stp, stamps as st, symbols as sy
+from . import arrivals, checker as ck, drift_io, gitx, staged, stamp as stp, stamps as st, symbols as sy
 from .checker import Report, ReportDisposition as Is
 from .moves import CodeView
 from .workspace import RecordStore
@@ -89,13 +89,6 @@ def check_failed(rs: list[Report]) -> str | None:
     return next((x.removeprefix(ck.CHECKER_ERROR + ": ") for r in rs for x in r.reasons if x.startswith(ck.CHECKER_ERROR)), None)
 
 
-def two_folders(vault: Path, vault_rel: str) -> str | None:
-    if names.leftover(vault) is None:
-        return None
-    return (f"{vault_rel} has stamps in both {names.OLD_FOLDER}/ and {names.FOLDER}/, because a branch from before the move was merged. "
-            f"`asbuilt init --vault {vault_rel}` puts them together")
-
-
 @dataclass(frozen=True)
 class VaultAudit:
     """What the check says of every note with a stamp or a binding, and what that asks for (`ReportDisposition`)."""
@@ -143,8 +136,6 @@ def audit_vault(records: RecordStore, *, include_arrivals: bool = False, include
                                include_unchecked=include_unchecked, include_ack_counts=include_ack_counts)
     if not ws.vault.is_dir():
         raise CannotVerify(f"there is no vault at {ws.vault_rel}")
-    if why := two_folders(ws.vault, ws.vault_rel):
-        raise CannotVerify(why)
     if why := records_missing(records.lock if (ws.files_root / "drift.lock").exists() else None, records.stamps, ws.vault_rel):
         raise CannotVerify(why)
     code, index = code or CodeView(ws), index or indexed(records)
@@ -166,7 +157,7 @@ def audit_vault(records: RecordStore, *, include_arrivals: bool = False, include
 
 def _ack_counts(records: RecordStore, notes: list[str]) -> dict[str, int]:
     vault = records.ws.vault
-    counts = {n: st.acked(records.stamps.for_note(n), st.note_hash((vault / n).read_text(encoding="utf-8"))) for n in notes if (vault / n).is_file()}
+    counts = {n: st.acked(records.stamps.for_note(n), st.note_hash(st.read_note(vault, n))) for n in notes if (vault / n).is_file()}
     return {n: times for n, times in counts.items() if times}
 
 
@@ -252,8 +243,7 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
     e.g. 0.2's TypeScript symbols replacing whole-file anchors. A new stamp vouches for the code as it is
     now, so a note whose code changed since its stamp is not touched: until 0.2.3 an upgrade marked those
     as verified. A note that already binds what it would bind gets no new stamp (1,027 of one adopter's
-    1,043 rebind stamps said nothing new), unless its hashes are of an older scheme, which can miss a second
-    definition that a merge brings."""
+    1,043 rebind stamps said nothing new)."""
     records = RecordStore.at(repo, vault_rel)
     stp.whole(repo)
     with records.writing():  # what the check says of a note has to hold until the note is stamped
@@ -273,7 +263,7 @@ def _rebind(records: RecordStore, reason: str, by: str) -> Rebound:
         p = ws.vault / note
         if not p.exists():
             continue
-        text_hash = st.note_hash(p.read_text(encoding="utf-8"))
+        text_hash = st.note_hash(st.read_note(ws.vault, note))
         latest = records.previous(note, text_hash, code)
         if latest is None or latest.snapshot:
             continue
@@ -287,7 +277,7 @@ def _rebind(records: RecordStore, reason: str, by: str) -> Rebound:
             out.changed.append(note)
             continue
         # An ack that isn't committed yet has its reason only in the stamp that this one takes the place of.
-        mine = latest.reason and all((s.stamped, s.by, s.reason) != (latest.stamped, latest.by, latest.reason) for s in committed.for_note(note))
+        mine = latest.reason and (note, latest.stamped, latest.by, latest.reason) not in committed
         r = stp.stamp(ws.files_root, ws.vault_rel, note, by=latest.by if mine else by, verdict=st.ACK, reason=latest.reason if mine else reason,
                       idx=index(), only_if_changed=True, rules=True, records=records, code=code)
         if r.ambiguous:

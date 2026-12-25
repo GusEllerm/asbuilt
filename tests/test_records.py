@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from asbuilt import arrivals, audit as au, checker as ck, cli, config, drift_io, githook, gitx, install, moves, names, staged, stamp as stp, stamps as st, workspace, writer
+from asbuilt import arrivals, audit as au, checker as ck, cli, config, drift_io, githook, gitx, install, moves, staged, stamp as stp, stamps as st, workspace, writer
 from asbuilt.hooks import pre_commit, read_gate, stop_heads_up
 from asbuilt.workspace import RecordStore, SnapshotSession, Workspace
 from _helpers import STAMPS, V, _ack, _commit, _git, _note, _state, _sub, _verify, clone
@@ -552,14 +552,14 @@ def test_the_lock_is_out_of_sight_and_each_worktree_has_its_own(repo, tmp_path, 
     with st.writing(repo / V):
         assert not st.held(other) and _elsewhere(lambda: st.put(other, _stamp("X.md"))) is None  # it has its own files
     before = st.lock_path(repo / V)
-    (repo / V / ".asbuilt").rename(repo / V / ".livedocs")  # and it stays where it is when they move
+    (repo / V / ".asbuilt").rename(repo / V / "elsewhere")  # and it stays where it is when they move
     assert st.lock_path(repo / V) == before
 
 
 @pytest.mark.unit
 def test_a_copy_without_git_is_locked_in_its_cache(tmp_path):
     with st.writing(tmp_path):
-        assert st.held(tmp_path) and st.lock_path(tmp_path) == names.cache(tmp_path).resolve() / "write.lock"
+        assert st.held(tmp_path) and st.lock_path(tmp_path) == tmp_path.resolve() / ".asbuilt/cache/write.lock"
     assert not st.held(tmp_path)
 
 

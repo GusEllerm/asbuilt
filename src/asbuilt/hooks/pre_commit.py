@@ -14,13 +14,12 @@ wait instead of blocking (P46): the branch is asked once, by `asbuilt ack` or by
 from __future__ import annotations
 
 import os
-import posixpath
 import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .. import names
+from .. import config
 from . import repo_root, vault_rel_for
 
 if TYPE_CHECKING:
@@ -54,7 +53,7 @@ def _stamp_staged_notes(session: SnapshotSession, staged: list[str], index: Call
         p = ws.vault / note
         if not p.exists():
             continue
-        text = p.read_text(encoding="utf-8")
+        text = st.read_note(ws.vault, note)
         text_hash, dated = st.note_hash(text), ws.is_snapshot(note, text)
         if any(s.note_hash == text_hash and s.snapshot == dated for s in all_stamps.for_note(note)):
             known.append(note)
@@ -76,7 +75,7 @@ def _stamp_staged_notes(session: SnapshotSession, staged: list[str], index: Call
 def _notes_in(paths: list[str], vault_rel: str) -> list[str]:
     """Which of these are notes of the vault, by their path in it."""
     prefix = f"{vault_rel}/"
-    return [p[len(prefix):] for p in paths if p.startswith(prefix) and p.endswith(".md") and not p[len(prefix):].startswith(names.HIDDEN)]
+    return [p[len(prefix):] for p in paths if p.startswith(prefix) and p.endswith(".md") and not p[len(prefix):].startswith(config.HIDDEN)]
 
 
 def main() -> int:
@@ -89,7 +88,6 @@ def main() -> int:
             if (repo / "drift.lock").exists():
                 print("asbuilt: there is no .asbuilt/config.json, so this commit was not checked (run `asbuilt init`)")
             return 0
-        names.take_cache(repo / vault_rel)
         return _gate(repo, vault_rel, cfg)
     except Exception as e:
         # Fail closed at commit time too, but say so plainly.
@@ -98,23 +96,10 @@ def main() -> int:
 
 
 def _gate(repo: Path, vault_rel: str, cfg: Config) -> int:
-    from .. import gitx
+    from .. import gitx, stamps as st
     from ..workspace import RecordStore, Workspace
-    if names.leftover(repo / vault_rel) is not None:
-        from ..audit import two_folders
-        print(f"asbuilt: commit blocked: {two_folders(repo / vault_rel, vault_rel)}. Then `git add -A` and commit again.")
-        return 1
+    st.refuse_old(repo / vault_rel, staged=bool(gitx.paths(repo, "ls-files", "--", f"{vault_rel}/{config.OLD_FOLDER}/stamps.jsonl")))
     changed = gitx.changed_files(repo, cached=True)
-    # `git add -A` on the other side of the move from livedocs, where the rule that ignored the cache isn't.
-    caches = tuple(f"{vault_rel}/{d}/cache/" for d in (names.FOLDER, names.OLD_FOLDER))
-    left = [p for p in changed if p.startswith(caches) and gitx.blob_at(repo, "HEAD", p) is None]
-    if left:
-        gitx.run(repo, "rm", "-q", "--cached", "-f", "--", *left)
-        print(f"asbuilt: left asbuilt's cache out of this commit ({posixpath.commonpath(left) if len(left) > 1 else left[0]}): it is this machine's")
-        changed = gitx.changed_files(repo, cached=True)
-        if not changed and not gitx.merging(repo):
-            print("asbuilt: nothing else is staged, so there is nothing to commit. (To change only the last commit's message, run it again.)")
-            return 1
     if not changed:
         return 0  # the commit has what the last one had
     records = RecordStore(Workspace(repo, repo, vault_rel, cfg))
@@ -176,9 +161,6 @@ def _look(records: RecordStore) -> int:
     nothing = not _notes_in(relevant, vault_rel) and not set(relevant) & records.bound_files(lock) and not waiting
     if nothing and not set(sg.records(repo, vault_rel)) & set(changed):
         return 0
-    if sg.half_moved(repo, vault_rel):
-        print(f"asbuilt: commit blocked: the move from {names.OLD_FOLDER}/ to {names.FOLDER}/ is not staged; `git add -A` both, then commit again.")
-        return 1
     # An ack that isn't staged would not be in the commit, and the copy back at the end would undo it.
     if left_out := sg.left_out(repo, vault_rel):
         print(f"asbuilt: commit blocked: {' and '.join(left_out)} changed since {'they were' if len(left_out) > 1 else 'it was'} "

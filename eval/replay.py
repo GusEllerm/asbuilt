@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from asbuilt import checker as ck, drift_io, gitx, mentions as mn, names, stamp as stp, stamps as st, symbols as sy
+from asbuilt import checker as ck, config, drift_io, gitx, mentions as mn, stamp as stp, stamps as st, symbols as sy
 from asbuilt.workspace import RecordStore
 
 LOCK = "drift.lock"
@@ -92,6 +92,17 @@ def note_events(wt: Path, commit: str, vault_rel: str) -> dict[str, list]:
     return ev
 
 
+def _settings_of_today(wt: Path) -> None:
+    """A commit from before 0.6 may have its settings where, or as, only older versions read them."""
+    old, new = (wt / d / "config.json" for d in (config.OLD_FOLDER, config.FOLDER))
+    if old.exists():
+        new.parent.mkdir(exist_ok=True)
+        old.replace(new)
+    if new.exists() and "file_anchors" in (raw := config.parse(new.read_bytes(), new)):
+        whole = {"path_anchors": "file"} if raw.pop("file_anchors") else {}
+        new.write_text(json.dumps({**raw, **whole}))
+
+
 def _rel(doc: str, vault_rel: str) -> str:
     return doc[len(vault_rel) + 1:] if vault_rel and doc.startswith(vault_rel + "/") else doc
 
@@ -138,8 +149,9 @@ def run(repo: str | Path, vault_rel: str, start: str, end: str, out_dir: str | P
         _git(wt, "read-tree", "-u", "--reset", c)
         # The replay owns the asbuilt state: a repository that already uses asbuilt has its own
         # drift.lock and stamps in the tree, which must not leak into the replay.
-        for d in (names.FOLDER, names.OLD_FOLDER):
+        for d in (config.FOLDER, config.OLD_FOLDER):
             (vault / d / "stamps.jsonl").unlink(missing_ok=True)
+        _settings_of_today(wt)
         for f, carried in ((wt / LOCK, carried_lock), (st.stamps_path(vault), carried_stamps)):
             if carried is not None:
                 f.parent.mkdir(parents=True, exist_ok=True)

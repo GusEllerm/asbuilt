@@ -6,7 +6,6 @@ import json
 import pytest
 
 from asbuilt import audit as au, checker as ck, cli, coverage, stamps as st
-from asbuilt.langs import python
 from _helpers import V, _commit, _git, _note, _sub, _targets, _verify
 
 
@@ -21,13 +20,6 @@ def _stamp(r, note="N.md"):
 
 def _names(r):
     return {t: b.qualnames for t, b in _stamp(r).bindings.items()}
-
-
-def _hashed_as(r, target, q, h):
-    """Rewrite one member hash, as an earlier version would have made it."""
-    s = _stamp(r)
-    s.bindings[target].members[q] = h
-    st.put(r / V, s)
 
 
 STORE = "class C:\n    def load(self):  # c1\n        return 1\n"
@@ -143,34 +135,6 @@ def test_a_second_definition_is_a_change(repo, capsys, mention, code, later):
     _commit(repo, blocked=True)
     out = capsys.readouterr().out
     assert "defined twice in the file now, once before" in out and "was:" not in out
-
-
-@pytest.mark.parametrize("mention, code, target, a, b", [
-    ("P.size", "class P:\n    @property\n    def size(self):\n        return 1\n\n    @size.setter\n    def size(self, v):\n        self.v = v\n",
-     "src/pkg/c.py#P", "= v", "= v * 2"),
-    ("EXTS_X", "EXTS_X = ['a']\nEXTS_X += ['b']\n", "src/pkg/c.py", "'b'", "'c'"),
-])
-def test_a_stamp_that_hashed_only_the_first_definition(repo, mention, code, target, a, b):
-    """0.2 to 0.4 did. Nothing to ask while the code is what it was, and then every definition counts."""
-    _write(repo, "src/pkg/c.py", code)
-    _note(repo, f"See `{mention}`.")
-    _commit(repo)
-    _hashed_as(repo, target, mention, "py2:" + python._member_hash(code, mention))
-    _commit(repo)
-    assert ck.check(repo, V, "N.md").state == ck.FRESH
-    _sub(repo, "src/pkg/c.py", a, b)
-    _commit(repo, blocked=True)
-
-
-def test_rebind_replaces_hashes_of_an_older_scheme(repo, capsys):
-    """They cover the first definition, so they can miss a second one that a merge brings."""
-    _note(repo, "See `foo`.")
-    _commit(repo)
-    _hashed_as(repo, "src/pkg/a.py#foo", "foo", "py2:" + python._member_hash((repo / "src/pkg/a.py").read_text(), "foo"))
-    _commit(repo)
-    assert cli.main(["rebind"]) == 0 and "rebound 1 note;" in capsys.readouterr().out
-    assert _stamp(repo).bindings["src/pkg/a.py#foo"].members["foo"].startswith("py3:")
-    assert cli.main(["rebind"]) == 0 and "rebound 0 notes;" in capsys.readouterr().out
 
 
 def test_a_method_of_the_second_class_of_that_name(repo):
@@ -427,40 +391,16 @@ def test_a_move_goes_where_the_code_went(repo, code, mention):
     ("P.size", "class P:\n    @property\n    def size(self):\n        return 1\n\n    @size.setter\n    def size(self, v):\n        self.v = v\n"),
     ("EXTS_X", "EXTS_X = ['a']\nEXTS_X += ['v']\n"),
 ])
-def test_a_file_that_moves_with_a_stamp_from_before(repo, mention, code):
+def test_a_file_that_moves_with_every_definition_of_a_name(repo, mention, code):
     _write(repo, "src/pkg/c.py", code)
     _note(repo, f"See `{mention}`.")
-    _commit(repo)
-    target = next(iter(_targets(repo)))
-    _hashed_as(repo, target, mention, "py2:" + python._member_hash(code, mention))
     _commit(repo)
     _git(repo, "mv", "src/pkg/c.py", "src/pkg/moved.py")
     _commit(repo)
     assert {t.split("#")[0] for t in _targets(repo)} == {"src/pkg/moved.py"}
-    _hashed_as(repo, target.replace("c.py", "moved.py"), mention, "py2:" + python._member_hash(code, mention))
-    _commit(repo)
     _git(repo, "mv", "src/pkg/moved.py", "src/pkg/again.py")
     _write(repo, "src/pkg/again.py", code.replace("v\n" if "v\n" in code else "'v'", "v * 2\n" if "v\n" in code else "'w'"))
     _commit(repo, blocked=True)  # moved, and the later definition changed
-
-
-# --- older hashes ---
-
-@pytest.mark.parametrize("code, more, mention", [
-    ("def twice():\n    return 1\n", "\n\ndef twice():\n    return 2\n", "twice()"),
-    ("LIMIT = 3\n", "LIMIT = 4\n", "LIMIT"),
-    ("NAMES = ['a']\n", "NAMES += ['b']\n", "NAMES"),
-])
-def test_a_second_definition_after_a_stamp_from_0_1(repo, code, more, mention):
-    _write(repo, "src/pkg/c.py", code)
-    _note(repo, f"See `{mention}`.")
-    _commit(repo)
-    q = mention.removesuffix("()")
-    _hashed_as(repo, next(iter(_targets(repo))), q, python._member_hash(code, q, "0.1 on 3.13"))
-    _commit(repo)
-    assert ck.check(repo, V, "N.md").state == ck.FRESH
-    _write(repo, "src/pkg/c.py", code + more)
-    _commit(repo, blocked=True)
 
 
 def test_what_a_class_adds_to_a_list_is_part_of_it(repo):
@@ -469,23 +409,6 @@ def test_what_a_class_adds_to_a_list_is_part_of_it(repo):
     _commit(repo)
     _write(repo, "src/pkg/c.py", "class K:\n    NAMES = ['a']\n    NAMES += ['b']\n")
     _commit(repo, blocked=True)
-
-
-def test_no_false_word_about_what_a_note_waited_on(repo, capsys):
-    """A 0.4 stamp of a property covers the getter alone, so it can't say that the setter had changed before."""
-    _write(repo, ".asbuilt/config.json", json.dumps({"vault": V, "gate": "branch"}))
-    code = "class P:\n    @property\n    def size(self):\n        return 1\n\n    @size.setter\n    def size(self, v):\n        self.v = v\n"
-    _write(repo, "src/pkg/c.py", code)
-    _note(repo, "See `P.size`.")
-    _commit(repo)
-    _hashed_as(repo, "src/pkg/c.py#P", "P.size", "py2:" + python._member_hash(code, "P.size"))
-    _commit(repo)
-    _git(repo, "checkout", "-qb", "feat")
-    _sub(repo, "src/pkg/c.py", "self.v", "self.w")
-    _sub(repo, f"{V}/N.md", "See", "Look at")
-    capsys.readouterr()
-    _commit(repo)
-    assert "was waiting on" not in capsys.readouterr().out
 
 
 # --- the rest ---

@@ -78,8 +78,10 @@ def repo_root(cwd: str | None) -> Path:
 
 def vault_rel_for(repo: Path, cfg: Config | None = None) -> str | None:
     """The vault path, from ASBUILT_VAULT or the repository's config.json (`cfg`: from these settings)."""
-    from .. import config, names
-    vault = names.env("VAULT") or (cfg or config.load(repo)).vault
+    from .. import config
+    vault = os.environ.get("ASBUILT_VAULT") or (cfg or config.load(repo)).vault
+    if not vault and os.environ.get("LIVEDOCS_VAULT"):  # without a vault there is nothing to check, and this one was meant to be checked
+        raise config.ConfigError("LIVEDOCS_VAULT is no longer read. Call it ASBUILT_VAULT")
     return config.vault_path(repo, vault) if vault else None
 
 
@@ -90,7 +92,7 @@ def in_vault(path: str, repo: Path, vault_rel: str) -> str | None:
     except (ValueError, OSError):
         return None
     s = str(rel)
-    from .. import names
-    if not s.endswith(".md") or names.in_hidden(s):
+    from .. import config
+    if not s.endswith(".md") or config.in_hidden(s):
         return None
     return s

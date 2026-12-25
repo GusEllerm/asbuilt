@@ -11,10 +11,10 @@ import time
 
 import pytest
 
-from asbuilt import audit as au, brief as br, checker as ck, cli, config, drift_io, install, scaffold, stamp as stp, stamps as st, vault as vt
+from asbuilt import audit as au, brief as br, checker as ck, cli, config, drift_io, scaffold, stamp as stp, stamps as st, vault as vt
 from asbuilt.checker import ReportDisposition as Is
 from asbuilt.writer import SetupError
-from _helpers import BLOCK_0_2, STAMPS, V, _ack, _commit, _git, _state, _sub, _verify, clone, template
+from _helpers import STAMPS, V, _ack, _commit, _git, _state, _sub, _verify, clone, template
 
 
 def _write(r, rel, text):
@@ -747,7 +747,7 @@ def test_a_new_vault_leaves_an_existing_claude_md_alone(tmp_path):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (tmp_path / "CLAUDE.md").write_text("# Mine\n")
     scaffold.new_vault(tmp_path, "docs/vault")
-    assert (tmp_path / "CLAUDE.md").read_text().startswith("# Mine\n\n## Live documentation (asbuilt)") and not (tmp_path / "AGENTS.md").exists()
+    assert (tmp_path / "CLAUDE.md").read_text().startswith("# Mine\n\n<!-- >>> asbuilt >>> -->\n## Live documentation (asbuilt)\n") and not (tmp_path / "AGENTS.md").exists()
 
 
 def test_a_new_vault_keeps_the_front_page_that_is_there(tmp_path):
@@ -896,40 +896,3 @@ def test_a_brief_finds_what_a_new_vault_has_made(tmp_path, memory):
     assert not there.missing and there.session_logs == []
     assert (there.home.rel, there.decision_log.rel) == (vt.path(memory.get("home", "Home.md")), vt.path(memory.get("decision_log", "Decision Log.md")))
     assert not any(config.is_snapshot(tmp_path, n.rel, n.text) for n in (there.home, there.decision_log)) and f"vault/{there.home.rel}" in made
-
-
-@pytest.mark.unit
-def test_an_upgrade_replaces_its_own_instructions_and_nothing_else(tmp_path):
-    p = tmp_path / "AGENTS.md"
-    p.write_text("# Agents\n\nMine.\n\n" + BLOCK_0_2 + "Our own rule about `docs/vault/` notes.\n\n## Decisions\n\nAlso mine.\n")
-    install.install_agents_block(tmp_path, "docs/vault")
-    text = p.read_text()
-    assert "asbuilt brief" in text and "livedocs" not in text and "{vault}" not in text
-    assert text.startswith("# Agents\n\nMine.\n\n## Live documentation (asbuilt)\n\nBefore you start")
-    assert text.endswith("\n\nOur own rule about `docs/vault/` notes.\n\n## Decisions\n\nAlso mine.\n")
-    install.install_agents_block(tmp_path, "docs/vault")
-    assert p.read_text() == text
-
-
-@pytest.mark.unit
-def test_an_upgrade_keeps_instructions_somebody_rewrote(tmp_path):
-    p = tmp_path / "AGENTS.md"
-    p.write_text(BLOCK_0_2.replace("blocks\nany commit", "stops\nany commit"))
-    w = install.Writer(tmp_path)
-    install.install_agents_block(tmp_path, "docs/vault", w=w)
-    assert "stops\nany commit" in p.read_text() and "`asbuilt affected`" in p.read_text()
-    assert any("asbuilt brief" in l for l in w.log)
-
-
-@pytest.mark.unit
-def test_an_upgrade_says_what_is_new_where_a_project_wrote_its_own_section(tmp_path):
-    p = tmp_path / "CLAUDE.md"
-    p.write_text("# Mine\n\n`livedocs stamp` the notes you change.\n")
-    w = install.Writer(tmp_path)
-    install.install_agents_block(tmp_path, "docs/vault", w=w)
-    assert p.read_text() == "# Mine\n\n`livedocs stamp` the notes you change.\n"
-    assert any("`livedocs` are now `asbuilt`" in l and "asbuilt brief" in l for l in w.log)
-    p.write_text("# Mine\n\nRun `asbuilt brief` first.\n")
-    w = install.Writer(tmp_path)
-    install.install_agents_block(tmp_path, "docs/vault", w=w)
-    assert not w.log

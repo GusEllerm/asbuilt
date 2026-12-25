@@ -234,7 +234,7 @@ def test_rebind_replaces_whole_file_anchors_and_drops_orphans(ts_repo):
     from asbuilt import drift_io
     cfg = ts_repo / ".asbuilt/config.json"
     (ts_repo / "vault/Modules/util.md").write_text((ts_repo / "vault/Modules/util.md").read_text() + "See `src/lib/util.ts`.\n")
-    cfg.write_text('{"vault": "vault", "file_anchors": true}\n')  # binds the file whole
+    cfg.write_text('{"vault": "vault", "path_anchors": "file"}\n')  # binds the file whole
     stp.stamp(ts_repo, V, "Modules/util.md", by="test")
     assert ("vault/Modules/util.md", "src/lib/util.ts") in drift_io.lock(ts_repo)
     cfg.write_text('{"vault": "vault", "path_anchors": "default-export"}\n')  # a rule under which it doesn't

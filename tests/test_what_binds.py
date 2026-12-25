@@ -342,9 +342,8 @@ def test_text_nested_too_deep_to_parse_defines_nothing():
     assert python.BACKEND.extract_file("x.py", "x = " + "-" * 60_000 + "1").symbols == () and configkeys.keys("x.json", "[" * 100_000) == []
 
 
-@pytest.mark.parametrize("cfg", [{"file_anchors": True}, {"path_anchors": "file"}])
-def test_a_project_can_ask_for_whole_files(config, cfg):
-    (config / ".asbuilt/config.json").write_text(json.dumps({"vault": V, **cfg}))
+def test_a_project_can_ask_for_whole_files(config):
+    (config / ".asbuilt/config.json").write_text(json.dumps({"vault": V, "path_anchors": "file"}))
     _note(config, "See `package.json`.")
     _commit(config)
     _sub(config, "package.json", '"1"', '"2"')
@@ -371,8 +370,6 @@ def test_every_definition_of_a_name_counts(repo, mention, code, a, b):
     _commit(repo)
     _sub(repo, "src/pkg/c.py", a, b + "  # changed")
     _commit(repo, blocked=True)
-    first, q, now = "py2:" + python._member_hash(code, mention.removesuffix("()")), mention.removesuffix("()"), code.replace(a, b)
-    assert astdiff.member_matches(first, now, q, first=True) and not astdiff.member_matches(first, now, q)  # a stamp from before 0.5
 
 
 # --- more of what may arrive ---
@@ -1352,7 +1349,7 @@ def test_a_name_that_only_the_file_has_left_goes_to_what_has_it_now(repo, file, 
 
 def test_a_bare_file_name_that_stops_binding_means_the_code_of_that_name(repo, capsys):
     (repo / "src/pkg/gate.py").write_text("x = 1\n")
-    (repo / ".asbuilt/config.json").write_text('{"vault": "docs/vault", "file_anchors": true}')
+    (repo / ".asbuilt/config.json").write_text('{"vault": "docs/vault", "path_anchors": "file"}')
     _note(repo, "The `gate` decides.")
     _commit(repo)
     assert _targets(repo) == {"src/pkg/gate.py"}
@@ -1474,16 +1471,15 @@ def test_a_word_that_goes_where_other_code_of_the_note_moved_is_announced(repo, 
 
 # --- what the fixes for the ninth review got wrong (found in the tenth)
 
-@pytest.mark.parametrize("setting", [{"path_anchors": "file"}, {"file_anchors": True}])
 @pytest.mark.parametrize("files", [
     {"src/p.ts": "export function server() { return 1; }\n"},
     {"src/p.ts": "export function server() { return 1; }\n", "src/q.ts": "export function server() { return 2; }\n"},
     {"src/server.ts": "export const port = 1;\nexport class App { server = 1; }\nexport function start() { function server() {} }\n"},
 ], ids=["one file", "two files", "the same file"])
-def test_a_file_stays_bound_after_the_setting_is_off_until_the_note_is_edited(repo, setting, files, capsys):
+def test_a_file_stays_bound_after_the_setting_is_off_until_the_note_is_edited(repo, files, capsys):
     """An ack that nobody made, for a comment, moved the tie to a function of that name."""
     (repo / "src/server.ts").write_text("export const port = 1;\n")
-    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": V, **setting}))
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": V, "path_anchors": "file"}))
     _note(repo, "The `server` listens.")
     _commit(repo)
     assert _targets(repo) == {"src/server.ts"}
@@ -1697,14 +1693,14 @@ SERVER = "export const port = 1;\nexport function start() {\n  function server()
 KIND = "export interface Props { kind: number }\nexport const other = 1;\n"
 
 
-@pytest.mark.parametrize("cfg, path, code, text, change", [
-    ({"path_anchors": "file"}, "src/server.mjs", SERVER, "The `server` module has `start.server`; `foo()`.", ("port = 1", "port = 2")),
-    ({"file_anchors": True}, "src/kind.tsx", KIND, "The `kind` module has `Props.kind`; `foo()`.", ("other = 1", "other = 2")),
+@pytest.mark.parametrize("path, code, text, change", [
+    ("src/server.mjs", SERVER, "The `server` module has `start.server`; `foo()`.", ("port = 1", "port = 2")),
+    ("src/kind.tsx", KIND, "The `kind` module has `Props.kind`; `foo()`.", ("other = 1", "other = 2")),
 ])
 @pytest.mark.parametrize("how", ["comment", "ack", "edit", "rebind"])
-def test_a_bound_file_stays_bound_when_the_note_also_names_its_namesake_in_it(repo, cfg, path, code, text, change, how):
+def test_a_bound_file_stays_bound_when_the_note_also_names_its_namesake_in_it(repo, path, code, text, change, how):
     (repo / ".asbuilt").mkdir(exist_ok=True)
-    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": V, **cfg}))
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": V, "path_anchors": "file"}))
     (repo / path).write_text(code)
     _note(repo, text)
     _commit(repo)

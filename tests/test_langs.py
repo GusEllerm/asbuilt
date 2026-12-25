@@ -11,7 +11,6 @@ from asbuilt import astdiff, coverage, install, langs, symbols as sy
 from asbuilt.langs import base, configkeys, python, typescript
 
 PY, TS, KEYS = python.BACKEND, typescript.BACKEND, configkeys.BACKEND
-PY_MATCHES = python.member_matches
 
 
 @pytest.mark.unit
@@ -101,18 +100,19 @@ def test_a_kind_of_file_without_a_backend_is_read_as_python():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("stored", ["", "py2:", "py3:"])
+@pytest.mark.parametrize("stored", ["", "py3:"])
 def test_a_hash_that_is_empty_matches_nothing(stored):
     """Such a record is damaged, and a member that is gone has no hash either."""
     for src in ("LIMIT = 1\n", "", None):
-        assert not PY_MATCHES(stored, src, "LIMIT") and not PY_MATCHES(stored, src, "LIMIT", first=True)
+        assert not astdiff.member_matches(stored, src, "LIMIT")
 
 
 @pytest.mark.unit
 def test_a_hash_of_another_kind_matches_nothing():
     src = "LIMIT = 1\n"
     h = PY.member_hash("a.py", src, "LIMIT").removeprefix("py3:")
-    assert PY_MATCHES("py3:" + h, src, "LIMIT") and not any(PY_MATCHES(tag + h, src, "LIMIT") for tag in ("py4:", "ts1:", "json1:"))
+    same = lambda tag: astdiff.member_matches(tag + h, src, "LIMIT")
+    assert same("py3:") and not any(map(same, ("py4:", "py2:", "", "ts1:", "json1:")))
 
 
 @pytest.mark.unit

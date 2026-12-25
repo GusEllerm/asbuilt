@@ -14,7 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from asbuilt import cli, config, drift_io, githook, hooks, install
+from asbuilt import cli, config, drift_io, githook, hooks, install, scaffold
+from _helpers import BLOCK_0_5_0, BLOCK_0_5_1
 
 BARE_PATH = "/usr/bin:/bin"
 
@@ -171,7 +172,8 @@ def test_init_updates_its_own_text_inside_a_shared_hook(tmp_path):
     hook = repo / ".githooks/pre-commit"
     hook.parent.mkdir()
     before, after = "#!/bin/sh\n# >>> other >>>\nother-tool check || exit $?\n# <<< other <<<\n", "# the end\n"
-    hook.write_text(before + githook._EARLIER[0] + after)
+    was = install.PRE_COMMIT.removeprefix("#!/bin/sh\n").replace("GUI apps", "Some apps")  # as an earlier version had it
+    hook.write_text(before + was + after)
     _init(repo)
     assert hook.read_text() == before + install.PRE_COMMIT.removeprefix("#!/bin/sh\n") + after
 
@@ -228,7 +230,6 @@ def test_a_working_launcher_is_not_repointed_by_another_worktree(tmp_path, monke
 
 
 def test_a_dry_run_lists_what_a_real_run_does_and_changes_nothing(tmp_path):
-    from asbuilt import scaffold
     repo = _new_repo(tmp_path)
     tree = lambda: {p.relative_to(repo).as_posix(): p.read_bytes() for p in repo.rglob("*") if p.is_file()}
     before = tree()
@@ -241,7 +242,7 @@ def test_a_dry_run_lists_what_a_real_run_does_and_changes_nothing(tmp_path):
 
 
 def test_a_new_vault_has_no_dangling_names(tmp_path):
-    from asbuilt import coverage as cov, scaffold
+    from asbuilt import coverage as cov
     repo = _new_repo(tmp_path)
     scaffold.new_vault(repo, "docs/vault")
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
@@ -266,6 +267,165 @@ def test_this_machines_settings_stay_out_of_git(tmp_path, monkeypatch):
     (tmp_path / "r/.gitignore").write_text("dist/\n")
     install.install_claude(tmp_path / "r")
     assert (tmp_path / "r/.gitignore").read_text() == "dist/\n"
+
+
+def _claude(repo, name):
+    p = repo / ".claude" / name
+    return sorted(install._ours(json.loads(p.read_text()))) if p.exists() else None
+
+
+def test_init_keeps_the_claude_hooks_a_project_chose(tmp_path):
+    repo = _new_repo(tmp_path)
+    install.install_claude(repo, shared=True)
+    install.install_claude(repo)  # a plain re-run, as after an upgrade
+    assert _claude(repo, "settings.json") == ["stop"] and _claude(repo, "settings.local.json") is None
+    install.install_claude(repo, read_gate=True)  # for this machine only
+    install.install_claude(repo)
+    assert _claude(repo, "settings.json") == ["stop"] and _claude(repo, "settings.local.json") == ["read-gate"]
+    install.install_claude(repo, shared=True)
+    assert _claude(repo, "settings.json") == ["read-gate", "stop"] and _claude(repo, "settings.local.json") == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("hook, runs", [
+    ('uv run asbuilt hook pre-commit || exit $?\n', True),
+    ('A=$(command -v asbuilt)\nexec "$A" hook pre-commit\n', True),
+    ('exec "${ASBUILT:-asbuilt}" hook pre-commit\n', True),
+    ('# after asbuilt\nB=$(command -v baesian)\n"$B" hook pre-commit\n', False),
+    ('echo "asbuilt is next door"\nB=other\n"$B" hook pre-commit\n', False),
+    ('# asbuilt hook pre-commit\nmake lint\n', False),
+])
+def test_a_hook_that_only_mentions_asbuilt_does_not_run_it(hook, runs):
+    text, why = githook.hook_text("#!/bin/sh\n" + hook)
+    assert text is None and ("already runs asbuilt" in why) == runs and ("NOT ACTIVE" in why) != runs
+
+
+def test_the_managed_hook_lets_later_lines_run(tmp_path):
+    repo = _new_repo(tmp_path)
+    hook = repo / "hook"
+    hook.write_text(githook.PRE_COMMIT + "echo after\n")
+    for code, out in ((0, "ran hook pre-commit\nafter\n"), (3, "ran hook pre-commit\n")):
+        tool = _fake(repo / "bin", f'echo ran "$@"\nexit {code}')
+        r = subprocess.run(["sh", str(hook)], cwd=repo, capture_output=True, text=True, env={"PATH": f"{tool.parent}:{BARE_PATH}", "HOME": "/none"})
+        assert (r.returncode, r.stdout) == (code, out)
+
+
+# --- the instructions in AGENTS.md: `init` replaces what is between its two lines, and nothing else (D9) ---
+
+START, END = "<!-- >>> asbuilt >>> -->\n", "<!-- <<< asbuilt <<< -->\n"
+NOW = install.AGENTS_BLOCK.format(vault="docs/vault")
+UNMARKED = pytest.mark.parametrize("was", [BLOCK_0_5_0, BLOCK_0_5_1], ids=["0.5.0", "0.5.1"])
+CRLF = pytest.mark.parametrize("end", ["\n", "\r\n"], ids=["LF", "CRLF"])
+
+
+def _agents(folder: Path, text: str, *, vault: str = "docs/vault", extra: str = "", name: str = "AGENTS.md") -> tuple[str, list[str]]:
+    """What the file is after `init`, and what that says."""
+    (folder / name).write_bytes(text.encode())
+    w = install.Writer(folder)
+    install.install_agents_block(folder, vault, extra, w)
+    return (folder / name).read_bytes().decode(), w.log
+
+
+@pytest.mark.unit
+@CRLF
+def test_the_block_comes_with_lines_around_it_and_a_second_run_changes_nothing(tmp_path, end):
+    assert NOW.startswith("\n" + START + "## Live documentation (asbuilt)\n") and NOW.endswith("about that line.\n" + END)
+    text, _ = _agents(tmp_path, f"# Rules{end}", extra="Our layout.\n")
+    assert text == ("# Rules\n" + NOW + "\nOur layout.\n").replace("\n", end)
+    for extra in ("Our layout.\n", "", "Another.\n"):
+        assert _agents(tmp_path, text, extra=extra) == (text, [])
+
+
+@pytest.mark.unit
+@CRLF
+@pytest.mark.parametrize("below", ["", "Straight below.\n", "\nOur layout.\n\n## Mine\n\nMore.\n"])
+def test_only_what_is_between_the_lines_is_replaced(tmp_path, end, below):
+    """Whatever stands there: an earlier version's words, or an edit. The vault may be another one by now."""
+    above = "# Rules\n\nSee `notes/`.\n\n"
+    for old in (NOW.strip("\n").replace("docs/vault", "notes"), START + "Some other words.\n\n## Another heading\n" + END.strip()):
+        was = f"{above}{old}\n{below}".replace("\n", end)
+        assert _agents(tmp_path, was)[0] == (above + NOW.lstrip("\n") + below).replace("\n", end)
+
+
+@pytest.mark.unit
+def test_lines_at_the_very_end_or_with_spaces_after_them_count(tmp_path):
+    for was in (START + "x\n" + END.strip(), START.replace("\n", "  \n") + "x\n" + END.replace("\n", "\t\n")):
+        text, log = _agents(tmp_path, "# Rules\n\n" + was)
+        assert text.rstrip("\n") == ("# Rules\n" + NOW).rstrip("\n") and log == ["update AGENTS.md"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("text", [START + "x\n", "x\n" + END, END + "x\n" + START, START + BLOCK_0_5_1, BLOCK_0_5_1 + END], ids=[
+    "no end", "no start", "the wrong way round", "0.5.1 and no end", "0.5.1 and no start"])
+def test_one_line_without_the_other_is_left_alone_and_said(tmp_path, text):
+    """What belongs to the block can't be told. Adding one more, or replacing up to the end of the file, would be worse."""
+    after, log = _agents(tmp_path, "# Rules\n\n" + text + "\nMine.\n")
+    assert after == "# Rules\n\n" + text + "\nMine.\n"
+    assert len(log) == 1 and log[0].startswith("CHECK AGENTS.md") and START.strip() in log[0] and END.strip() in log[0]
+
+
+@pytest.mark.unit
+def test_a_line_of_ours_that_a_project_quotes_above_does_not_take_what_is_between(tmp_path):
+    above = f"# Rules\n\nDon't touch what is below\n{START}\nOurs to write.\n"
+    assert _agents(tmp_path, above + NOW.replace("Before you start", "First")) == (above + NOW, ["update AGENTS.md"])
+
+
+@pytest.mark.unit
+@UNMARKED
+@CRLF
+@pytest.mark.parametrize("below", ["", "\n    indented code\n\nMore.\n", "\n## Next\n", "\nStart at `docs/vault/Home.md`.\n\n# Other\n",
+                                   "\n<!-- baesian:begin -->\n## Decisions (Baesian)\n\nText.\n<!-- baesian:end -->\n"])
+def test_a_block_without_lines_gets_them_and_what_follows_stays_to_the_letter(tmp_path, was, end, below):
+    """Another tool may compare its own block, straight below ours, with what it wrote."""
+    text, log = _agents(tmp_path, ("# Rules\n\n" + was + below).replace("\n", end))
+    assert text == ("# Rules\n" + NOW + below).replace("\n", end) and log == ["update AGENTS.md"]
+    assert _agents(tmp_path, text) == (text, [])
+
+
+@pytest.mark.unit
+@UNMARKED
+def test_the_instructions_name_the_vault_that_is_checked(tmp_path, was):
+    text, _ = _agents(tmp_path, "# Rules\n\nOld notes: `docs/vault/`.\n\n" + was, vault="notes")
+    head, now = text.split(START)
+    assert "`docs/vault/`" in head and "Notes under `notes/` are bound" in now and "docs/vault" not in now
+
+
+@pytest.mark.unit
+@UNMARKED
+def test_an_upgrade_reaches_the_instructions_in_both_files(tmp_path, was):
+    _agents(tmp_path, "# Claude\n\n" + was, name="CLAUDE.md")
+    (tmp_path / "CLAUDE.md").write_text("# Claude\n\n" + was)
+    assert _agents(tmp_path, "# Agents\n\n" + was) == ("# Agents\n" + NOW, ["update AGENTS.md", "update CLAUDE.md"])
+    assert (tmp_path / "CLAUDE.md").read_text() == "# Claude\n" + NOW
+    (tmp_path / "CLAUDE.md").write_text("# Mine\n")  # one file is enough for new instructions
+    _agents(tmp_path, "# Agents\n")
+    assert (tmp_path / "CLAUDE.md").read_text() == "# Mine\n"
+
+
+@pytest.mark.unit
+@CRLF
+@pytest.mark.parametrize("text, says", [
+    (BLOCK_0_5_1.replace("nothing else to run", "that is all"), None),
+    (BLOCK_0_5_0.replace("nothing else to run", "that is all"), "A path to a Python file binds nothing by itself"),
+    ("## Live documentation (asbuilt)\n\nNotes under `docs/vault/` are bound to code.\n", "asbuilt brief"),
+    ("`livedocs stamp` the notes you change.\n", "`livedocs` is `asbuilt` now"),
+    ("## Live documentation (livedocs)\n\nRun `livedocs affected`.\n", "`livedocs` is `asbuilt` now"),  # 0.2's, which 0.5.1 brings up to date
+    ("Run `asbuilt brief` first.\n", None),
+])
+def test_words_that_somebody_edited_stay(tmp_path, end, text, says):
+    was = f"# Rules\n\n{text}\nMine.\n".replace("\n", end)
+    after, log = _agents(tmp_path, was)
+    assert after == was and len(log) == (says is not None) and all(says in l and "AGENTS.md" in l for l in log)
+
+
+def test_what_a_new_vault_says_about_its_layout_outlives_the_next_init(project):
+    scaffold.new_vault(project, "notes")
+    text = (project / "AGENTS.md").read_text()
+    ours, layout = text.split(END)
+    assert "`notes/Home.md`" in layout and "`notes/Home.md`" not in ours
+    assert _cli(project, vault="notes") == 0 and (project / "AGENTS.md").read_text() == text
+    (project / "AGENTS.md").write_text(text.replace("Before you start", "First") + "\nOurs.\n")
+    assert _cli(project, vault="notes") == 0 and (project / "AGENTS.md").read_text() == text + "\nOurs.\n"
 
 
 # --- a setup that stops changes nothing, and what it can't do it says (the review of 0.5) ---
@@ -361,9 +521,9 @@ def test_a_byte_that_is_not_utf_8_stays(project):
     (project / "AGENTS.md").write_bytes(b"# R\xe8gles\n")
     hook = project / ".githooks/pre-commit"
     hook.parent.mkdir()
-    hook.write_bytes(b"#!/bin/sh\n# v\xe9rifier\n" + githook._EARLIER[0].encode())
+    hook.write_bytes(b"#!/bin/sh\n# v\xe9rifier\n" + githook.PRE_COMMIT.encode())
     assert _cli(project) == 0
-    assert (project / "AGENTS.md").read_bytes().startswith(b"# R\xe8gles\n\n## Live documentation (asbuilt)")
+    assert (project / "AGENTS.md").read_bytes().startswith(b"# R\xe8gles\n\n<!-- >>> asbuilt >>> -->\n## Live documentation (asbuilt)\n")
     assert hook.read_bytes().startswith(b"#!/bin/sh\n# v\xe9rifier\n") and b"asbuilt" in hook.read_bytes()
 
 

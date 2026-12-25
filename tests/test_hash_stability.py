@@ -59,50 +59,65 @@ engine:
 """
 '''
 
-# Made on Python 3.12. If one changes, every note that names such code reads as changed after an upgrade:
-# add a new scheme (a new tag) instead of changing what `py3:` means. `py2:` was the same hash, of only the
-# first definition of a name: stamps from 0.2 to 0.4 have it.
-GOLDEN = {
-    "f": "py2:52eb6c0bc9c018d6", "generic": "py2:acd12e98ff927b1f", "C": "py2:de696f0d9f4a3234",
-    "C.m": "py2:2505b826b587f4ff", "C.a": "py2:41e258e8f287943d", "C.b": "py2:6bc252b8348654bf",
-    "LONG": "py2:18fa61eadfccf145",
-}
+# Names with more than one definition: a note that names one names them all.
+SEVERAL = '''
+def _g():
+    return 1
 
 
-@pytest.mark.parametrize("name", GOLDEN)
-def test_hashes_do_not_depend_on_the_python(name):
-    assert astdiff.member_hash(SOURCE, name) == GOLDEN[name].replace("py2:", "py3:") == astdiff.current_tag(GOLDEN[name])
-    assert astdiff.member_matches(GOLDEN[name], SOURCE, name)
+@property
+def _g():
+    return 2
 
 
-def test_stamps_made_on_python_3_15_by_earlier_versions_still_match():
-    # 0.2.0 to 0.2.2 on 3.15 wrote `is_lazy=0` into every import, so `f` hashed differently there
-    old = "py2:f2af4b53ef0ec130"  # what 0.2.2 made on 3.15
-    assert old != astdiff.member_hash(SOURCE, "f") and astdiff.member_matches(old, SOURCE, "f")
-    assert not astdiff.member_matches(old, SOURCE.replace("x: int = 3", "x: int = 4"), "f")
+class D:
+    a = [1]
+    a += [2]
+    b = a
 
 
-def test_our_dump_prints_what_this_pythons_ast_dump_prints():
-    import sys
-    py = {14: 13}.get(sys.version_info[1], sys.version_info[1])
-    for tree in (ast.parse(SOURCE), ast.parse(open(python.__file__).read()), ast.parse(open(__file__).read())):
-        assert python._dump_0_1(tree, py) == ast.dump(tree)
+class D(D):
+    """Again."""
+
+    def m(self):
+        return 3
+
+    m = staticmethod(m)
 
 
-# Hashes livedocs 0.1's function made on Python 3.12, 3.13 and 3.15: a stamp holds one of them, and the
-# tool may since have been reinstalled under another Python.
-MADE_BY_0_1 = {
-    "f": ("1546e01ebf59ac1d", "735981154dfbd100", "6ae35faa8f42a3f8"),
-    "C": ("de696f0d9f4a3234", "de696f0d9f4a3234", "72978ac9827dc3dd"),
-    "LONG": ("18fa61eadfccf145", "18fa61eadfccf145", "18fa61eadfccf145"),
-}
+N = 1
+N += 1
+if N:
+    def _g(x=0): ...
+'''
+
+# Made by 0.5.1 on Python 3.12. If one changes, every note that names such code reads as changed after an upgrade:
+# add a new scheme (a new tag) instead of changing what `py3:` means.
+GOLDEN = [
+    (SOURCE, "f", "py3:52eb6c0bc9c018d6"), (SOURCE, "generic", "py3:acd12e98ff927b1f"), (SOURCE, "C", "py3:de696f0d9f4a3234"),
+    (SOURCE, "C.m", "py3:2505b826b587f4ff"), (SOURCE, "C.a", "py3:41e258e8f287943d"), (SOURCE, "C.b", "py3:6bc252b8348654bf"),
+    (SOURCE, "LONG", "py3:18fa61eadfccf145"),
+    (SEVERAL, "_g", "py3:fa8afb93adbdb51a"), (SEVERAL, "D", "py3:4e437a779012a2a6"), (SEVERAL, "D.a", "py3:139580862d77f239"),
+    (SEVERAL, "D.m", "py3:05d69149c3536b27"), (SEVERAL, "N", "py3:7586552999bcad0c"),
+]
 
 
-@pytest.mark.parametrize("name", MADE_BY_0_1)
-def test_0_1_hashes_are_read_whichever_python_made_them(name):
-    for h in MADE_BY_0_1[name]:
-        assert astdiff.member_matches(h, SOURCE, name)
-    assert not astdiff.member_matches(h, SOURCE.replace("a: int = 1", "a: int = 2").replace("x: int = 3", "x: int = 4").replace("type: x", "type: y"), name)
+@pytest.mark.parametrize("source, name, h", GOLDEN, ids=[name for _, name, _ in GOLDEN])
+def test_hashes_do_not_depend_on_the_python(source, name, h):
+    assert astdiff.member_hash(source, name) == h
+    assert astdiff.member_matches(h, source, name)
+
+
+def test_a_field_that_a_later_python_adds_changes_no_hash():
+    """3.15 has `is_lazy` in every import. 0.2.0 to 0.2.2 wrote its 0 into the hash there, and notes read as changed after an upgrade."""
+    node = ast.parse("import json").body[0]
+    as_it_is = python._stable_dump(node)
+    node._fields = (*[f for f in node._fields if f != "is_lazy"], "is_lazy")
+    for unset in (0, None):
+        node.is_lazy = unset
+        assert python._stable_dump(node) == as_it_is == "Import(names=[alias(name='json')])"
+    node.is_lazy = 1  # which is another program
+    assert python._stable_dump(node) != as_it_is
 
 
 def test_a_lazy_import_is_a_change():
@@ -119,5 +134,5 @@ def test_parsed_files_are_shared_and_never_modified():
     changed = SOURCE.replace("x: int = 3", "x: int = 4")
     assert astdiff.classify(SOURCE, changed, "f").kind == astdiff.BODY
     assert astdiff.classify(SOURCE, SOURCE.replace("Doc.", "Docs."), "f").kind == astdiff.COMMENT_ONLY
-    python._member_hash(SOURCE, "f", "0.1 on 3.13")
+    python._member_hash(SOURCE, "f")
     assert ast.dump(python._tree(SOURCE)) == before

@@ -11,7 +11,7 @@ import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
-from . import drift_io, gitx, names, stamps as st, writer
+from . import config, drift_io, gitx, stamps as st, writer
 
 
 def records(root: Path, vault_rel: str) -> list[str]:
@@ -45,17 +45,10 @@ def left_out(repo: Path, vault_rel: str) -> list[str]:
     return sorted(set(rs) & {*gitx.unstaged_files(repo), *gitx.paths(repo, "ls-files", "--others", "--exclude-standard", "--", *rs)})
 
 
-def half_moved(repo: Path, vault_rel: str) -> bool:
-    """Whether the stamps file moved to the vault's other folder here but not in what is staged."""
-    vault = repo / vault_rel
-    other = names.OLD_FOLDER if names.folder(vault).name == names.FOLDER else names.FOLDER
-    return not (vault / other / "stamps.jsonl").exists() and bool(gitx.paths(repo, "ls-files", "--", f"{vault_rel}/{other}/stamps.jsonl"))
-
-
 @contextlib.contextmanager
 def tree(repo: Path, vault_rel: str) -> Iterator[Path]:
     """A copy of the index, removed afterwards."""
-    tmp = Path(tempfile.mkdtemp(prefix=names.COPY))
+    tmp = Path(tempfile.mkdtemp(prefix=config.COPY))
     try:
         # A sparse checkout leaves files out here, not in the commit.
         whole = ["--ignore-skip-worktree-bits"] if gitx.sparse(repo) else []
@@ -66,12 +59,10 @@ def tree(repo: Path, vault_rel: str) -> Iterator[Path]:
         lock = tmp / "drift.lock"
         if not lock.exists():
             lock.write_text("version = 1\n")
-        config = names.folder(repo).relative_to(repo) / "config.json"
-        if not (tmp / config).exists() and (repo / config).exists():  # a clone that keeps it out of git
-            (tmp / config).parent.mkdir(exist_ok=True)
-            shutil.copy(repo / config, tmp / config)
-        if (tmp / vault_rel).is_dir():  # its stamps go in the folder this checkout uses, tracked yet or not
-            (tmp / vault_rel / names.folder(repo / vault_rel).name).mkdir(exist_ok=True)
+        here, there = config.file(repo), config.file(tmp)
+        if not there.exists() and here.exists():  # a clone that keeps it out of git
+            there.parent.mkdir(exist_ok=True)
+            shutil.copy(here, there)
         yield tmp
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

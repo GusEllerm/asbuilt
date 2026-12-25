@@ -47,7 +47,7 @@ def plan(ws: Workspace, note: str, text: str, idx: sy.SymbolIndex, previous: st.
     `code`: from whoever plans more than one note."""
     code = code or CodeView(ws)
     repo, git_repo, vault_rel, doc = ws.files_root, ws.git_root, ws.vault_rel, ws.doc(note)
-    mode = "file" if file_anchors else ws.config.whole_files
+    mode = "file" if file_anchors else ws.config.path_anchors
     ms = mn.mentions(text)
     awaited = mn.awaited(text)
     before = previous.meant() if previous else {}

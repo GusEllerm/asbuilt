@@ -18,7 +18,7 @@ from datetime import date
 from glob import escape
 from pathlib import Path, PurePosixPath
 
-from . import config, install, names, vault as vt
+from . import config, install, vault as vt
 from .writer import SetupError, Writer, carry_out
 
 HOME = """\
@@ -197,7 +197,7 @@ def _refused(memory: config.MemoryConfig, key: str, why: str) -> SetupError:
 
 def _memory(repo: Path, vault_rel: str, w: Writer) -> config.MemoryConfig:
     """What config.json says already of where these go, if each of them can be there."""
-    p = names.folder(repo) / "config.json"
+    p = config.file(repo)
     raw = config.parse((w.read(p) or "{}").encode("utf-8", "surrogateescape"), w.rel(p))
     memory = config.read({**raw, "vault": vault_rel}).memory
     for key in ("home", "decision_log", "sessions_dir", "templates_dir"):
@@ -206,7 +206,7 @@ def _memory(repo: Path, vault_rel: str, w: Writer) -> config.MemoryConfig:
         rel = vt.path(said)
         if key in ("home", "decision_log") and PurePosixPath(rel).suffix != ".md":
             raise _refused(memory, key, "and a note needs a name that ends in .md")
-        if names.in_hidden(rel.lower()):  # to a Mac `.Trash` is `.trash`
+        if config.in_hidden(rel.lower()):  # to a Mac `.Trash` is `.trash`
             raise _refused(memory, key, "and that folder holds no notes")
         at = repo / vault_rel
         for part in PurePosixPath(rel).parts:  # a Mac finds `Sessions` under `sessions`; git, and the patterns in config.json, don't
@@ -307,7 +307,7 @@ def _build(repo: Path, vault_rel: str, name: str | None, scaffold_modules: bool,
     # .gitignore entries Obsidian needs
     gi = repo / ".gitignore"
     ignored = out.read(gi) or ""
-    if not re.search("(asbuilt|livedocs) new-vault", ignored):
+    if not re.search("asbuilt new-vault", ignored):
         out.write(gi, ignored + ("" if not ignored or ignored.endswith("\n") else "\n") + GITIGNORE.format(vault=vault_rel))
 
     # asbuilt config with the vault's snapshot conventions, then the gate and adapter

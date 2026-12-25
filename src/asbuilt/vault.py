@@ -19,8 +19,7 @@ from itertools import takewhile
 from pathlib import Path
 from typing import NamedTuple
 
-from . import names
-from .config import MemoryConfig
+from .config import MemoryConfig, in_hidden
 from .mentions import frontmatter_end
 
 USUAL = MemoryConfig()  # nothing set: everything goes by the names below
@@ -341,7 +340,7 @@ def is_session_log(rel: str, memory: MemoryConfig = USUAL) -> bool:
     p = Path(rel)
     if p.suffix != ".md" or p.stem == p.parent.name:
         return False
-    if names.in_hidden(rel) or is_home(rel, memory) or is_decision_log(rel, memory) or is_template(rel, memory):
+    if in_hidden(rel) or is_home(rel, memory) or is_decision_log(rel, memory) or is_template(rel, memory):
         return False
     return "session" in p.parent.as_posix().lower() if memory.sessions_dir is None else _under(memory.sessions_dir, rel)
 
@@ -369,7 +368,7 @@ class Vault:
         out, templates = {}, []
         for p in sorted(folder.rglob("*.md")):
             rel = p.relative_to(folder).as_posix()
-            if names.in_hidden(rel):
+            if in_hidden(rel):
                 continue
             if is_template(rel, memory):
                 templates.append(rel)

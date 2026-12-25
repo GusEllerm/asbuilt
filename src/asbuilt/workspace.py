@@ -14,7 +14,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
-from . import config, drift_io, gitx, names, staged, stamps as st, writer
+from . import config, drift_io, gitx, staged, stamps as st, writer
 from .config import Config
 
 
@@ -30,7 +30,7 @@ class Workspace:
     @classmethod
     def at(cls, files_root: str | Path, vault_rel: str, git_root: str | Path | None = None) -> Workspace:
         files, git = Path(files_root), Path(git_root or files_root)
-        there = (names.folder(files) / "config.json").exists()
+        there = config.file(files).exists()
         return cls(files, git, vault_rel, config.load(files if there else git))  # a clone can keep its settings out of git
 
     def with_files_root(self, root: Path) -> Workspace:
@@ -58,7 +58,8 @@ class Workspace:
 
 def staged_config(repo: Path) -> Config:
     """The settings that a commit of what is staged would have, before there is a copy of it to read them from."""
-    rel = (names.folder(repo).relative_to(repo) / "config.json").as_posix()
+    config.file(repo, staged=bool(gitx.paths(repo, "ls-files", "--", f"{config.OLD_FOLDER}/config.json")))
+    rel = f"{config.FOLDER}/config.json"
     text = gitx.blob_bytes(repo, "", rel, checked_out=True)
     return config.load(repo) if text is None else config.read(config.parse(text, rel))
 
@@ -209,7 +210,7 @@ class RecordStore:
             kept = self.stamps
             for note in sorted(self.bound_notes()):  # versions before 0.1.3 left bindings to code a note no longer names
                 s = kept.latest(note)
-                if s and s.note_hash == st.note_hash((vault / note).read_text(encoding="utf-8")):
+                if s and s.note_hash == st.note_hash(st.read_note(vault, note)):
                     for target in [t for t in self.targets(note) if t not in s.bindings]:
                         self.unlink(note, target)
         return out

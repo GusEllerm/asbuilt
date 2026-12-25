@@ -17,7 +17,7 @@ import asbuilt
 
 # From the bottom up. A module uses what is below it, and in a layer that says so its own layer as well.
 LAYERS = [
-    ("primitives", True, "config gitx mentions names workflows writer"),
+    ("primitives", True, "config gitx mentions workflows writer"),
     ("vault", False, "vault"),
     ("languages", True, "langs langs.base langs.configkeys langs.python langs.typescript astdiff"),
     ("records", True, "drift_io stamps staged workspace"),
@@ -119,7 +119,7 @@ def test_every_module_has_its_layer_and_uses_only_what_is_below():
 @pytest.mark.unit
 def test_a_vault_is_read_without_git_records_or_code():
     """The layer below has `gitx` in it, too."""
-    assert _imports(_package())["asbuilt.vault"] - {"asbuilt"} == {"asbuilt.config", "asbuilt.mentions", "asbuilt.names"}
+    assert _imports(_package())["asbuilt.vault"] - {"asbuilt"} == {"asbuilt.config", "asbuilt.mentions"}
 
 
 @pytest.mark.unit
@@ -143,7 +143,7 @@ def test_these_find_an_import_wherever_and_however_it_is_written(written):
     assert _circle(sources) is None and _wrong_way(sources) == []
     sources["asbuilt.symbols"] = written
     assert set(_circle(sources)) == {"asbuilt.moves", "asbuilt.symbols"} and _wrong_way(sources) == [("asbuilt.symbols", "asbuilt.moves")]
-    beside = {"asbuilt": "", "asbuilt.stamp": "from . import checker", "asbuilt.checker": "", "asbuilt.gitx": "from . import names", "asbuilt.names": ""}
+    beside = {"asbuilt": "", "asbuilt.stamp": "from . import checker", "asbuilt.checker": "", "asbuilt.gitx": "from . import config", "asbuilt.config": ""}
     assert _circle(beside) is None and _wrong_way(beside) == [("asbuilt.stamp", "asbuilt.checker")]
     assert _imports(sources | {"asbuilt.hooks.x": "from .. import symbols\nfrom . import y"})["asbuilt.hooks.x"] == {"asbuilt.symbols", "asbuilt.hooks"}
 

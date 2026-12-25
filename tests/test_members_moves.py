@@ -60,8 +60,7 @@ def test_member_hashes_are_tagged_and_python_version_stable():
     h = astdiff.member_hash(SRC, "f")
     assert h.startswith("py3:")
     assert "posonlyargs" not in python._stable_dump(__import__("ast").parse(SRC).body[1])  # no empty fields
-    legacy = python._member_hash(SRC, "f", "0.1 on 3.13")  # a 0.1 stamp's bare hash
-    assert astdiff.member_matches(legacy, SRC, "f") and astdiff.member_matches(h, SRC, "f")
+    assert astdiff.member_matches(h, SRC, "f")
     assert not astdiff.member_matches(h, mut("return a + b", "return a - b"), "f")
     assert astdiff.member_hash("export function f() {}", "f", path="x.ts").startswith("ts1:")
 
@@ -69,12 +68,12 @@ def test_member_hashes_are_tagged_and_python_version_stable():
 @pytest.mark.unit
 def test_stamp_round_trip_keeps_hash_schemes():
     from asbuilt import stamps as st
-    b = st.Binding(sig="abcd", members={"f": "py2:0011", "g": "ts1:2233", "h": "4455"})
+    b = st.Binding(sig="abcd", members={"f": "py3:0011", "g": "ts1:2233", "h": "json1:4455"})
     s = st.Stamp(note="n.md", note_hash="sha256:x", bindings={"a.py#f": b}, mentions={}, unresolved=[],
                  stamped="2026-10-23T00:00:00Z", by="t", verdict="initial")
     line = s.to_json()
-    assert '["h","ast:4455"]' in line and '["f","py2:0011"]' in line  # legacy stays `ast:`-tagged on disk
-    assert st.Stamp.from_json(line).bindings["a.py#f"].members == {"f": "py2:0011", "g": "ts1:2233", "h": "4455"}
+    assert '["h","json1:4455"]' in line and '["f","py3:0011"]' in line
+    assert st.Stamp.from_json(line) == s
 
 
 # --- what a binding was made from, and where that code is now (`moves`)
@@ -139,8 +138,7 @@ def test_what_one_note_finds_is_no_answer_for_another_text_or_note(repo, monkeyp
     assert moves.stamped_source(code, f"{V}/M.md", target, b) == (None, None)
     assert moves.stamped_source(code, f"{V}/N.md", target, b) == ("HEAD", BOX)
     # From here on it is known, for hashes that say all there is to know about the text. These don't:
-    old = {"py2:": {q: h.replace("py3:", "py2:") for q, h in b.members.items()}, "0.1": {q: h.removeprefix("py3:") for q, h in b.members.items()}, "none": {}}
-    for says_less in [st.Binding(b.sig, b.deco, b.qualnames, members) for members in old.values()] + [st.Binding(b.sig, b.deco, [*b.qualnames, ""], b.members)]:
+    for says_less in (st.Binding(b.sig, b.deco, b.qualnames, {}), st.Binding(b.sig, b.deco, [*b.qualnames, ""], b.members)):
         assert moves.stamped_source(code, f"{V}/M.md", target, says_less) == (None, None)
     assert moves.stamped_source(code, f"{V}/M.md", target, b) == ("HEAD", BOX)
 
@@ -321,32 +319,6 @@ def test_when_another_note_was_bound_says_nothing(repo, since):
     _git(repo, "commit", "-qm", "past the gate", "--no-verify", "src/pkg/box.py")
     r = _state(repo, note)
     assert r.state == ck.BROKEN and [f.kind for f in r.findings] == ["anchor-missing"] and _verify() == 1
-
-
-@pytest.mark.parametrize("scheme", ["py2:", ""])
-@pytest.mark.parametrize("one, two", [("A1.md", "Z1.md"), ("Z1.md", "A1.md")])  # whichever is looked at first
-def test_an_old_hash_is_compared_with_the_text_of_its_own_note(repo, capsys, one, two, scheme):
-    """One from before 0.5 covers the first definition of a name, so a note that was stamped after a second one came has the same."""
-    def older(note):
-        _git(repo, "add", "-A")
-        _note(repo, "Uses `twice()`.", note)
-        stp.stamp(repo, V, note, by="t")
-        s = st.load(repo / V).latest(note)
-        for b in s.bindings.values():
-            b.members = {"twice": f"{scheme}{python._member_hash(first, 'twice')}"}
-        st.put(repo / V, s)
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "-qm", note, "--no-verify")
-    (repo / "src/pkg/two.py").write_text(first := "def twice():\n    return 1\n")
-    older(one)
-    _sub(repo, "src/pkg/two.py", "return 1\n", "return 1\n\n\ndef twice():\n    return 2\n")
-    older(two)
-    said = {r.note: r.state for r in au.verify(repo, V)}
-    assert (said[one], said[two]) == (ck.CHANGED, ck.FRESH) and _verify() == 1
-    capsys.readouterr()
-    assert cli.main(["rebind"]) == 0
-    said = {r.note: r.state for r in au.verify(repo, V)}  # and that wasn't taken for read
-    assert (said[one], said[two]) == (ck.CHANGED, ck.FRESH), capsys.readouterr().out
 
 
 LIMITS = "LIMIT = 5\n\n\ndef clamp(n):\n    return min(n, LIMIT)\n"

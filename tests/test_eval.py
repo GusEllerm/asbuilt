@@ -25,7 +25,10 @@ def _run(script: str, *args: object) -> str:
 @needs_drift
 @pytest.mark.skipif(not EVAL.is_dir(), reason="the sdist has no eval/")
 def test_a_replay_and_its_grading(mini_repo, tmp_path):
-    _git(mini_repo, "commit", "-q", "--allow-empty", "-m", "start")  # a replay starts from a commit that has a parent
+    (mini_repo / ".asbuilt").rename(mini_repo / ".livedocs")  # a history begins as the versions of its day left it
+    (mini_repo / ".livedocs/config.json").write_text('{"vault": "vault", "file_anchors": true}')
+    _git(mini_repo, "add", "-A")
+    _git(mini_repo, "commit", "-q", "-m", "start")  # a replay starts from a commit that has a parent
     start = gitx.run(mini_repo, "rev-parse", "HEAD").strip()
     a = mini_repo / "src/pkg/a.py"
     a.write_text(a.read_text().replace("CONST = 1", "CONST = 2"))
