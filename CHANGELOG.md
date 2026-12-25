@@ -3,7 +3,7 @@
 What changed for people who use asbuilt. How to upgrade is in
 [the guide](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#upgrading).
 
-## Unreleased
+## 0.6.1
 
 **`signatures`: what an exported namespace exports is listed by itself**
 

@@ -249,7 +249,7 @@ With the [pre-commit](https://pre-commit.com) framework, the gate is as follows.
 
 ```yaml
 - repo: https://github.com/GusEllerm/asbuilt
-  rev: v0.6.0
+  rev: v0.6.1
   hooks: [{ id: asbuilt-gate }]
 ```
 
@@ -433,7 +433,7 @@ run the last line again.
 | Where | Instead of | Write |
 |---|---|---|
 | `.asbuilt/config.json` | `"file_anchors": true` | `"path_anchors": "file"` (if it is `false`, delete it) |
-| `.pre-commit-config.yaml` | `livedocs-gate` | `asbuilt-gate`, with `rev: v0.6.0` |
+| `.pre-commit-config.yaml` | `livedocs-gate` | `asbuilt-gate`, with `rev: v0.6.1` |
 | the environment | `LIVEDOCS_VAULT` | `ASBUILT_VAULT` |
 | CI, hooks and scripts of your own | `livedocs` | `asbuilt`; the old command is gone |
 
