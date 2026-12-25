@@ -20,7 +20,12 @@ What changed for people who use asbuilt. How to upgrade is in
   other wasn't listed, or only as `Info.id` if it was to one member, and a type that isn't exported could hide a function that is. Now
   each counts by itself, and both are `Info`.
 - In a `.d.ts` file, or in a `declare namespace`, everything is exported without the word, unless an `export { … }` says what is.
-- `export { f, f as g }` lists both. Only `g` was listed.
+- `export { f, f as g }` lists both. Only `g` was listed. So does `export default f` beside an `export { f as g }`.
+- `export default function V` exports only the function. A type or a namespace of that name was listed with it. `export default V` means all
+  that is `V`.
+- `export type { V }` lists the type `V`, and not a constant or function of that name.
+- A default export can be written in two ways, `export default function f` or `export default f`, and to go from one to the other is no change.
+  A named export that becomes the default one is, because `import { f }` no longer finds it. The text says which it is: `default function f()`.
 - Names with letters like `ö` are listed.
 - `export function f` that becomes `function f` with an `export { f }` is no change.
 
@@ -35,9 +40,16 @@ What changed for people who use asbuilt. How to upgrade is in
 
 - macOS can keep `é` as two characters, where git has one. `brief` and `coverage` took a note with such a name for one that nothing checks.
 - `ack`, `check` and `stamp` take the name of such a note as the shell completes it. `ack` said "acked and staged", made records under a
-  second name, and the commit was still blocked. The next `ack`, `compact` or commit that has to do with the notes drops what was recorded
-  under a second name.
-- `snapshot_globs` finds a name in either form.
+  second name, and the commit was still blocked. The next `ack`, `compact`, `rebind` or commit that has to do with the notes joins the
+  records of the two names, as after a merge of two branches: the newer answer counts, and nothing that somebody recorded is dropped.
+- The folder of the vault can have an accent too. Typed from the root of the repository, no note in it was found, and the hook for notes that
+  are read said nothing about any of them.
+- `asbuilt brief <code file>` and `snapshot_globs` find a name in either form.
+
+**`ack`**
+
+- If it fails halfway, nothing of it is recorded. What it had written by then stayed in the records without a word, and the next commit was
+  blocked because that wasn't staged.
 
 ## 0.6.0
 

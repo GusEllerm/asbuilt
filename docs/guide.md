@@ -343,9 +343,10 @@ For tools that gate API changes, `asbuilt signatures --cached --json` lists the 
 ```
 
 `kind` is `signature`, `added` or `removed`. Exported means `export`ed in TypeScript and JavaScript (declarations,
-`export { … }` clauses under their public names, the default export, non-private members of exported classes, and what an
-exported namespace exports, as `Geo.area`), and listed in `__all__`, or public by name, in Python. A signature is the name, parameters with their defaults, return and type parameters,
-async or generator, and class heritage; field types; all of an interface, type alias or enum; a constant's declared type.
+`export { … }` clauses under their public names, the default export under its own, non-private members of exported classes,
+and what an exported namespace exports, as `Geo.area`), and listed in `__all__`, or public by name, in Python. A signature
+is the name, parameters with their defaults, return and type parameters, async or generator, whether it is the default
+export, and class heritage; field types; all of an interface, type alias or enum; a constant's declared type.
 Bodies, comments, formatting, decorators and field values never count. The exit status is 0 whatever is found, and nonzero
 only on an error. It needs no vault.
 
