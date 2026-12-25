@@ -552,11 +552,15 @@ def test_a_note_with_an_accent_in_its_name(repo, capsys):
     """All the way, with the name on the disk in the form that a Mac's own programs give it. On Linux git has it in that form too."""
     name = f"Sessions/{TWO}.md"
     _write(repo, name, "# R\n\nUses `foo()`.\n")
+    newest = f"## Newest session log: {V}/{name}"
+    assert newest in br.brief(repo, V)
+    _git(repo, "add", "-A")
+    assert newest in br.brief(repo, V)
     _commit(repo)
     in_git, = (p for p in gitx.paths(repo, "ls-files", "--", f"{V}/Sessions"))
     out = br.brief(repo, V, [ONE])
     assert "- 3 notes checked against the code since it last changed." in out and "not bound" not in out
-    assert f"## Newest session log: {V}/{name}" in out and f"- `{V}/{name}`" in _part(out, "Read for")
+    assert newest in out and f"- `{V}/{name}`" in _part(out, "Read for")
     _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
     _commit(repo, blocked=True)
     capsys.readouterr()
@@ -603,6 +607,9 @@ def test_a_brief_says_if_a_pattern_leaves_the_home_note_or_the_decision_log_unch
     assert says(["Decision*"], decision_log="Decision Log.md") == ["the decision log Decision Log.md Decision*"]
     _write(tmp_path, "Home.md", "---\nasbuilt: snapshot\n---\n# T\n")
     assert says([], home="Home.md") == []  # the note says so itself
+    (tmp_path / V / "Home.md").unlink()
+    _write(tmp_path, "A review.md", "# T\n\n## Status\n\n- Fine.\n")
+    assert says(["A review*"]) == [] and br.Brief(tmp_path, V).home.rel == "A review.md"  # the first with a status, for want of another
 
 
 def test_the_warning_about_a_home_note_that_nothing_checks(repo):

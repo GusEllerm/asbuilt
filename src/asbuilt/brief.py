@@ -148,9 +148,11 @@ class Brief:
 
     def unwatched(self) -> list[tuple[str, str, str]]:
         """The home note and the decision log, if a pattern for other notes leaves them unchecked: `new-vault` refuses such places, and
-        nothing did after an edit of config.json. A decision log is often a dated record because somebody wants that, so it counts only
-        where `memory` names it, and what a note says of itself never does."""
-        home, log = self.home, self.vault.decision_log if self.vault.memory.decision_log else None
+        nothing did after an edit of config.json. A home note counts if it is one by the settings or by its name, and not if it is only
+        the first with a status. A decision log is often a dated record because somebody wants that, so it counts only where `memory`
+        names it, and what a note says of itself never does."""
+        home = self.home if self.home and vt.is_home(self.home.rel, self.vault.memory) else None
+        log = self.vault.decision_log if self.vault.memory.decision_log else None
         return [(what, n.rel, glob) for what, n in (("the home note", home), ("the decision log", log))
                 if n and (glob := dated_by(n.rel, self.ws.config))]
 
