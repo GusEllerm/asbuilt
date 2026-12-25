@@ -101,19 +101,21 @@ def _ack(records: RecordStore, named: list[tuple[list[str], str]], by: str, not_
         return _benign(records, code, index, said)
     done: list[str] = []
     covered: list[str] = []
+    unread: list[str] = []
     here: dict[str, list[str]] = {}  # file with changes that aren't staged → the notes that name it
     for notes, why in named:
         for note in notes:
             r = stp.vouch(records, note, by=by, reason=why, idx=index(), only_if_changed=True, code=code)
-            (covered if r.unchanged else done).append(note)
-            for path in sorted(r.stamp.paths() & not_staged):
+            (done if not r.unchanged else unread if r.unread else covered).append(note)
+            for path in sorted(r.stamp.paths() & not_staged - {path for *_, path in r.unread}):
                 here.setdefault(path, []).append(note)
-            for line in stp.said(r):
-                said.append(line)
+            said += [*stp.said(r), *stp.unread_lines(r)]
     if done:
         said.append("acked and staged: " + ", ".join(done))
     if covered:
         said.append("nothing to ack, the last stamp covers this code: " + ", ".join(covered))
+    if unread:
+        said.append("nothing acked: " + ", ".join(unread))
     if here and records.ws.is_copy:
         said.append(f"but {', '.join(here)} {'has' if len(here) == 1 else 'have'} changes that aren't staged, and an ack covers what is staged. "
                     f"To commit them too, `git add` them and ack again: {', '.join(sorted({n for ns in here.values() for n in ns}))}")

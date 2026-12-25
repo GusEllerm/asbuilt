@@ -26,7 +26,7 @@ def cmd_stamp(args: argparse.Namespace) -> int:
         print(f"refused: {e}", file=sys.stderr)
         return 2
     print(f"stamped {args.note}: {r.linked} bindings, {len(r.stamp.unresolved)} unresolved mentions, verdict={r.stamp.verdict}")
-    for line in stp.said(r):
+    for line in [*stp.said(r), *stp.unread_lines(r)]:
         print(line, file=sys.stderr)
     return 0
 

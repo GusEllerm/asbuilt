@@ -16,7 +16,7 @@ from typing import Any
 
 from . import astdiff, config, drift_io, gitx, langs, mentions as mn, stamps as st, symbols as sy, workflows
 from .moves import CodeView, moves, stamped_source
-from .planner import plan
+from .planner import is_path_of, names_in, plan, rewritten
 from .workspace import RecordStore, Workspace
 
 FRESH, CHANGED, BROKEN, UNKNOWN, SNAPSHOT = "fresh", "changed", "broken", "unknown", "snapshot"
@@ -147,7 +147,7 @@ def check(repo: str | Path, vault_rel: str, note: str, *, drift_json: dict[str, 
         raws = stamp.mentions.get(target, [])
         if stamp.strayed(target):
             continue
-        again = [m for m in added if _rewritten(m, binding, raws, path)]
+        again = [m for m in added if rewritten(m, binding, raws, path)]
         lines = _note_lines(text, raws) or sorted({m.line for m in again})
         if not lines and (edited or raws):
             continue  # an edit removed the mention
@@ -231,30 +231,11 @@ def _is_what_was_checked(git_repo: Path, content: bytes, target: str, b: st.Bind
     return drift_io.fingerprint(target, content, git_repo) == b.sig
 
 
-def _name(m: mn.Mention) -> list[str]:
-    return re.split(r"[.#]", m.symbol or m.text)
-
-
-def _rewritten(m: mn.Mention, b: st.Binding, raws: list[list[Any]], path: str) -> bool:
-    """Whether a mention that an edit brought says in another way what a binding was made from: `load(path)`, `Store.load` or
-    `src/store.py#load` for `Store.load()`. Not whether it is about another part of that code, or of another class. By the names only,
-    as the code may be gone."""
-    was = [x for raw, _line in raws for x in mn.mentions(f"`{raw}`")]
-    if m.kind == mn.PATH and not _is_path_of(m, path):
-        return False
-    if m.kind == mn.PATH and not m.symbol:
-        return any(x.kind == mn.PATH and not x.symbol for x in was)
-    *whose, name = _name(m)
-    same = [n for n in [*(q.split(".") for q in b.qualnames), *map(_name, was)] if n[-1] == name]
-    owners = {n[-2] for n in same if len(n) > 1}
-    return bool(same) and not (owners and whose and whose[-1][:1].isupper() and whose[-1] not in owners)
-
-
 def _still_named(b: st.Binding, raws: list[list[Any]], text: str, again: list[mn.Mention]) -> st.Binding:
     """Without the names that an edit took out of the note: another one of the same file may still be in it, or the same one written
     in another way (`again`)."""
     def last(raw: str) -> set[str]:
-        return {_name(m)[-1] for m in mn.mentions(f"`{raw}`")}
+        return {names_in(m)[-1] for m in mn.mentions(f"`{raw}`")}
 
     here = {raw for raw, _line in raws if f"`{raw}`" in text}
     gone = {name for raw, _line in raws if raw not in here for name in last(raw)} - {name for raw in [*here, *(m.raw for m in again)] for name in last(raw)}
@@ -356,15 +337,7 @@ MOVED_FROM_NAMED = "moved-from-named-file"  # not mechanical: the note names the
 
 def _names_path(text: str, path: str) -> bool:
     """Whether the note mentions `path` (or a suffix of it, `boot.ts`) as a path in backticks."""
-    return any(_is_path_of(m, path) for m in mn.mentions(text) if m.kind == mn.PATH)
-
-
-def _is_path_of(m: mn.Mention, path: str) -> bool:
-    t = m.text.removeprefix("./")
-    if t.startswith("@"):  # a tsconfig alias (@/components/Card, @components/Card) names a path below a root
-        t = t[1:].lstrip("/")
-    stem, t_stem = langs.strip_ext(path), langs.strip_ext(t)
-    return bool(t) and (path == t or path.endswith("/" + t) or stem == t_stem or stem.endswith("/" + t_stem))
+    return any(is_path_of(m, path) for m in mn.mentions(text) if m.kind == mn.PATH)
 
 
 def _mechanical(r: Report) -> bool:

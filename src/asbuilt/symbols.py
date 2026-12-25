@@ -526,7 +526,7 @@ def resolve_note(note_path: str, note_text: str, idx: SymbolIndex, ms: list[Ment
     a bound file whatever `files` says). `files`: whether the bare name of a file binds it. `was_text`: the note before
     the edit that is being stamped; what the edit says about where a name is comes first. `weigh`: what a mention means
     that was bound to nothing, from what the rules make of it."""
-    before = _respelled(ms, before or {})
+    before = respelled(ms, before or {})
     rs = _resolve_note(note_path, note_text, idx, ms)
     if weigh:
         rs = [r if r.mention.raw in before else weigh(r) for r in rs]
@@ -539,9 +539,10 @@ def resolve_note(note_path: str, note_text: str, idx: SymbolIndex, ms: list[Ment
 
 
 KEPT = ":kept"
+NAMED = ":named" + KEPT  # not what it meant: an edit says that it is in another file now
 
 
-def _respelled(ms: list[Mention], before: dict[str, dict[str, set[str]]]) -> dict[str, dict[str, set[str]]]:
+def respelled(ms: list[Mention], before: dict[str, dict[str, set[str]]]) -> dict[str, dict[str, set[str]]]:
     """`before`, with what `load(path)` meant also under `load(path, strict)` when an edit made one into the other."""
     now = {m.raw for m in ms}
     was: dict[tuple[str, str | None], dict[str, set[str]]] = {}
@@ -594,7 +595,7 @@ def _kept(r: Resolution, idx: SymbolIndex, meant: dict[str, set[str]], spelled: 
     if new and here and r.mention.kind != PATH and not named & here.keys():
         own = within(dict.fromkeys(new), False)
         if not none(own, False) and len({c.path for c in own.candidates}) == 1:
-            return Resolution(r.mention, own.status, own.candidates, own.rule + ":named" + KEPT)
+            return Resolution(r.mention, own.status, own.candidates, own.rule + NAMED)
     # A stamp may hold all that the note names in a file together, so `Props.reset` among them can be there for a mention that
     # spells it out. Only if nothing else can have been meant by `reset`, and all of it is still there, is that what it means.
     fits = {q for names in here.values() for q in names if q.rsplit(".", 1)[-1] == r.mention.text and not any(("." + q).endswith("." + s) for s in spelled)}
