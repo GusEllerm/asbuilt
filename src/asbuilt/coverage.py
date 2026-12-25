@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config, langs, mentions as mn, stamp as stp, stamps as st, symbols as sy
+from . import config, gitx, langs, mentions as mn, stamp as stp, stamps as st, symbols as sy
 from .moves import CodeView
 from .planner import plan
 from .workspace import RecordStore
@@ -48,10 +48,8 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
     # mentions of it read as unresolved. Resolve against the untracked files too, to say so.
     idx_u = sy.index(repo, "WORKTREE", untracked=True) if _has_untracked_code(repo) else None
     out: list[NoteCoverage] = []
-    for p in sorted(vault.rglob("*.md")):
-        if config.in_hidden(p.relative_to(vault)):
-            continue
-        note = str(p.relative_to(vault))
+    there = [n for p in sorted(vault.rglob("*.md")) if not config.in_hidden(n := p.relative_to(vault).as_posix())]
+    for note in gitx.spelled(ws.git_root, vault_rel, there).values():
         text = st.read_note(vault, note)
         if ws.is_snapshot(note, text):
             out.append(NoteCoverage(note, 0, 0, [], 0, True, 0))  # snapshots are out of scope by declaration

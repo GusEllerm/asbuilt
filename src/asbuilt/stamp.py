@@ -48,7 +48,8 @@ def find_note(repo: str | Path, vault_rel: str, arg: str) -> str:
             if not p.is_relative_to(vault):  # the repository reached through a link (/var on macOS)
                 p = p.parent.resolve() / p.name
             if p.suffix == ".md" and p.is_file() and p.is_relative_to(vault):
-                return p.relative_to(vault).as_posix()
+                note = p.relative_to(vault).as_posix()
+                return gitx.spelled(repo, vault_rel, [note])[note]
     raise StampError(f"no note called {arg!r} in {vault_rel}/")
 
 

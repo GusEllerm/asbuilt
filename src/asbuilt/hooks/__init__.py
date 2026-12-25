@@ -107,7 +107,7 @@ def in_vault(path: str, repo: Path, vault_rel: str) -> str | None:
     except (ValueError, OSError):
         return None
     s = str(rel)
-    from .. import config
+    from .. import config, gitx
     if not s.endswith(".md") or config.in_hidden(s):
         return None
-    return s
+    return gitx.spelled(repo, vault_rel, [s])[s]

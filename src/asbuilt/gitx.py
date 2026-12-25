@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 import subprocess
-from collections.abc import Iterator, Sequence
+import unicodedata
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
 
@@ -31,6 +32,22 @@ def paths(repo: str | Path, *args: str) -> list[str]:
 def tracked(repo: str | Path, path: str) -> bool:
     """Whether git's index has this file, in the checkout or not. Without `:(literal)`, `docs/[v]` finds `docs/v` too, and `:v` nothing."""
     return bool(paths(repo, "ls-files", "--", f":(literal){path}"))
+
+
+def spelled(repo: str | Path, folder: str, names: Iterable[str]) -> dict[str, str]:
+    """Paths in this folder that were found on the disk or typed, each with the way git writes it, which is how the records have it. On a
+    Mac a file can be called `é` in two characters where git has one, and Tab completes a path with the two: `ack` then wrote records under
+    a second name, and the commit was still blocked. Git is asked only if there is such a name."""
+    out = {n: n for n in names}
+    if odd := [n for n in out if not n.isascii()]:
+        try:
+            has = paths(repo, "ls-files", "--cached", "--others", "--exclude-standard", "--", f":(literal){folder}")
+        except GitError:  # no repository
+            return out
+        composed = {unicodedata.normalize("NFC", p): p.removeprefix(f"{folder}/") for p in has}
+        exact = set(has)
+        out |= {n: composed.get(unicodedata.normalize("NFC", f"{folder}/{n}"), n) for n in odd if f"{folder}/{n}" not in exact}
+    return out
 
 
 def grep(repo: str | Path, *args: str) -> list[str]:

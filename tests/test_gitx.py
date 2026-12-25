@@ -34,6 +34,23 @@ def test_diff_base_survives_shared_and_recurring_sigs(tmp_path):
     assert gitx.blob_at(repo, c1, "nope") is None
 
 
+def test_a_name_is_spelled_as_git_has_it(tmp_path, monkeypatch):
+    one, two = "R\u00e9.md", "Re\u0301.md"
+    assert gitx.spelled(tmp_path, "v", [one, "a.md"]) == {one: one, "a.md": "a.md"}  # there is no repository
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "config", "core.precomposeunicode", "false")  # so that git has a name as it is here, on a Mac too
+    (tmp_path / "v [1]").mkdir()
+    for folder in (".", "v [1]"):
+        (tmp_path / folder / two).write_text("x")
+    assert gitx.spelled(tmp_path, "v [1]", [one, two, "b.md", "\u00e9.md"]) == {one: two, two: two, "b.md": "b.md", "\u00e9.md": "\u00e9.md"}
+    _git(tmp_path, "add", "-A")
+    assert gitx.spelled(tmp_path, "v [1]", [one]) == {one: two}
+    monkeypatch.setattr(gitx, "paths", lambda *a: [f"v/{one}", f"v/{two}"])  # two files, as Linux allows
+    assert gitx.spelled(tmp_path, "v", [one, two]) == {one: one, two: two}
+    monkeypatch.setattr(gitx, "paths", lambda *a: pytest.fail("git was asked"))
+    assert gitx.spelled(tmp_path, "v", ["a.md", "b/c.md"]) == {"a.md": "a.md", "b/c.md": "b/c.md"}
+
+
 def test_a_file_is_tracked_by_its_name_and_not_by_a_pattern(tmp_path):
     git = lambda *a: subprocess.run(["git", "-C", str(tmp_path), *a], check=True, capture_output=True)
     git("init", "-q")
