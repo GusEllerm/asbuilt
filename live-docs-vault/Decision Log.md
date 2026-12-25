@@ -4,7 +4,7 @@ status: active
 authority: specifies
 summary: "Every project decision, with date, who made it (user or agent), and status (accepted, proposed, contested or superseded)."
 created: 2026-09-21
-updated: 2026-12-24
+updated: 2026-12-25
 reviewed: 2026-10-24
 tags: [live-docs, decisions]
 ---
@@ -68,6 +68,8 @@ For a decision that needs more than one row, write a note from the [[Decision]] 
 | D50 | 2026-12-25 | **Stage 8 passes the architect's Gate E, and the merge waits for the user's word.** First the adopters that still need 0.5.1's `compact` and `rebind` are looked at. Then the pull request is merged with a merge commit, CI on `main` is waited for, and the base of the hardening pull request becomes `main`. `v0.6.0` is tagged only when the user confirms that. **The hardening branch waits for five must-fixes** from the same review, with some small ones; the narrower warning in `brief` is approved. The user passed the review on. | user | [[2026-12-25 Hardening after 0.6.0]] |
 | D51 | 2026-12-25 | **0.6.0 is released, and the work after it is on `main`.** The user said to go on with all of it at once: stage 8 is merged, `v0.6.0` is tagged on that merge (`f7c550c`) and so is on PyPI as it passed Gate E, and then the hardening branch is merged (`a582ccc`), after the architect passed `d3f563f`. It is no part of 0.6.0. **The user's global tool and the versions that adopters pin stay as they are for now.** | user | [[2026-12-24 Consolidation, Stage 8]], [[2026-12-25 Hardening after 0.6.0]] |
 | D52 | 2026-12-25 | **Release 0.6.1:** the work after 0.6.0 that is already on `main` (`a582ccc`), with nothing else in it. A pull request from `release/0.6.1`, merged with a merge commit, and the tag on that merge when CI on `main` has passed. The user's global tool and the adopters stay as they are until the user says so. | user | [[2026-12-25 Hardening after 0.6.0]] |
+| D53 | 2026-12-25 | **The user's machine and seven adopters move to 0.6.1,** in local commits only. For two of them the working branch is merged into the default branch first. Nothing is pushed before the user has seen what is ready, and a project that merges by review gets a branch. | user | [[2026-12-25 Adopters on 0.6.1]] |
+| D54 | 2026-12-25 | **P51a is deferred:** the part of P51 that binds single keys of YAML, such as CI configuration. 5 of 828 acks by hand (0.6%) followed a change to a workflow, and `"action_versions": "pass"` covers all but one. **0.7 isn't started** before its plan is reviewed and the user passes on the architect's brief for the first stage. | user | [[2026-12-25 Adopters on 0.6.1]] |
 | D23 | 2026-10-24 | **Release 0.2.2:** `livedocs coverage` reports mentions that resolve only against files not yet `git add`ed apart from dangling ones, naming the files (from the personal-website session's adoption of 0.2.1). | user | [[2026-10-24 Doc Staleness Review]] |
 | D22 | 2026-10-24 | **The repository `GusEllerm/vault-drift` is public.** GitHub's event log shows it made public on 2026-09-23 at 00:10 UTC by the user, the minute its remote was recorded (`51ebc9b`), so D17's "stays private" (2026-09-24) rested on a mistaken premise; the vault had called it private since. Recorded on 2026-10-24 when the ellerm.com page, which links here, found the discrepancy. Supersedes D17's visibility half. | user | [[2026-10-24 Doc Staleness Review]] |
 | D21 | 2026-10-23 | **Release 0.2.1:** the Obsidian/GUI hook fixes and path rules (P33–P35) and `livedocs signatures` (P36), whose request the user confirmed in this session. | user | [[2026-10-23 TypeScript Support]] |
@@ -179,7 +181,7 @@ Agent-written, checked against the code at 0.1.4. **Nothing here changes a propo
 | P43 | Built for 0.4.0. A name that several files define binds none of them, and the commit says what to write. A note's own module, the files it names and what it was bound to before settle most of them first. | D25 |
 | P44 | Built for 0.4.0. The commit that adds the code binds the notes that already name it and says so. `verify` lists what a merge brought together, and `ack` binds it. | D25 |
 | P45 | Built for 0.4.0: `asbuilt ack <note> … -m "<why>"`, any number of groups; the records are staged. Without notes it settles what can't matter and lists the rest. | D25 |
-| P46 | Built for 0.4.0 as a setting, `"gate": "branch"`. The default is still every commit: see [[#Open for the user (2026-12-24)]]. | D25 |
+| P46 | Built for 0.4.0 as a setting, `"gate": "branch"`. The default is still every commit: see [[#Open for the user (2026-12-25)]]. | D25 |
 | P47 | Built for 0.5.0: `asbuilt brief`, 1,150–2,000 tokens on five vaults; `asbuilt brief <words or paths>` for a task. | D25 |
 | P48 | Built for 0.5.0 in `new-vault`: Decision Log, dated status, reading order, session protocol. `brief` warns when the home note passes 2,000 words. | D25 |
 | P49 | Built for 0.5.0: "no export yet, until `run_export()`" is asked about by the commit that adds the name. Only the word *until* followed by a name does this. | D25 |
@@ -214,13 +216,13 @@ Made by agents under D25, within the roadmap. The user can overrule any of them.
 | Hook managers keep their hooks | `init` recognises husky, pre-commit and lefthook, and names the file that each reads. It doesn't edit that file. |
 | Machine paths stay out of git | `init` git-ignores `.claude/settings.local.json`, which holds the path of the user's home. |
 
-## Open for the user (2026-12-24)
+## Open for the user (2026-12-25)
 
-1. **When the adopters and the global tool get 0.6.** Both stay at 0.5.0 for now (D51, D52). What each needs is in [[2026-12-24 Consolidation, Stage 8#The release (D51)]]. And the private service's pull request: [[2026-12-23 Moving the Rest and 0.5.1]].
+1. **What is pushed of the upgrade to 0.6.1** (D53), and whether the four other adopters on this machine get it too: [[2026-12-25 Adopters on 0.6.1]]. And the private service's pull requests: [[2026-12-23 Moving the Rest and 0.5.1]].
 2. **Should `"gate": "branch"` be the default,** or recommended for projects that merge through pull requests? 65% of hand acks repeat a note acked the same day. The agent kept every commit as the default, because without a required CI job the branch mode checks nothing.
 3. **Should `init` add a Claude Code SessionStart hook that runs `brief`?** Now `AGENTS.md` asks the agent to run it.
 4. **Should this vault be gated by its own tool?** It isn't stamped today.
-5. **Accept, change or reject** P8–P28 and P30–P36 (built, never formally accepted), and P50–P52.
+5. **Accept, change or reject** P8–P28 and P30–P36 (built, never formally accepted), and P50–P52 (P51a is deferred, D54).
 6. The run-1 calibration pass, `results/1a-run1/user-calibration.md`.
 
 ## Contested: resolved

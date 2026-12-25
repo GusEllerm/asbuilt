@@ -99,7 +99,7 @@ How each proposal was built, and what was decided on the way: [[Decision Log#Whe
 
 ## Open threads / next steps
 
-- [[Decision Log#Open for the user (2026-12-24)]].
+- [[Decision Log#Open for the user (2026-12-25)]].
 - Step 5 of the [[Roadmap]].
 
 ## Notes for the next agent

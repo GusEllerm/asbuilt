@@ -21,18 +21,19 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 
 *As of 2026-12-25.*
 
-- **Steps 1–4 of the [[Roadmap]] are built, and released as asbuilt 0.5.0** (2026-12-23, D27). livedocs 0.2.3, the last version under that name, went out the same morning (D26). The user's global tool is asbuilt 0.5.0 (D28).
+- **Steps 1–4 of the [[Roadmap]] are built, and released as asbuilt 0.5.0** (2026-12-23, D27). livedocs 0.2.3, the last version under that name, went out the same morning (D26).
 - **What 0.5.0 brought:** the stamps file stays small, hashes survive Python 3.15, the name asbuilt (0.6.0 no longer reads the old one), config files bind by key, ambiguous names ask, code that arrives late binds, `asbuilt ack`, `"gate": "branch"`, `asbuilt brief`, claims that expire (*until* and a name), `asbuilt stamp --all`, a new README and guide. How each was built: [[Decision Log#Where the proposals stand (agent summary, 2026-10-23)]].
 - **Ten adopters are moved and pushed** (D28 to D32; two of them have no remote). The eleventh, a private service, gets a pull request that its owners merge.
 - **asbuilt 0.6.0 is released** (2026-12-25, D51): on PyPI, from the tag `v0.6.0`, which is on `f7c550c`, the merge of stage 8. It is a consolidation of the code by the user's blueprint (D33), in eight stages that the user's architect reviewed. For who works on the code:
   - `workspace.py` has the `Workspace`, the `RecordStore` and the `SnapshotSession`, with one lock per checkout. The engine is `moves`, `planner`, `checker` and `audit`, and `vault.py` knows the vault. `tests/test_architecture.py` holds the layers in place.
   - It reads only what 0.5 and later wrote. **A project from before goes through 0.5.1 first;** the steps are in `docs/guide.md`, and each refusal prints them.
-- **0.6.1 is being released** (2026-12-25, D52), with the work that came after 0.6.0: `brief` reads `drift.lock` once and knows names with accents in either form, records under two spellings of a name are joined, `signatures` lists what a namespace exports by itself, and CI also tests with the newest `tree-sitter`. The tag `v0.6.1` goes on the merge of `release/0.6.1`, when CI on `main` has passed. If PyPI has 0.6.1, that is done. See [[2026-12-25 Hardening after 0.6.0]].
-- **The adopters still have 0.5.0, and so does the user's global tool.** Both stay as they are until the user says so (D51, D52). Seven that are on this machine were tried with 0.6.0, on clones: on the branch that each has checked out, `verify` said the same as 0.5.1. None of the seven gets 0.6.0 by itself: two pin 0.5.0, and the others use the global tool. Two have an older default branch where 0.6.0 stops until the newer one is merged, or 0.5.1's three commands are run. See [[2026-12-24 Consolidation, Stage 8#The release (D51)]], and for the earlier move [[2026-12-23 Moving the Rest and 0.5.1]].
-- **Open for the user:** [[Decision Log#Open for the user (2026-12-24)]].
+- **0.6.1 is released** (2026-12-25, D52): on PyPI, from the tag `v0.6.1` on `0a3e800`, with the work that came after 0.6.0. `brief` reads `drift.lock` once and knows names with accents in either form, records under two spellings of a name are joined, `signatures` lists what a namespace exports by itself, and CI also tests with the newest `tree-sitter`. See [[2026-12-25 Hardening after 0.6.0]].
+- **The user's global tool is 0.6.1, and seven adopters are moved to it, in local commits that aren't pushed** (D53). What to push is the user's to say. In four other adopters on the same machine the commit gate works with 0.6.1, but their Stop hook still calls `livedocs`, which is gone: they need `asbuilt init`. See [[2026-12-25 Adopters on 0.6.1]].
+- **0.7 isn't started.** Its plan is reviewed first, and then the architect's brief for the first stage is waited for (D54). P51a, single keys of YAML, is deferred.
+- **Open for the user:** [[Decision Log#Open for the user (2026-12-25)]].
 - **Known stale notes in adopters:** ten in Baesian, which `verify` names. Its CI doesn't run `verify`.
 - **Note for agents:** develop in a worktree or on a branch here; the user's global tool is the PyPI release (D20), so neither reaches other projects' gates. While you work: `uv run pytest -m unit` (seconds), `uv run ruff check src tests eval`, `uv run mypy src`; before you hand over, `uv run pytest -n auto`.
-- **Candidate next steps:** step 5 of the [[Roadmap]] (P50–P52); report drift's gaps upstream (no symbols in `.tsx` with JSX or in `.mjs`, comment-sensitive fingerprints, files over 1 MB, percent-encoded links, file fingerprints blind to lines inside module-level strings); a testbench written by someone else (all so far were built by the user's agents).
+- **Candidate next steps:** step 5 of the [[Roadmap]] (P50–P52, without P51a); report drift's gaps upstream (no symbols in `.tsx` with JSX or in `.mjs`, comment-sensitive fingerprints, files over 1 MB, percent-encoded links, file fingerprints blind to lines inside module-level strings); a testbench written by someone else (all so far were built by the user's agents).
 
 *Update this section at the end of every session, and move what is finished to the next one or to a session log.*
 
@@ -77,7 +78,8 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
   - Stage 6, `vault.py` and the places under `memory`: [[2026-12-24 Consolidation, Stage 6]].
   - Stage 7, only what 0.5 and later wrote is read: [[2026-12-24 Consolidation, Stage 7]].
   - Stage 8, the guide and the version: [[2026-12-24 Consolidation, Stage 8]].
-- **0.6.0 released, the first work after it merged, and 0.6.1 prepared from that (2026-12-25, D51 and D52).** See [[2026-12-25 Hardening after 0.6.0]].
+- **0.6.0 released, the first work after it merged, and 0.6.1 released from that (2026-12-25, D51 and D52).** See [[2026-12-25 Hardening after 0.6.0]].
+- **Seven adopters and the user's machine moved to 0.6.1, in local commits (2026-12-25, D53).** Before that, how much an edit leaves unchecked was measured, and how seldom a workflow file is what an ack is about (D54). See [[2026-12-25 Adopters on 0.6.1]].
 
 ## Reading order for a fresh agent
 
@@ -118,6 +120,7 @@ Quick triage without opening every note: `grep -rh --include='*.md' '^summary:' 
   - [[Obsidian Platform Constraints]]: what Obsidian can and can't do here.
 - **Decisions:** [[Decision Log]]
 - **Sessions** (newest first):
+  - [[2026-12-25 Adopters on 0.6.1]]
   - [[2026-12-25 Hardening after 0.6.0]]
   - [[2026-12-24 Consolidation, Stage 8]]
   - [[2026-12-24 Consolidation, Stage 7]]

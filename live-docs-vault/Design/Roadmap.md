@@ -4,7 +4,7 @@ status: active
 authority: specifies
 summary: "Roadmap from the adopter study. Steps 1–4 (fixes, the name asbuilt and a new README, a quieter gate, a briefing for fresh agents) are built as 0.2.3–0.5.0, with what they measured. Step 5 (per-claim freshness, anchors beyond this repo's code) is proposed."
 created: 2026-12-22
-updated: 2026-12-23
+updated: 2026-12-25
 reviewed: 2026-12-22
 tags: [live-docs, design, roadmap]
 ---
@@ -71,8 +71,8 @@ The accounts they gave were about as good. Two runs are a hint, not a result: th
 
 ## 5. Later
 
-- **P50: freshness per claim,** not per note: which code a sentence depends on, and when it was last confirmed.
-- **P51: anchors beyond this repo's code:** another repository at a pinned commit, CI configuration, and numbers (the script and the data file they came from).
+- **P50: freshness per claim,** not per note: which code a sentence depends on, and when it was last confirmed. Measured on 2026-12-25: 55% to 86% of the edits that came with a code change left a claim about that code as it was ([[2026-12-25 Adopters on 0.6.1]]).
+- **P51: anchors beyond this repo's code:** another repository at a pinned commit, CI configuration, and numbers (the script and the data file they came from). **The CI configuration part, P51a, is deferred (D54):** 5 of 828 acks by hand were about a workflow file.
 - **P52: an audit command** that hands an agent a note's claims and the code behind them, for claims that were never true and notes that disagree.
 
 ## Not proposed
