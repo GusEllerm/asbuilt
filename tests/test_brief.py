@@ -8,10 +8,11 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import replace
 
 import pytest
 
-from asbuilt import audit as au, brief as br, checker as ck, cli, config, drift_io, scaffold, stamp as stp, stamps as st, vault as vt
+from asbuilt import audit as au, brief as br, checker as ck, cli, config, drift_io, gitx, hooks, scaffold, stamp as stp, stamps as st, vault as vt
 from asbuilt.checker import ReportDisposition as Is
 from asbuilt.writer import SetupError
 from _helpers import STAMPS, V, _ack, _commit, _git, _state, _sub, _verify, clone, template
@@ -522,6 +523,54 @@ def test_a_brief_says_something_of_every_note_whatever_the_check_says(tmp_path):
         assert [l for l in _trust(b, au.VaultAudit([report], {"N.md": kind})) if l.startswith("- ")] == [line], kind
 
 
+ONE, TWO = "R\u00e9sum\u00e9", "Re\u0301sume\u0301"  # the same name to a Mac, and to whoever reads it
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("disk, records", [(TWO, ONE), (ONE, TWO)])
+def test_a_note_is_the_one_in_the_records_in_either_unicode_form(tmp_path, disk, records):
+    """macOS keeps a name as it was typed, and git has it composed. Such a note was "not bound to code", though the check had it as fresh."""
+    _write(tmp_path, f"{disk}.md", "# T\n")
+    b = br.Brief(tmp_path, V, ["src/a.py"])
+    note, by_hand = f"{records}.md", st.Stamp(f"{records}.md", "h", {}, {}, [], "t", "me", st.ACK, reason="still right")
+    for kind, reasons, stamp, line in (
+            (Is.FRESH, [], by_hand, "- 1 note checked against the code since it last changed."),
+            (Is.BENIGN, [], replace(by_hand, reason=st.FOUND), f"- 1 note bound as found, and never checked by anybody: {disk}.md"),
+            (Is.UNCOVERED, [ck.WAS_DATED], by_hand, "- 1 note stamped as a dated record and no longer one, so nothing checks it until `asbuilt ack` "
+                                                    f"does: {disk}.md")):
+        assert _trust(b, au.VaultAudit([ck.Report(note, ck.UNKNOWN, reasons, stamp=stamp)], {note: kind}, ack_counts={note: 7})) == [
+            line, f"- Acked 5 times or more since anyone edited them, so read their general claims with care: {disk}.md (7)"], kind
+    b.trust(au.VaultAudit([ck.Report(note, ck.CHANGED, stamp=by_hand)], {note: Is.ACTIONABLE}))
+    b.bind({(f"{V}/{note}", "src/a.py#foo"): "sig", (f"{V}/Gone.md", "src/a.py"): "sig", ("docs/other/X.md", "src/a.py"): "sig"})
+    assert b.bindings == [(f"{disk}.md", "src/a.py#foo"), ("Gone.md", "src/a.py")]
+    b.out = []
+    b.reading()
+    assert b.out[1] == f"- `{V}/{disk}.md` (~1 tokens) **CHANGED**"
+
+
+def test_a_note_with_an_accent_in_its_name(repo, capsys):
+    """All the way, with the name on the disk in the form that a Mac's own programs give it. On Linux git has it in that form too."""
+    name = f"Sessions/{TWO}.md"
+    _write(repo, name, "# R\n\nUses `foo()`.\n")
+    _commit(repo)
+    in_git, = (p for p in gitx.paths(repo, "ls-files", "--", f"{V}/Sessions"))
+    out = br.brief(repo, V, [ONE])
+    assert "- 3 notes checked against the code since it last changed." in out and "not bound" not in out
+    assert f"## Newest session log: {V}/{name}" in out and f"- `{V}/{name}`" in _part(out, "Read for")
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _commit(repo, blocked=True)
+    capsys.readouterr()
+    assert cli.main(["ack", "A.md", name, "-m", "still so"]) == 0  # as Tab completes it
+    assert capsys.readouterr().out == f"acked and staged: A.md, {in_git.removeprefix(f'{V}/')}\n"
+    _commit(repo)
+    assert _verify() == 0 and {doc for doc, _ in drift_io.lock(repo)} == {f"{V}/A.md", f"{V}/B.md", in_git}
+    assert hooks.in_vault(str(repo / V / name), repo, V) == in_git.removeprefix(f"{V}/")  # what the hook for a note that is read looks up
+    for said in (["check", name], ["check", f"{V}/{name}"]):
+        assert cli.main(said) == 0 and "is FRESH" in capsys.readouterr().out
+    assert cli.main(["coverage", "--json"]) == 0
+    assert {n["note"]: n["stamped"] for n in json.loads(capsys.readouterr().out)}[in_git.removeprefix(f"{V}/")] is True
+
+
 @pytest.mark.unit
 def test_which_of_the_audits_findings_a_brief_repeats(tmp_path):
     for name in "ABC":
@@ -533,6 +582,34 @@ def test_which_of_the_audits_findings_a_brief_repeats(tmp_path):
                     "- Acked 5 times or more since anyone edited them, so read their general claims with care: A.md (5)",
                     "- 2 not bound to code, so nothing checks them. `asbuilt stamp --all` binds those that name something (1)."]
     assert _trust(b, "drift is not there") == ["- Not checked: drift is not there. Treat what notes say about code as unverified."]
+
+
+@pytest.mark.unit
+def test_a_brief_says_if_a_pattern_leaves_the_home_note_or_the_decision_log_unchecked(tmp_path):
+    """`new-vault` refuses such places. After an edit of config.json nothing said that `sessions_dir` holds the home note too."""
+    for name in ("Home.md", "log/Start.md", "log/adr.md", "Decision Log.md", f"{TWO}.md"):
+        _write(tmp_path, name, "# T\n\n## Status\n\n- Fine.\n")
+    (tmp_path / ".asbuilt").mkdir()
+
+    def says(globs, **memory):
+        (tmp_path / ".asbuilt/config.json").write_text(json.dumps({"vault": V, "snapshot_globs": globs, "memory": memory}))
+        return [f"{what} {rel} {glob}" for what, rel, glob in br.Brief(tmp_path, V).unwatched()]
+    assert says(["log/*"]) == says(["log/*"], home="Home.md", sessions_dir="log") == []
+    assert says(["old/*", "log/*"], home="log/Start.md", decision_log="log/adr.md", sessions_dir="log") == [
+        "the home note log/Start.md log/*", "the decision log log/adr.md log/*"]
+    assert says(["Home*"]) == ["the home note Home.md Home*"]
+    assert says([f"{ONE}*"], home=f"{ONE}.md") == [f"the home note {TWO}.md {ONE}*"]
+    assert says(["Decision Log.md"]) == []  # as some vaults have it, on purpose
+    assert says(["Decision*"], decision_log="Decision Log.md") == ["the decision log Decision Log.md Decision*"]
+    _write(tmp_path, "Home.md", "---\nasbuilt: snapshot\n---\n# T\n")
+    assert says([], home="Home.md") == []  # the note says so itself
+
+
+def test_the_warning_about_a_home_note_that_nothing_checks(repo):
+    _write(repo, "log/Start.md", "# Start\n\n## Status\n\n- Fine.\n")
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": V, "snapshot_globs": ["log/*"], "memory": {"home": "log/Start.md"}}))
+    assert ("- `snapshot_globs` in config.json has `log/*`, which makes the home note, `log/Start.md`, a dated record, so nothing checks what it says."
+            in _part(br.brief(repo, V), "This checkout").split("\n"))
 
 
 def test_a_brief_of_a_sparse_checkout_counts_the_notes_that_are_there(repo):
@@ -582,15 +659,39 @@ def test_a_note_that_was_a_dated_record_is_not_passed_over(repo):
 
 
 def test_a_brief_loads_the_stamps_and_the_settings_once(repo, monkeypatch):
-    """`stamps.load` and `config.load`, however many notes there are. `drift.lock` is read twice: by the audit, and for what to read next."""
+    """And `drift.lock`, however many notes there are, whether what to read next goes by the last commits or by a task."""
     for i in range(3):
         _write(repo, f"N{i}.md", f"# N{i}\n\nUses `foo()`.\n")
     _commit(repo)
-    asked, stamps, settings = [], st.load, config.load
+    asked, stamps, settings, lock = [], st.load, config.load, drift_io.lock
     monkeypatch.setattr(st, "load", lambda *a, **kw: (asked.append("stamps"), stamps(*a, **kw))[1])
     monkeypatch.setattr(config, "load", lambda *a, **kw: (asked.append("settings"), settings(*a, **kw))[1])
-    assert "5 notes checked" in br.brief(repo, V)
-    assert sorted(asked) == ["settings", "stamps"]
+    monkeypatch.setattr(drift_io, "lock", lambda *a, **kw: (asked.append("lock"), lock(*a, **kw))[1])
+    for about, says in ([], "[1 of its files changed in the last 15 commits]"), (["src/pkg/a.py"], f"`{V}/N2.md`"):
+        asked.clear()
+        out = br.brief(repo, V, about)
+        assert "5 notes checked" in out and says in out and sorted(asked) == ["lock", "settings", "stamps"]
+
+
+@pytest.mark.parametrize("left_out", ["drift.lock", f"{V}/.asbuilt/"])
+def test_a_sparse_checkout_without_the_records_has_the_same_brief(repo, left_out):
+    """The check reads a complete copy. What to read next went by a `drift.lock` that wasn't there, and so by nothing."""
+    said = lambda *about: br.brief(repo, V, list(about))
+    whole = said(), said("src/pkg/a.py")
+    assert f"- `{V}/A.md`" in _part(whole[0], "Read next") and f"- `{V}/A.md`" in _part(whole[1], "Read for")
+    _git(repo, "sparse-checkout", "set", "--no-cone", "/*", f"!/{left_out}")
+    assert not (repo / left_out).exists() and (said(), said("src/pkg/a.py")) == whole
+
+
+@pytest.mark.parametrize("broken", ["<<<<<<< HEAD\n", None])
+def test_a_brief_without_drift_lock_still_finds_the_notes_of_a_task(repo, broken, monkeypatch):
+    if broken:
+        (repo / "drift.lock").write_text(broken)
+        assert "- No note's title" in _part(br.brief(repo, V, ["src/pkg/a.py"]), "Read for")  # none is known to be bound to it
+    else:  # the check can't run, and the file is there all the same
+        monkeypatch.setattr(au, "audit_vault", lambda *a, **kw: (_ for _ in ()).throw(au.CannotVerify("drift is not installed")))
+        out = br.brief(repo, V, ["src/pkg/a.py"])
+        assert "- Not checked: drift is not installed." in out and f"- `{V}/A.md`" in _part(out, "Read for")
 
 
 def test_a_brief_without_what_the_check_needs(repo, capsys, monkeypatch):
@@ -678,6 +779,7 @@ def test_a_task_finds_its_note(tmp_path, about, found):
     (tmp_path / "drift.lock").write_text("version = 1\n" + "".join(
         f'\n[[bindings]]\ndoc = "{V}/{note}"\ntarget = "{code}"\nsig = "sig:0"\n' for note, code in bound.items()))
     b = br.Brief(tmp_path, V, about)
+    b.bind(drift_io.lock(tmp_path))
     b.reading()
     assert [l.split("`")[1] for l in b.out if l.startswith("- `")] == [f"{V}/{n}" for n in found]
 

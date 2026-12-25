@@ -409,13 +409,16 @@ class Vault:
 
 def linked(text: str, notes: Iterable[Note]) -> list[Note]:
     """Those of the notes that a text links to, in order: `[[Note]]`, `[[Folder/Note|shown]]`, `[shown](Note.md)`."""
+    def name(text: str) -> str:
+        return unicodedata.normalize("NFC", text).lower()
+
     by_name: dict[str, Note] = {}
     for n in notes:
-        by_name.setdefault(n.title.lower(), n)
-        by_name[n.rel.removesuffix(".md").lower()] = n
+        by_name.setdefault(name(n.title), n)
+        by_name[name(n.rel.removesuffix(".md"))] = n
     out: list[Note] = []
     for m in re.finditer(r"\[\[([^\]|#\\]+)[^\]]*\]\]|\]\(([^)#\s]+?)(?:\.md)?(?:#[^)]*)?\)", text):
-        to = by_name.get((m[1] or m[2]).strip().replace("%20", " ").removeprefix("./").lower())
+        to = by_name.get(name((m[1] or m[2]).strip().replace("%20", " ").removeprefix("./")))
         if to and to not in out:
             out.append(to)
     return out
@@ -425,7 +428,7 @@ def linked(text: str, notes: Iterable[Note]) -> list[Note]:
 
 def words(text: str) -> set[str]:
     """`sessionExpiry`, `session_expiry` and "Sessions: expiry" have the same words."""
-    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text).lower()
+    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", unicodedata.normalize("NFC", text)).lower()
     return {w.removesuffix("s") if len(w) > 3 else w for w in re.findall(r"[^\W_]{2,}", text) if w not in _COMMON}
 
 

@@ -11,6 +11,16 @@ from _helpers import V, _git, _sub
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("note, glob", [("Re\u0301sume\u0301/1.md", "R\u00e9sum\u00e9/*"), ("R\u00e9sum\u00e9/1.md", "Re\u0301sume\u0301/*"),
+                                        ("R\u00e9sum\u00e9/1.md", "R?sum?/*"), ("Re\u0301sume\u0301/1.md", "R[\u00e9]sum?/*")])
+def test_a_pattern_finds_a_name_in_either_unicode_form(note, glob):
+    """`é` is one character or two, and somebody who types the pattern can't see which the disk has."""
+    cfg = Config(snapshot_globs=("Old/*", glob))
+    assert config.is_snapshot("", note, cfg=cfg) and config.dated_by(note, cfg) == glob
+    assert not config.is_snapshot("", "Rsm/1.md", cfg=cfg) and config.dated_by("Rsm/1.md", cfg) is None
+
+
+@pytest.mark.unit
 def test_what_holds_when_nothing_is_said(tmp_path):
     assert config.load(tmp_path) == config.read({}) == Config()
     assert Config() == Config(vault=None, snapshot_globs=(), gate="commit", action_versions="ask", code_roots=(), ignore_paths=(),
