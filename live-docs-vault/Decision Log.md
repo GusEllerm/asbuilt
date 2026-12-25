@@ -72,6 +72,7 @@ For a decision that needs more than one row, write a note from the [[Decision]] 
 | D54 | 2026-12-25 | **P51a is deferred:** the part of P51 that binds single keys of YAML, such as CI configuration. 5 of 828 acks by hand (0.6%) followed a change to a workflow, and `"action_versions": "pass"` covers all but one. **0.7 isn't started** before its plan is reviewed and the user passes on the architect's brief for the first stage. | user | [[2026-12-25 Adopters on 0.6.1]] |
 | D55 | 2026-12-25 | asbuilt's gate checks only what the code or its git history can settle. It reads the rest of the vault to brief an agent or gather evidence for an audit, and never records what agents do. (Supersedes D4.) | user | [[2026-12-25 0.7.0, Stage 1]] |
 | D56 | 2026-12-25 | **What D53 held back is pushed, and 0.7.0 starts.** It is built in five stages, and each waits for the architect's review. The first is `brief` by section, a brief that fits a hook, and a SessionStart hook that is **opt-in** (`init --brief-hook`). The version stays 0.6.1 until the last stage. | user | [[2026-12-25 0.7.0, Stage 1]] |
+| D57 | 2026-12-25 | **Stage 1's four questions are answered.** The ranking passes its gate as it was measured, once three faults of it are fixed, and isn't tuned to the held-back tasks. The session hook's check gets 11 seconds and the hook 20. Dated records stay after all other notes. The section in `AGENTS.md` asks for `asbuilt brief` "unless a session hook already gave it to you", in every project. | user | [[2026-12-25 0.7.0, Stage 1]] |
 | D23 | 2026-10-24 | **Release 0.2.2:** `livedocs coverage` reports mentions that resolve only against files not yet `git add`ed apart from dangling ones, naming the files (from the personal-website session's adoption of 0.2.1). | user | [[2026-10-24 Doc Staleness Review]] |
 | D22 | 2026-10-24 | **The repository `GusEllerm/vault-drift` is public.** GitHub's event log shows it made public on 2026-09-23 at 00:10 UTC by the user, the minute its remote was recorded (`51ebc9b`), so D17's "stays private" (2026-09-24) rested on a mistaken premise; the vault had called it private since. Recorded on 2026-10-24 when the ellerm.com page, which links here, found the discrepancy. Supersedes D17's visibility half. | user | [[2026-10-24 Doc Staleness Review]] |
 | D21 | 2026-10-23 | **Release 0.2.1:** the Obsidian/GUI hook fixes and path rules (P33–P35) and `livedocs signatures` (P36), whose request the user confirmed in this session. | user | [[2026-10-23 TypeScript Support]] |
@@ -222,10 +223,9 @@ Made by agents under D25, within the roadmap. The user can overrule any of them.
 
 1. **The private service's pull request for 0.6.1,** which its owners merge, and whether the four other adopters on this machine push their commits: [[2026-12-25 0.7.0, Stage 1]].
 2. **Should `"gate": "branch"` be the default,** or recommended for projects that merge through pull requests? 65% of hand acks repeat a note acked the same day. The agent kept every commit as the default, because without a required CI job the branch mode checks nothing.
-3. **Should the section in `AGENTS.md` still ask for `asbuilt brief` where the hook has given it?** The hook is there on request since 0.7's first stage (D56), and an agent that follows both reads the brief twice.
-4. **Should this vault be gated by its own tool?** It isn't stamped today.
-5. **Accept, change or reject** P8–P28 and P30–P36 (built, never formally accepted), and P50–P52 (P51a is deferred, D54).
-6. The run-1 calibration pass, `results/1a-run1/user-calibration.md`.
+3. **Should this vault be gated by its own tool?** It isn't stamped today.
+4. **Accept, change or reject** P8–P28 and P30–P36 (built, never formally accepted), and P50–P52 (P51a is deferred, D54).
+5. The run-1 calibration pass, `results/1a-run1/user-calibration.md`.
 
 ## Contested: resolved
 
