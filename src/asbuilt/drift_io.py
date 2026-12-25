@@ -16,8 +16,10 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import tomllib
 from collections.abc import Iterator
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -70,8 +72,30 @@ def _git_setting(repo: str) -> str:
         return ""
 
 
-def _run(repo: str | Path, *args: str, git_repo: str | Path | None, timeout: int = TIMEOUT) -> subprocess.CompletedProcess[str]:
+_until: ContextVar[float | None] = ContextVar("until", default=None)
+
+
+@contextlib.contextmanager
+def until(when: float | None) -> Iterator[None]:
+    """No drift runs past `when` (by `time.monotonic`), if there is such a time, whatever it is asked. For this thread only."""
+    before = _until.set(when)
+    try:
+        yield
+    finally:
+        _until.reset(before)
+
+
+def expired() -> bool:
+    """Whether the time that `until` gives this thread is over, so that no drift answers any more."""
+    return (when := _until.get()) is not None and time.monotonic() >= when
+
+
+def _run(repo: str | Path, *args: str, git_repo: str | Path | None, timeout: float = TIMEOUT) -> subprocess.CompletedProcess[str]:
     exe = binary(git_repo or repo)
+    if (when := _until.get()) is not None:
+        timeout = min(timeout, when - time.monotonic())
+        if timeout <= 0:
+            raise DriftStopped(f"no time left for drift {args[0]}")
     try:
         p = subprocess.run([exe, *args], cwd=str(repo), capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
     except FileNotFoundError as e:
@@ -142,6 +166,8 @@ def fingerprint(target: str, content: bytes, repo: str | Path | None = None) -> 
     nothing else (checked on 1,250 bindings of five projects), so it says whether a text is the one a stamp
     was made from, which a commit found in the history only suggests. Also None when drift gave no answer, but
     that isn't remembered: the next call asks again. `repo`: as in `binary`."""
+    if expired():
+        return None
     key = binary(repo), target, hashlib.sha256(content).hexdigest()
     with _fingerprinting:
         if key in _FINGERPRINTS:

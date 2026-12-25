@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -46,13 +47,13 @@ def left_out(repo: Path, vault_rel: str) -> list[str]:
 
 
 @contextlib.contextmanager
-def tree(repo: Path, vault_rel: str) -> Iterator[Path]:
-    """A copy of the index, removed afterwards."""
+def tree(repo: Path, vault_rel: str, timeout: float | None = None) -> Iterator[Path]:
+    """A copy of the index, removed afterwards. If git takes longer than `timeout` seconds to make it: `subprocess.TimeoutExpired`."""
     tmp = Path(tempfile.mkdtemp(prefix=config.COPY))
     try:
         # A sparse checkout leaves files out here, not in the commit.
         whole = ["--ignore-skip-worktree-bits"] if gitx.sparse(repo) else []
-        subprocess.run(["git", "-C", str(repo), "checkout-index", "-a", *whole, "--prefix", str(tmp) + "/"], check=True)
+        subprocess.run(["git", "-C", str(repo), "checkout-index", "-a", *whole, "--prefix", str(tmp) + "/"], check=True, timeout=timeout)
         # drift roots itself at the nearest .git or existing drift.lock; a snapshot has neither, and
         # without a lock at the root drift writes one next to the note. Seed an empty lock so every
         # binding made here lands at the snapshot root, where it is copied back from.
@@ -71,13 +72,26 @@ def tree(repo: Path, vault_rel: str) -> Iterator[Path]:
 
 
 @contextlib.contextmanager
-def complete(repo: Path, vault_rel: str) -> Iterator[Path]:
-    """The files as they are here, with the ones that a sparse checkout leaves out: that code isn't gone."""
+def complete(repo: Path, vault_rel: str, timeout: float | None = None) -> Iterator[Path]:
+    """The files as they are here, with the ones that a sparse checkout leaves out: that code isn't gone. `timeout`: as in `tree`,
+    for all of it."""
     if not gitx.sparse(repo):
         yield repo
         return
-    with tree(repo, vault_rel) as root:
-        for p in {*gitx.unstaged_files(repo), *gitx.paths(repo, "ls-files", "--others", "--exclude-standard")}:
+    start = time.monotonic()
+
+    def in_time() -> float:
+        """The seconds that are left, or what git usually has where there is no limit."""
+        if timeout is None:
+            return 60
+        if (left := timeout - (time.monotonic() - start)) <= 0:
+            raise subprocess.TimeoutExpired("copy", timeout)
+        return left
+
+    with tree(repo, vault_rel, timeout) as root:
+        changed = gitx.unstaged_files(repo, timeout=in_time())
+        for p in {*changed, *gitx.paths(repo, "ls-files", "--others", "--exclude-standard", timeout=in_time())}:
+            in_time()  # untracked data can be more files than git has
             if (repo / p).is_file():
                 (root / p).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(repo / p, root / p)

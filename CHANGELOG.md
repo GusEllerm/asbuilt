@@ -3,6 +3,33 @@
 What changed for people who use asbuilt. How to upgrade is in
 [the guide](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#upgrading).
 
+## Unreleased
+
+**`brief <words or paths>` looks in all of a note, and says which section to read**
+
+- It ranked notes by their titles, summaries and headings. Now it reads all of their text, by section, and a word that few sections have
+  counts for more (BM25). On 342 tasks from the history of one project, a right note was among the first three for
+  88%, up from 54%. On 186 later ones that weren't used while building it, for 85%, up from 49%.
+- Beside each note is the section that says most about the task: `Relay.md (§ When it stops)`.
+- A function or class counts for more the fewer notes are bound to it. It counted the same if thirty notes were. A file or folder that the
+  task names counts for more than any words and functions, also in the middle of a sentence, in quotes or in brackets.
+- A word in small letters is taken for a function only if it is written as one, `add()`, or if the task is nothing but such names.
+  `src/shop.py#add` for a function that has moved finds it too.
+
+**A brief at the start of every Claude Code session, if you want it**
+
+- `asbuilt init --brief-hook` adds the hook, later runs of `init` keep it, and `--no-brief-hook` takes it out. It runs for new sessions and after
+  `/clear`, not for those that are resumed, forked or compacted.
+- What it gives has at most 9,500 characters, because Claude Code cuts what is over 10,000 down to its first 2,000. It says so if it had to trim.
+- If the check of the notes takes longer than 11 seconds, the brief comes without it.
+- The section that `init` writes to `AGENTS.md` asks for `asbuilt brief` only where a hook hasn't given it already.
+
+**`init`**
+
+- If a hook of your project's own in `settings.json` runs asbuilt, `init` no longer adds a second one to `settings.local.json`. It looked only in
+  the file that it was about to write. The other way round it says that both run on your machine, because the others need the one in
+  `settings.json`.
+
 ## 0.6.1
 
 **`signatures`: what an exported namespace exports is listed by itself**

@@ -48,14 +48,15 @@ def emit(event: str, context: str) -> None:
 
 
 @contextlib.contextmanager
-def deadline(event: str) -> Iterator[None]:
-    """Answer `unknown` and end the process if the hook takes longer than DEADLINE_S. The process ends where it happens to
+def deadline(event: str, seconds: int | None = None) -> Iterator[None]:
+    """Answer `unknown` and end the process if the hook takes longer than `seconds`, or DEADLINE_S. The process ends where it happens to
     be, so this is for hooks that only read: never for the gate, or anything that writes records or waits for their lock.
     Only the main thread can do this, and only where there is such a signal (not on Windows); elsewhere there is no deadline."""
     if not hasattr(signal, "SIGALRM") or threading.current_thread() is not threading.main_thread():
         yield
         return
-    answer = (_answer(event, UNKNOWN_CONTEXT.format(why=f"timed out after {DEADLINE_S}s")) + "\n").encode()
+    seconds = seconds or DEADLINE_S
+    answer = (_answer(event, UNKNOWN_CONTEXT.format(why=f"timed out after {seconds}s")) + "\n").encode()
 
     def _timeout(_signum: int, _frame: FrameType | None) -> None:
         try:
@@ -65,7 +66,7 @@ def deadline(event: str) -> Iterator[None]:
 
     since = time.monotonic()
     before = signal.signal(signal.SIGALRM, _timeout)
-    theirs = signal.alarm(DEADLINE_S)
+    theirs = signal.alarm(seconds)
     try:
         yield
     finally:

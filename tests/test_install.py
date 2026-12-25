@@ -317,6 +317,134 @@ def test_init_keeps_the_claude_hooks_a_project_chose(tmp_path):
     assert _claude(repo, "settings.json") == ["read-gate", "stop"] and _claude(repo, "settings.local.json") == []
 
 
+def test_init_adds_the_hook_for_a_new_session_only_where_it_is_asked_for(tmp_path):
+    repo = _new_repo(tmp_path)
+    install.install_claude(repo)
+    assert _claude(repo, "settings.local.json") == ["stop"]
+    p = install.install_claude(repo, brief_hook=True)
+    assert _claude(repo, "settings.local.json") == ["session-start", "stop"]
+    [group] = json.loads(p.read_text())["hooks"]["SessionStart"]
+    assert group["matcher"] == "startup|clear" and group["hooks"][0]["timeout"] == 30 and " hook session-start" in group["hooks"][0]["command"]
+    before = p.read_bytes()
+    install.install_claude(repo)  # an upgrade keeps it, and doesn't add it twice
+    install.install_claude(repo, brief_hook=True)
+    assert p.read_bytes() == before
+    install.install_claude(repo, brief_hook=True, shared=True)
+    assert _claude(repo, "settings.json") == ["session-start", "stop"] and _claude(repo, "settings.local.json") == []
+    install.install_claude(repo)
+    assert _claude(repo, "settings.json") == ["session-start", "stop"]
+    install.install_claude(repo, brief_hook=False)
+    assert _claude(repo, "settings.json") == ["stop"] and "SessionStart" not in json.loads((repo / ".claude/settings.json").read_text())["hooks"]
+    install.install_claude(repo, brief_hook=False)
+    install.install_claude(repo)
+    assert _claude(repo, "settings.json") == ["stop"]
+
+
+def test_init_takes_only_its_own_hook_for_a_new_session_out(tmp_path):
+    repo = _new_repo(tmp_path)
+    p = install.install_claude(repo, brief_hook=True)
+    cfg = json.loads(p.read_text())
+    cfg["hooks"]["SessionStart"][0]["hooks"].append({"type": "command", "command": "say hello"})
+    p.write_text(json.dumps(cfg))
+    install.install_claude(repo, brief_hook=False)
+    assert json.loads(p.read_text())["hooks"]["SessionStart"] == [{"matcher": "startup|clear", "hooks": [{"type": "command", "command": "say hello"}]}]
+
+
+def _group(command, **more):
+    return {**more, "hooks": [{"type": "command", "command": command}]}
+
+
+@pytest.mark.parametrize("group, ours_too", [
+    (_group(".venv/bin/asbuilt hook session-start", matcher="startup|clear"), False), (_group("uv run asbuilt brief"), False),
+    (_group("uvx asbuilt brief", matcher="startup"), False), (_group("asbuilt brief", matcher="*"), False), (_group("asbuilt brief", matcher="resume"), True), (_group("asbuilt brief", matcher="clear"), True),
+    (_group("echo hello", matcher="startup"), True), (_group("asbuilt verify"), True)])
+@pytest.mark.parametrize("theirs", ["settings.json", "settings.local.json"])
+def test_a_projects_own_hook_for_a_new_session_is_enough(tmp_path, group, ours_too, theirs):
+    repo = _new_repo(tmp_path)
+    (repo / ".claude").mkdir()
+    (repo / ".claude" / theirs).write_text(json.dumps({"hooks": {"SessionStart": [group]}}))
+    w = install.Writer(repo)
+    install.install_claude(repo, brief_hook=True, w=w)
+    assert ("session-start" in _claude(repo, "settings.local.json")) == ours_too
+    assert any(f"keep the SessionStart hook in .claude/{theirs}: it is this project's own" in l for l in w.log) != ours_too
+    assert group in json.loads((repo / ".claude" / theirs).read_text())["hooks"]["SessionStart"]
+
+
+@pytest.mark.parametrize("local", [None, '{"model": "opus"}', '{\n    "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]}\n}'])
+def test_a_project_with_hooks_of_its_own_gets_no_file_for_nothing(tmp_path, monkeypatch, local):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)  # Claude Code may have had git ignore the file everywhere
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "none"))
+    repo = _new_repo(tmp_path)
+    (repo / ".claude").mkdir()
+    ours, own = repo / ".claude/settings.local.json", {"hooks": {"Stop": [_group("uv run asbuilt hook stop")], "SessionStart": [_group("uv run asbuilt brief")]}}
+    (repo / ".claude/settings.json").write_text(json.dumps(own))
+    if local:
+        ours.write_text(local)
+    w = install.Writer(repo)
+    install.install_claude(repo, brief_hook=True, w=w)
+    assert (ours.read_text() if ours.exists() else None) == local and not (repo / ".gitignore").exists()
+    assert json.loads((repo / ".claude/settings.json").read_text()) == own
+    assert [l for l in w.log if not l.startswith("keep the ")] == [] and len(w.log) == 2
+    install.install_claude(repo, read_gate=True)  # and one that the project hasn't is written, and kept out of git
+    assert _claude(repo, "settings.local.json") == ["read-gate"] and (repo / ".gitignore").read_text() == ".claude/settings.local.json\n"
+    install.install_claude(repo)
+    assert _claude(repo, "settings.local.json") == ["read-gate"]
+
+
+def test_a_hook_of_ours_goes_when_the_project_has_its_own(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "none"))
+    repo = _new_repo(tmp_path)
+    install.install_claude(repo, shared=True)
+    assert not (repo / ".gitignore").exists()  # only the file with this machine's paths is kept out of git
+    (repo / ".claude/settings.json").unlink()
+    install.install_claude(repo)
+    assert _claude(repo, "settings.local.json") == ["stop"]
+    (repo / ".gitignore").unlink()
+    (repo / ".claude/settings.json").write_text(json.dumps({"hooks": {"Stop": [_group("uv run asbuilt hook stop")]}}))
+    install.install_claude(repo)
+    assert _claude(repo, "settings.local.json") == [] and not (repo / ".gitignore").exists()
+
+
+def test_a_hook_of_this_machine_takes_none_away_from_the_others(tmp_path):
+    repo = _new_repo(tmp_path)
+    install.install_claude(repo, shared=True, brief_hook=True)
+    before = (repo / ".claude/settings.json").read_bytes()
+    own = {"hooks": {"Stop": [_group(".venv/bin/asbuilt hook stop")], "SessionStart": [_group("asbuilt brief")]}}
+    (repo / ".claude/settings.local.json").write_text(json.dumps(own))
+    w = install.Writer(repo)
+    install.install_claude(repo, w=w)
+    assert (repo / ".claude/settings.json").read_bytes() == before
+    assert [l.split(":")[0] for l in w.log if l.startswith("CHECK")] == [f"CHECK the {e} hook in .claude/settings.local.json" for e in ("Stop", "SessionStart")]
+
+
+def test_the_flags_for_the_hook_of_a_new_session(project, capsys):
+    assert _cli(project, "--brief-hook") == 0 and "session-start" in _claude(project, "settings.local.json")
+    assert _cli(project) == 0 and "session-start" in _claude(project, "settings.local.json")
+    with pytest.raises(SystemExit) as e:
+        _cli(project, "--brief-hook", "--no-brief-hook")
+    assert e.value.code == 2 and "not allowed with" in capsys.readouterr().err
+    assert _cli(project, "--no-brief-hook", "--dry-run") == 0 and "session-start" in _claude(project, "settings.local.json")
+    assert _cli(project, "--no-brief-hook") == 0 and _claude(project, "settings.local.json") == ["stop"]
+
+
+def test_the_hook_for_a_new_session_runs_as_it_is_written(project):
+    """The command in the settings, by the shell, as Claude Code runs it."""
+    assert _cli(project, "--brief-hook") == 0
+    [group] = json.loads((project / ".claude/settings.local.json").read_text())["hooks"]["SessionStart"]
+    exe = _fake(project / "bin", f"exec '{sys.executable}' -m asbuilt.cli \"$@\"")
+
+    def run(source, path):
+        p = subprocess.run(["sh", "-c", group["hooks"][0]["command"]], input=json.dumps({"cwd": str(project), "source": source}), capture_output=True,
+                           text=True, cwd=project, env=os.environ | {"PATH": path})
+        assert p.returncode == 0, p.stderr
+        return json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"] if p.stdout else ""
+    path = f"{exe.parent}:{os.environ['PATH']}"
+    assert run("startup", path).startswith("# project: brief, ") and run("resume", path) == ""
+    exe.write_text("#!/bin/sh\nexit 1\n")
+    assert "crashed" in (said := run("startup", path)) and "UNVERIFIED" in said
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize("hook, runs", [
     ('uv run asbuilt hook pre-commit || exit $?\n', True),
@@ -723,6 +851,9 @@ def test_a_hook_that_takes_too_long_answers_that_it_knows_nothing(tmp_path):
     assert p.returncode == 0 and p.stderr == ""
     said = json.loads(p.stdout)["hookSpecificOutput"]  # and nothing of what the hook was about to print
     assert said["hookEventName"] == "PostToolUse" and "timed out after 1s" in said["additionalContext"] and "UNVERIFIED" in said["additionalContext"]
+    its_own = SLOW.replace("hooks.DEADLINE_S = 1\n", "").replace('"PostToolUse"', '"SessionStart", seconds=2')
+    p = subprocess.run([sys.executable, "-c", its_own], capture_output=True, text=True, timeout=20, cwd=tmp_path)
+    assert p.returncode == 0 and "timed out after 2s" in json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"]
 
 
 @pytest.fixture
@@ -757,6 +888,8 @@ def test_a_deadline_leaves_the_alarm_as_it_was(alarm, raises, monkeypatch):
     with hooks.deadline("Stop"):
         pass
     assert signal.alarm(0) == 0 and not rang
+    with hooks.deadline("Stop", seconds=60):  # one that has more to do says so
+        assert 50 < signal.alarm(0) <= 60
 
 
 @pytest.mark.unit

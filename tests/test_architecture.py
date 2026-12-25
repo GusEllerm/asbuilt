@@ -26,7 +26,7 @@ LAYERS = [
     ("what a note binds", False, "planner"),
     ("one note", False, "arrivals checker stamp"),  # none of these three needs another
     ("many notes", False, "audit"),
-    ("commands", True, "brief scaffold ack coverage render install githook signatures cli hooks hooks.pre_commit hooks.read_gate hooks.stop_heads_up"),
+    ("commands", True, "brief scaffold ack coverage render install githook signatures cli hooks hooks.pre_commit hooks.read_gate hooks.session_start hooks.stop_heads_up"),
 ]
 RANK = {f"asbuilt.{m}": i for i, (_, _, ms) in enumerate(LAYERS) for m in ms.split()}
 ANYBODYS = {"_replace", "_asdict", "_fields", "_make", "_exit"}  # documented for everybody's use: those of a namedtuple, and `os._exit`
@@ -174,6 +174,6 @@ def test_little_is_loaded_when_there_is_nothing_to_do(repo):
     slow = ("tree_sitter", *(f"asbuilt.{m}" for m in "langs symbols moves planner arrivals checker stamp audit".split()))
     look = "import sys\nfrom asbuilt import cli\ntry:\n    rc = cli.main(sys.argv[1:])\nexcept SystemExit as e:\n    rc = e.code\n" \
            f"print(rc, [m for m in {slow} if m in sys.modules])"
-    for command in (["--version"], ["hook", "pre-commit"]):
-        out = subprocess.run([sys.executable, "-c", look, *command], cwd=repo, capture_output=True, text=True, check=True).stdout
+    for command, given in ((["--version"], ""), (["hook", "pre-commit"], ""), (["hook", "session-start"], '{"source": "resume"}')):
+        out = subprocess.run([sys.executable, "-c", look, *command], cwd=repo, input=given, capture_output=True, text=True, check=True).stdout
         assert out.splitlines()[-1] == "0 []", command

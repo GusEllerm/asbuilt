@@ -28,12 +28,14 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
   - `workspace.py` has the `Workspace`, the `RecordStore` and the `SnapshotSession`, with one lock per checkout. The engine is `moves`, `planner`, `checker` and `audit`, and `vault.py` knows the vault. `tests/test_architecture.py` holds the layers in place.
   - It reads only what 0.5 and later wrote. **A project from before goes through 0.5.1 first;** the steps are in `docs/guide.md`, and each refusal prints them.
 - **0.6.1 is released** (2026-12-25, D52): on PyPI, from the tag `v0.6.1` on `0a3e800`, with the work that came after 0.6.0. `brief` reads `drift.lock` once and knows names with accents in either form, records under two spellings of a name are joined, `signatures` lists what a namespace exports by itself, and CI also tests with the newest `tree-sitter`. See [[2026-12-25 Hardening after 0.6.0]].
-- **The user's global tool is 0.6.1, and seven adopters are moved to it, in local commits that aren't pushed** (D53). What to push is the user's to say. In four other adopters on the same machine the commit gate works with 0.6.1, but their Stop hook still calls `livedocs`, which is gone: they need `asbuilt init`. See [[2026-12-25 Adopters on 0.6.1]].
-- **0.7 isn't started.** Its plan is reviewed first, and then the architect's brief for the first stage is waited for (D54). P51a, single keys of YAML, is deferred.
+- **The user's global tool and all eleven adopters are on 0.6.1** (D53, D56). Six are pushed, or have no remote. The private service has a pull request that its owners merge. The last four have local commits only, by the user's word. See [[2026-12-25 0.7.0, Stage 1]].
+- **0.7.0 is being built, in five stages** (D55, D56). Each is a pull request that waits for the user's architect. The version stays 0.6.1 until the last. P51a, single keys of YAML, is deferred (D54).
+  - **Stage 1 is on `0.7/stage-1-brief-hook`, for review, not merged:** `brief <words or paths>` ranks notes by section, a brief can be told its room and its time, and `asbuilt init --brief-hook` gives it to each new Claude Code session. On the tasks that were held back, the ranking is 1.7 and 2.1 points below plain BM25, where the gate allows one. The architect accepted that and asked for seven fixes (D57), which are in. See [[2026-12-25 0.7.0, Stage 1]].
+  - **Stage 2 isn't started:** how old each claim of a note is, from git.
 - **Open for the user:** [[Decision Log#Open for the user (2026-12-25)]].
 - **Known stale notes in adopters:** ten in Baesian, which `verify` names. Its CI doesn't run `verify`.
 - **Note for agents:** develop in a worktree or on a branch here; the user's global tool is the PyPI release (D20), so neither reaches other projects' gates. While you work: `uv run pytest -m unit` (seconds), `uv run ruff check src tests eval`, `uv run mypy src`; before you hand over, `uv run pytest -n auto`.
-- **Candidate next steps:** step 5 of the [[Roadmap]] (P50–P52, without P51a); report drift's gaps upstream (no symbols in `.tsx` with JSX or in `.mjs`, comment-sensitive fingerprints, files over 1 MB, percent-encoded links, file fingerprints blind to lines inside module-level strings); a testbench written by someone else (all so far were built by the user's agents).
+- **Candidate next steps:** stages 2 to 5 of 0.7.0; report drift's gaps upstream (no symbols in `.tsx` with JSX or in `.mjs`, comment-sensitive fingerprints, files over 1 MB, percent-encoded links, file fingerprints blind to lines inside module-level strings); a testbench written by someone else (all so far were built by the user's agents).
 
 *Update this section at the end of every session, and move what is finished to the next one or to a session log.*
 
@@ -80,6 +82,7 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
   - Stage 8, the guide and the version: [[2026-12-24 Consolidation, Stage 8]].
 - **0.6.0 released, the first work after it merged, and 0.6.1 released from that (2026-12-25, D51 and D52).** See [[2026-12-25 Hardening after 0.6.0]].
 - **Seven adopters and the user's machine moved to 0.6.1, in local commits (2026-12-25, D53).** Before that, how much an edit leaves unchecked was measured, and how seldom a workflow file is what an ack is about (D54). See [[2026-12-25 Adopters on 0.6.1]].
+- **The upgrade pushed, and the first stage of 0.7.0 built (2026-12-25, D55 and D56).** See [[2026-12-25 0.7.0, Stage 1]].
 
 ## Reading order for a fresh agent
 
@@ -102,7 +105,7 @@ Quick triage without opening every note: `grep -rh --include='*.md' '^summary:' 
   - [[Live Docs Design]] (v0.3): summary, components, freshness states, what the agent sees, the Phase 1 experiment, open questions, and the deferred backlog.
   - [[Implementation Plan]] (v0.2): the Phase 1 code — package layout, verified drift facts, components, the 1a replay harness, milestones.
   - [[Judge]] (draft): step C — an LLM judge between the hash and the agent, its placement, stamps, prompt, cost and evaluation.
-  - [[Roadmap]]: what was fixed, renamed and built from the adopter study, with measurements (P37–P49), and what is proposed next (P50–P52).
+  - [[Roadmap]]: what was fixed, renamed and built from the adopter study, with measurements (P37–P49), and what 0.7.0 builds next (P50 and P52).
   - [[TypeScript Support]] (draft v0.1): TS/JS/Astro/JSON parsing, binding rules, member hashes, hash schemes (P26–P32).
 - **Results:**
   - [[1a Run 1]]: the first replay run on hpc-bridge — numbers, causes, and the options they leave open.
@@ -120,6 +123,7 @@ Quick triage without opening every note: `grep -rh --include='*.md' '^summary:' 
   - [[Obsidian Platform Constraints]]: what Obsidian can and can't do here.
 - **Decisions:** [[Decision Log]]
 - **Sessions** (newest first):
+  - [[2026-12-25 0.7.0, Stage 1]]
   - [[2026-12-25 Adopters on 0.6.1]]
   - [[2026-12-25 Hardening after 0.6.0]]
   - [[2026-12-24 Consolidation, Stage 8]]

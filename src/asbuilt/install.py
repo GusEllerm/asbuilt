@@ -6,6 +6,7 @@ The guarantee is a mechanism of the development framework, not a capability of t
   - Tier 1 (recommended): the Claude Code Stop heads-up, in the user's settings.local.json by default
     (--shared writes the project settings.json). Non-blocking; injects note names and states only.
   - Tier 2 (opt-in, --read-gate): the read-time gate.
+  - Apart from the guarantee (opt-in, --brief-hook): `asbuilt brief` at the start of a session.
 Hook commands resolve `asbuilt` on PATH first, never via an interpreter path. Sessions that are resumed
 or launched from a GUI often lack ~/.local/bin on PATH, so the command then tries the launcher found at
 init time (local settings only) and $HOME/.local/bin. The Stop fallback is a systemMessage (shown to the
@@ -62,7 +63,8 @@ def _cmd(name: str, event: str, *, pinned: str | None = None) -> str:
             f'else "$L" hook {name} || printf \'%s\' \'{_fallback(event, CRASHED)}\'; fi')
 
 
-HOOKS = {"stop": ("Stop", None, 30), "read-gate": ("PostToolUse", "Read", 30)}
+HOOKS = {"stop": ("Stop", None, 30), "read-gate": ("PostToolUse", "Read", 30), "session-start": ("SessionStart", "startup|clear", 30)}
+OF_ITS_OWN = {"Stop": r"asbuilt\S* hook stop\b", "SessionStart": r"asbuilt\S* (hook session-start|brief)\b"}  # a project's hook that does the same
 RETIRED = {"bypass-log"}  # one that `init` wrote until 0.6: it takes it out
 
 
@@ -90,6 +92,14 @@ def _ours(cfg: dict[str, Any]) -> set[str]:
     return {n for c in commands if _wrote(c) for n in (*HOOKS, *RETIRED) if re.search(rf" hook {n}\b", c)}
 
 
+def _own(cfg: dict[str, Any], event: str) -> bool:
+    """Whether a project's own hook in these settings does what ours for this event would do again."""
+    groups = [g for g in (cfg.get("hooks") or {}).get(event, ())  # one for `resume` or `clear` alone leaves the start out
+              if event != "SessionStart" or re.search(r"^$|[*]|startup", str(g.get("matcher") or ""))]
+    commands = [h.get("command", "") for g in groups for h in g.get("hooks", ())]
+    return event in OF_ITS_OWN and any(re.search(OF_ITS_OWN[event], c) for c in commands if not _wrote(c))
+
+
 def _settings(text: str | None, path: str) -> tuple[dict[str, Any], set[str]]:
     """A settings file, and which of our hooks it has."""
     cfg = config.parse(text or "{}", path)
@@ -108,9 +118,10 @@ def _dump(cfg: dict[str, Any], like: str | None) -> str:
     return json.dumps(cfg, indent=m[0] if m else 2, ensure_ascii=False) + "\n"
 
 
-def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False, w: Writer | None = None) -> Path:
+def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False, brief_hook: bool | None = None, w: Writer | None = None) -> Path:
     """The Stop heads-up, and the hooks asked for, here or in an earlier `init`. Each one stays in the
-    settings file it is in, the project's or this machine's; `shared` puts them in the project's."""
+    settings file it is in, the project's or this machine's; `shared` puts them in the project's.
+    `brief_hook=False` takes the one for the start of a session out."""
     w = w or Writer(repo)
     files = {True: repo / ".claude/settings.json", False: repo / ".claude/settings.local.json"}
     try:
@@ -119,13 +130,17 @@ def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False,
         w.say(f"CHECK {e}. The Claude Code hooks were left as they are: correct the file and run this again")
         return files[shared]
     had = {k: ours for k, (_, ours) in read.items()}
-    want = {"stop", *(["read-gate"] if read_gate else []), *had[True], *had[False]} - RETIRED
+    want = {"stop", *(["read-gate"] if read_gate else []), *(["session-start"] if brief_hook else []), *had[True], *had[False]} - RETIRED
+    if brief_hook is False:
+        want.discard("session-start")
+    own = {event: [k for k, (cfg, _) in read.items() if _own(cfg, event)] for event in OF_ITS_OWN}
     project = {n for n in want if shared or n in had[True]}
     for is_shared, (cfg, _) in read.items():
         mine = project if is_shared else want - project
         if not mine and not had[is_shared]:
             continue
         hooks = cfg["hooks"] = cfg.get("hooks") or {}
+        added = False
         # Drop the commands an earlier `init` wrote, one by one: a group may hold someone else's as well.
         for event, groups in list(hooks.items()):
             kept = [{**g, "hooks": [h for h in g.get("hooks", ()) if not _wrote(h.get("command", ""))]} for g in groups]
@@ -134,14 +149,19 @@ def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False,
                 del hooks[event]
         # a shared (committed) settings.json must not carry this machine's paths
         for event, entries in claude_hooks(mine, pinned=None if is_shared else _launcher()).items():
-            if event == "Stop" and re.search(r"asbuilt\S* hook stop", json.dumps(hooks.get(event, []))):
-                w.say(f"keep the Stop hook in {w.rel(files[is_shared])}: it is this project's own, and it already runs asbuilt")
+            if there := [k for k in own.get(event, ()) if k or not is_shared]:  # what this machine has for itself is no hook for the others
+                w.say(f"keep the {event} hook in {w.rel(files[there[0]])}: it is this project's own, and it already runs asbuilt")
                 continue
+            if own.get(event):
+                w.say(f"CHECK the {event} hook in {w.rel(files[False])}: it does what the one in {w.rel(files[True])} does, so on this machine both run")
             hooks.setdefault(event, []).extend(entries)
+            added = True
+        if not added and not had[is_shared]:
+            continue
         if not hooks:
             del cfg["hooks"]
         w.write(files[is_shared], _dump(cfg, w.read(files[is_shared])))
-        if not is_shared and mine:
+        if not is_shared and added:
             _ignore_local(repo, w)
     return files["stop" in project]
 
@@ -262,8 +282,9 @@ def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] =
 _START, _END = "<!-- >>> asbuilt >>> -->\n", "<!-- <<< asbuilt <<< -->\n"  # `init` replaces what is between them, and nothing else
 AGENTS_BLOCK = "\n" + _START + """## Live documentation (asbuilt)
 
-Before you start, run `asbuilt brief`: where the project stands and how old that is, what changed since, which
-notes to trust and which to read. `asbuilt brief <words or paths>` finds the notes about a task.
+Before you start, run `asbuilt brief` (unless a session hook already gave it to you): where the project stands
+and how old that is, what changed since, which notes to trust and which to read. `asbuilt brief <words or paths>`
+finds the notes about a task.
 
 Notes under `{vault}/` are bound to the code they mention (names in backticks). A pre-commit gate blocks
 any commit that changes code a note mentions until the note is reconciled: edit the note and commit

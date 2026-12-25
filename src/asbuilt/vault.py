@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
+import math
 import posixpath
 import re
 import unicodedata
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from itertools import takewhile
 from pathlib import Path
@@ -34,6 +35,7 @@ UP_NEXT = re.compile(r"\W*(what['’]s )?(next|to ?do|remaining)\b(?!\.\w)", re.
 DECISIONS = re.compile(r"decisions?( log)?", re.I)
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+_FENCE = re.compile(r"( {0,3}|\s*(?:[-*+]|\d{1,9}[.)])\s+)(`{3,}|~{3,})(.*)")  # also right behind the mark of a list item
 _ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+|^\||^#{2,6}\s")
 _ROW_DATE = re.compile(r"[\W_]*(?:[A-Za-z]{0,6}[-.]?\d{1,4}[a-z]?[\W_]+)?(\d{4}-\d{2}-\d{2})\b")  # what a row opens with: `D4 (2026-11-03): …`
 _CELL_DATE = re.compile(r"(?:^|— )[*_~]*(\d{4}-\d{2}-\d{2})\b")
@@ -443,3 +445,85 @@ def scores(task: str, notes: Iterable[Note]) -> dict[str, int]:
             if hits:
                 out[n.rel] = out.get(n.rel, 0) + points * hits
     return out
+
+
+class SectionHit(NamedTuple):
+    """A note that a task needs, by the section of it that says most about the task."""
+    note: Note
+    heading: str  # "" for what stands above the first one
+    line: int  # of the heading
+    score: float
+
+
+def _tags(head: list[str]) -> str:
+    """The frontmatter's `tags`, on the key's line or in the list below it."""
+    for i, l in enumerate(head):
+        if m := re.match(r"tags:(.*)", l):
+            return " ".join((m[1], *takewhile(lambda x: re.match(r"\s*-\s|\s+\S", x), head[i + 1:])))
+    return ""
+
+
+def _chunks(note: Note) -> Iterator[tuple[str, int, str]]:
+    """Each heading with its line and what is right below it, up to the next one of any level; first what stands above them all, if
+    anything does, with what the frontmatter says of the note. A `#` in a code block is no heading: the block ends at a line with the same
+    marks, as many or more."""
+    lines = note.text.split("\n")
+    end = frontmatter_end(lines)
+    name = note.rel.removesuffix(".md")
+    heading, start, fence, in_item = "", 1, "", False
+    text = [name, described(lines[:end]), _tags(lines[:end])]
+    for i, l in enumerate(lines[end:], end + 1):
+        m = _FENCE.match(l.lstrip() if in_item else l)  # what is in an item is indented, by as much as its mark is wide
+        if m and fence:
+            if m[2].startswith(fence) and not m[1].strip() and not m[3].strip():
+                fence, in_item = "", False
+        elif m and (m[2][0] == "~" or "`" not in m[3]):  # else it is code in a line of text
+            fence, in_item = m[2], bool(m[1].strip())
+        elif not fence and (m := _HEADING.match(l)):
+            if heading or any(t.strip() for t in text[1:]):  # with the note's name alone it would be the shortest section that has it
+                yield heading, start, "\n".join(text)
+            heading, start, text = m[2], i, [name, m[2]]
+            continue
+        text.append(l)
+    yield heading, start, "\n".join(text)
+
+
+def title_line(note: Note) -> int:
+    """The line of a note's own title, if it opens with one; else 0."""
+    line = next((line for heading, line, _ in _chunks(note) if heading), 0)
+    return line if line and note.text.split("\n")[line - 1].startswith("# ") else 0
+
+
+def _stem(word: str) -> str:
+    if len(word) > 4 and word.endswith("ing"):
+        return word[:-3]
+    if len(word) > 4 and word.endswith("ed"):
+        return word[:-2]
+    return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
+
+
+def _terms(text: str) -> list[str]:
+    """The words of a text as `rank_sections` counts them, each as often as it is there."""
+    return [_stem(w) for w in re.findall(r"[^\W_]{2,}", unicodedata.normalize("NFC", text).lower()) if w not in _COMMON]
+
+
+def rank_sections(task: str, notes: Iterable[Note]) -> list[SectionHit]:
+    """The notes that use the task's words anywhere, best first, each by its best section (BM25 with the usual k1 of 1.2 and b of 0.75).
+    A word counts for more the fewer sections have it, and for less in a long section."""
+    asked = [*dict.fromkeys(_terms(task))]  # in their order: a sum of floats in the order of a set differs from run to run
+    if not asked:
+        return []
+    found = [(n, heading, line, _terms(text)) for n in notes for heading, line, text in _chunks(n)]
+    mean = sum(len(terms) for *_, terms in found) / max(len(found), 1)
+    if not mean:
+        return []
+    counts = [[terms.count(w) for w in asked] for *_, terms in found]
+    have = [sum(1 for c in counts if c[k]) for k in range(len(asked))]
+    weight = [math.log(1 + (len(found) - h + 0.5) / (h + 0.5)) for h in have]
+    best: dict[str, SectionHit] = {}
+    for (n, heading, line, terms), count in zip(found, counts):
+        norm = 1.2 * (1 - 0.75 + 0.75 * len(terms) / mean)
+        score = sum(w * c * 2.2 / (c + norm) for w, c in zip(weight, count) if c)
+        if score > 0 and (n.rel not in best or score > best[n.rel].score):
+            best[n.rel] = SectionHit(n, heading, line, score)
+    return sorted(best.values(), key=lambda h: (-h.score, h.note.rel, h.line))

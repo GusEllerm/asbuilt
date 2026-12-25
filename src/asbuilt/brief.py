@@ -8,25 +8,32 @@ It needs no setup. It reads what vaults already have: a home note (`Home.md`, `S
 and a reading order, a decision log, a folder of session logs. What a vault lacks is left out, and so is what
 a shallow clone can't know. Everything quoted is the notes' own text, newest first by the dates it carries or
 by `git blame`, because a status that nobody updated reads as well as one that is right.
+
+The hook for a new session (`hooks.session_start`) has room for 10,000 characters and little time. `Brief.render` can be told both.
 """
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import functools
+import math
+import os
 import re
 import shlex
 import subprocess
 import threading
+import time
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping
-from concurrent.futures import Future
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from concurrent.futures import Future, wait
 from pathlib import Path
+from typing import NamedTuple
 
 from . import audit as au, checker as ck, drift_io, gitx, staged, stamps as st, vault as vt
 from .checker import ReportDisposition as Is
 from .config import MemoryConfig, dated_by
-from .vault import Ages, Item, Note, cut, day_of, plain
+from .vault import Ages, Item, Note, SectionHit, cut, day_of, plain
 from .workspace import RecordStore, Workspace
 
 MANY_ACKS = 5  # rare (7 notes of 572 in five vaults), and what a fresh reader of one found out of date
@@ -35,6 +42,91 @@ DAY = 86400
 # Headings that say how to run a project and nothing else: "Run it", "Build and test", "Development".
 _RUNNING = frozenset("run running build building test tests testing setup develop developing development".split())
 _FILLER = frozenset("and check checking checks commands how it local locally project set the this to up".split())
+
+TRIMMED = "(trimmed to fit hook limit; run `asbuilt brief` for the full view)"
+# What gives way first where there is little room, by the keys of `Brief.say`, each down to so many lines. If that isn't enough, whole
+# sections go, in the same order. How things are in this checkout and which notes to trust aren't in it: nothing else says those.
+_GIVES_WAY = (("read", 3), ("decisions", 2), ("since", 1), ("session", 1), ("status", 3))
+
+_ENDS, _AROUND = ".,;:?!", "`'\"*"  # what stands behind a word in a sentence, and on both sides of it
+_CLOSED_BY = {"(": ")", "[": "]", ")": "(", "]": "["}  # also from the end
+
+
+def _bare(word: str) -> str:
+    """A name without what stands around it. It has no brackets of its own."""
+    return word.lstrip(_AROUND + "()[]").rstrip(_AROUND + "()[]" + _ENDS)
+
+
+def _peeled(word: str) -> Iterator[str]:
+    """A path as it is written, and then with one mark less around it each time. A bracket that the path closes itself, as `app/(shop)` does,
+    is part of it; one around all of it is not."""
+    while word:
+        yield word
+        if word[-1] in _ENDS + _AROUND or word[-1] in ")]" and not _its_own(word[::-1]):
+            word = word[:-1]
+        elif word[0] in _AROUND or word[0] in "([" and not _its_own(word):
+            word = word[1:]
+        else:
+            return
+
+
+def _its_own(word: str) -> bool:
+    """Whether the bracket that a word begins with is closed before its end."""
+    depth = 0
+    for i, c in enumerate(word):
+        depth += (c == word[0]) - (c == _CLOSED_BY[word[0]])
+        if not depth:
+            return i < len(word) - 1
+    return False
+
+
+class Part(NamedTuple):
+    """A section of a brief."""
+    key: str
+    heading: str  # "" for the top, which has its own
+    lines: list[str]
+
+
+def _text(parts: Iterable[Part], *end: str) -> str:
+    return "\n".join([l for p in parts for l in ([f"## {p.heading}"] if p.heading else []) + p.lines + [""]] + [*end])
+
+
+def _size(text: str) -> int:
+    """As Claude Code counts it, in JavaScript: a character beyond the first 65,536, such as an emoji, is two."""
+    return len(text) + sum(c > "\uffff" for c in text)
+
+
+def _start(text: str, room: int) -> str:
+    if room <= 0:
+        return ""
+    return text.encode("utf-16-le", "replace")[:2 * room].decode("utf-16-le", "ignore")  # without half a character at the end
+
+
+def _fitted(parts: list[Part], end: str, room: int) -> str:
+    """The brief in at most `room` characters, whatever is in the vault, and with a last line that says so if something had to go."""
+    if _size(whole := _text(parts, end)) <= room:
+        return whole
+    longest = room // 4  # so that no one line costs all the others their place
+    parts = [p._replace(lines=[l if _size(l) <= longest else f"{_start(l, longest - 2)} …" for l in p.lines]) for p in parts]
+    fits: Callable[[], bool] = lambda: _size(_text(parts, end, TRIMMED)) <= room
+    for key, least in _GIVES_WAY:
+        for p in (p for p in parts if p.key == key):
+            while len(p.lines) > least and not fits():
+                p.lines.pop()
+    for key, _ in _GIVES_WAY:
+        if not fits():
+            parts = [p for p in parts if p.key != key]
+    if fits():
+        return _text(parts, end, TRIMMED)
+    # As many lines as there is room for, or the start of the first one.
+    left = room - _size(TRIMMED) - 1
+    kept: list[str] = []
+    for line in _text(parts).split("\n"):
+        if _size("\n".join([*kept, line])) > left:
+            break
+        kept.append(line)
+    shown = "\n".join(kept).rstrip("\n") or _start(_text(parts), left)
+    return _start(f"{shown}\n{TRIMMED}" if shown else TRIMMED, room)
 
 
 def _ago(ts: float, now: float) -> str:
@@ -90,7 +182,8 @@ class Brief:
         self.status_day = ""  # when the status was written, once known
         self.changed: dict[str, str] = {}  # notes whose code changed, with the state that the check gives them
         self.bindings: list[tuple[str, str]] = []  # (note, code) for each, once the audit has read them (`bind`)
-        self.out: list[str] = []
+        self.lock: Mapping[tuple[str, str], str] = {}  # drift.lock as the audit has read it, there before the audit is done
+        self.parts: list[Part] = []
 
     def git(self, *args: str) -> list[str]:
         return [l for l in gitx.run(self.repo, *args, check=False).split("\n") if l]
@@ -120,9 +213,9 @@ class Brief:
     def path(self, note: Note | str) -> str:
         return f"{self.vault_rel}/{note.rel if isinstance(note, Note) else note}"
 
-    def say(self, title: str, lines: list[str]) -> None:
+    def say(self, key: str, heading: str, lines: list[str]) -> None:
         if lines:
-            self.out += [f"## {title}", *lines, ""]
+            self.parts.append(Part(key, heading, lines))
 
     # --- the parts
 
@@ -145,7 +238,7 @@ class Brief:
         lines += [f"- config.json says that `{key}` is `{path}`, and the vault has no note there." for key, path in self.vault.missing.items()]
         lines += [f"- `snapshot_globs` in config.json has `{glob}`, which makes {what}, `{rel}`, a dated record, so nothing checks what it says."
                   for what, rel, glob in self.unwatched()]
-        self.say("This checkout", lines + self.elsewhere())
+        self.say("checkout", "This checkout", lines + self.elsewhere())
 
     def unwatched(self) -> list[tuple[str, str, str]]:
         """The home note and the decision log, if a pattern for other notes leaves them unchecked: `new-vault` refuses such places, and
@@ -181,7 +274,7 @@ class Brief:
             return
         s = vt.find(self.home.text, vt.STATUS)
         if s is None:
-            self.say("Latest commits", self.commits("-6")[:6])
+            self.say("since", "Latest commits", self.commits("-6")[:6])
             return
         ages = blame(self.repo, self.path(self.home), self.shallow)
         written = Item(s.start + 1, s.end, "").written(ages)
@@ -199,9 +292,9 @@ class Brief:
         lines = [f"- **It may be out of date: {count} to the code came after it.**"] if code else []
         shown, left = vt.entries(s, ages)
         lines += [f"- {text}" for text in shown] + ([f"- ({left} more in the note)"] if left else [])
-        self.say(f"Status, from {self.path(self.home)} ({when})", lines)
+        self.say("status", f"Status, from {self.path(self.home)} ({when})", lines)
         if code or written and written[1]:
-            self.say(f"Since that status: {count} to the code" if code else "Since that status",
+            self.say("since", f"Since that status: {count} to the code" if code else "Since that status",
                      code[:8] + ([f"- … and {len(code) - 8} more"] if len(code) > 8 else []) or ["- No commit has changed anything but notes."])
 
     def since(self, sha: str, tip: str = "HEAD") -> list[str]:
@@ -246,7 +339,7 @@ class Brief:
         lines = [f"- {cut(note.opening, 400)}"] if note.opening else []
         for s in vt.find_all(note.text, vt.NEXT)[-1:]:
             lines += [f"- {s.title}: {cut(plain(i.text), 240)}" for i in vt.items(s.lines, 0)[:5]]
-        self.say(f"Newest session log: {self.path(rel)} ({day[rel]}, ~{note.tokens:,} tokens)", lines or ["- (no summary)"])
+        self.say("session", f"Newest session log: {self.path(rel)} ({day[rel]}, ~{note.tokens:,} tokens)", lines or ["- (no summary)"])
 
     def decisions(self) -> None:
         log = self.vault.decision_log
@@ -255,25 +348,27 @@ class Brief:
         made, waiting = vt.decisions(log.text, functools.cache(lambda: blame(self.repo, self.path(log), self.shallow)))
         out = [f"- {day}: {cut(text, 230)}" for k, (day, text) in enumerate(made[:6]) if k < 3 or self.status_day and day > self.status_day]
         out += [f"- {w.title}: {w.total}." + (f" Latest: {w.latest[0]} — {cut(w.latest[1], 200)}" if w.latest else "") for w in waiting[:2]]
-        self.say(f"Newest decisions, from {self.path(log)}" + (f" (~{log.tokens:,} tokens: search it, don't read it through)" if log.tokens > 8000 else ""), out)
+        self.say("decisions", f"Newest decisions, from {self.path(log)}" + (f" (~{log.tokens:,} tokens: search it, don't read it through)" if log.tokens > 8000 else ""), out)
 
-    def audit(self, ws: Workspace) -> tuple[au.VaultAudit | str, Mapping[tuple[str, str], str]]:
+    def audit(self, ws: Workspace, until: float | None = None, late: str = "") -> tuple[au.VaultAudit | str, Mapping[tuple[str, str], str]]:
         """What the check says of the vault, or why it couldn't run; and drift.lock as the check has read it, empty if it can't be read.
-        It runs beside the rest, so it has a store of its own."""
+        It runs beside the rest, so it has a store of its own. `late`: why, if it is past `until`: drift is stopped then, and what the
+        check says without its answers may be wrong."""
         records = RecordStore(ws)
         try:
-            lock = records.lock
+            lock = self.lock = records.lock
         except drift_io.DriftError as e:
             return str(e), {}
         try:
-            audit = au.audit_vault(records, include_unchecked=True, include_ack_counts=True)
-            return audit.failed or audit, lock
+            with drift_io.until(until):
+                audit = au.audit_vault(records, include_unchecked=True, include_ack_counts=True)
+            return late if until is not None and time.monotonic() >= until else audit.failed or audit, lock
         except (au.CannotVerify, drift_io.DriftError, st.Unreadable) as e:
             return str(e), lock
 
     def trust(self, audit: au.VaultAudit | str) -> None:
         if isinstance(audit, str):
-            self.say("Which notes to trust", [f"- Not checked: {audit}. Treat what notes say about code as unverified."])
+            self.say("trust", "Which notes to trust", [f"- Not checked: {audit}. Treat what notes say about code as unverified."])
             return
         bad = audit.actionable
         self.changed = {self.named(r.note): r.state for r in bad}
@@ -296,7 +391,7 @@ class Brief:
         never = f" `asbuilt stamp --all` binds those that name something ({len(unchecked)})." if unchecked else ""
         unparsed = au.unparsed(audit.reports)
         if not (good or bad or found or no_stamp or unsaid or unparsed):
-            self.say("Which notes to trust", ["- No note is bound to code, so nothing checks what they say about it." + never])
+            self.say("trust", "Which notes to trust", ["- No note is bound to code, so nothing checks what they say about it." + never])
             return
         lines = [f"- {_n(len(good), 'note')} checked against the code since it last changed."] if good else []
         if bad:
@@ -322,12 +417,22 @@ class Brief:
             lines.append(f"- {_n(len(dated), 'dated record')} of what was true then.")
         if rest:
             lines.append(f"- {len(rest)} not bound to code, so nothing checks {'them' if len(rest) > 1 else 'it'}." + never)
-        self.say("Which notes to trust", lines)
+        self.say("trust", "Which notes to trust", lines)
 
-    def _line(self, note: Note, why: str = "") -> str:
+    def _section(self, hit: SectionHit) -> str:
+        """The section to read, where that says more than the name of the note: not if it is the note's own title."""
+        heading, title = (unicodedata.normalize("NFC", x) for x in (hit.heading, hit.note.title))  # a Mac can have a file's name in the other form
+        if heading.lower() == title.lower() or hit.line == vt.title_line(hit.note):
+            return ""
+        name = cut(heading, 100)
+        if name.count("`") % 2:  # half a pair of them would run on into what follows
+            name = name.replace("`", "").strip()
+        return f" (§ {name})" if name else ""
+
+    def _line(self, note: Note, why: str = "", section: str = "") -> str:
         flag = f" **{self.changed[note.rel].upper()}**" if note.rel in self.changed else ""
         size = f"~{note.tokens:,} tokens" + (": read the part you need" if note.tokens > 8000 else "")
-        return f"- `{self.path(note)}` ({size}){flag}" + (f" [{why}]" if why else "") + (f": {cut(note.summary, 170)}" if note.summary else "")
+        return f"- `{self.path(note)}`{section} ({size}){flag}" + (f" [{why}]" if why else "") + (f": {cut(note.summary, 170)}" if note.summary else "")
 
     def _dated(self, n: Note) -> bool:
         return self.ws.is_snapshot(n.rel, n.text)
@@ -348,8 +453,8 @@ class Brief:
 
     def reading(self) -> None:
         if self.about:
-            self.say(f"Read for: {' '.join(self.about)}",
-                     [self._line(n) for n in self.matching()] or ["- No note's title, summary, headings or bindings match."])
+            self.say("task", f"Read for: {' '.join(self.about)}",
+                     [self._line(h.note, section=self._section(h)) for h in self.matched()] or ["- No note's title, summary, headings, text or bindings match."])
             return
         def offered(n: Note) -> bool:
             return n is not self.home and not vt.is_decision_log(n.rel, self.vault.memory) and not vt.is_folder_note(n, self.vault.memory)
@@ -364,43 +469,120 @@ class Brief:
                 hits.setdefault(doc, set()).add(path)
         busy = [n for rel in sorted(hits, key=lambda r: (-len(hits[r]), r)) if (n := self.notes.get(rel)) and offered(n) and n not in first and not self._dated(n)]
         lines += [self._line(n, f"{len(hits[n.rel])} of its files changed in the last 15 commits") for n in busy[:8 - len(first)]]
-        self.say("Read next, as far as the task needs", lines)
+        self.say("read", "Read next, as far as the task needs", lines)
 
     def matching(self, limit: int = 6) -> list[Note]:
-        """Notes about the task: bound to a path it names, or using its words in the title, summary or headings."""
-        score = vt.scores(" ".join(self.about), self.notes.values())
-        one: Callable[[str], str] = lambda text: unicodedata.normalize("NFC", text)  # a Mac's shell completes a code file's name in the other form
-        for a in map(one, self.about):
-            path = a.removeprefix(one(f"{self.repo.resolve()}/")).removeprefix("./").rstrip("/")
-            symbols = re.findall(r"[\w.]+", a)
-            for doc, target in ((doc, one(target)) for doc, target in self.bindings):
-                file, _, sym = target.partition("#")
-                if path in (file, target) or file.startswith(path + "/") or sym and sym in symbols:
-                    score[doc] = score.get(doc, 0) + 5
-        ranked = sorted((r for r in score if r in self.notes), key=lambda r: (self._dated(self.notes[r]), -score[r], r))
-        return [self.notes[r] for r in ranked][:limit]
+        """Notes about the task, as `matched` ranks them."""
+        return [h.note for h in self.matched(limit)]
 
-    def render(self) -> str:
-        # Of a sparse checkout the check needs a complete copy. It is made here, because the thread ends with the command and wouldn't
-        # tidy it up.
-        with staged.complete(self.repo, self.vault_rel) as root:
-            ws = self.ws if root == self.repo else self.ws.with_files_root(root)
-            audit = _aside(lambda: self.audit(ws))  # drift takes seconds on a large vault; git and the notes don't wait for it
+    def matched(self, limit: int = 6) -> list[SectionHit]:
+        """Notes about the task, each by its best section: those that use its words, and those bound to code that it names. Dated records
+        come last. What a binding adds is on the scale of the words' scores, which differs from vault to vault: a symbol counts for more the
+        fewer notes are bound to one of that name, and a path that the task names for more than any words and symbols do."""
+        task = " ".join(self.about)
+        hits = {h.note.rel: h for h in vt.rank_sections(task, self.notes.values())}
+        # Titles and headings may have more than the words themselves: `expire` is the start of one, and `cardState` is two. Those come after.
+        alike = vt.scores(task, self.notes.values())
+        hits = {rel: SectionHit(self.notes[rel], "", 1, 0.0) for rel in alike} | hits
+        by_file, by_symbol = self._bound_to_the_task()
+
+        def add(rel: str, points: float) -> None:
+            hit = hits.get(rel) or SectionHit(self.notes[rel], "", 1, 0.0)
+            hits[rel] = hit._replace(score=hit.score + points)
+        for bound in by_symbol.values():
+            for rel in bound:
+                add(rel, 1.5 * math.log(1 + (len(self.notes) - len(bound) + 0.5) / (len(bound) + 0.5)))
+        a_file = max([1.0, *(h.score for h in hits.values())]) + 2.0
+        for rel, files in by_file.items():
+            add(rel, a_file * len(files))
+        return sorted(hits.values(), key=lambda h: (self._dated(h.note), -h.score, -alike.get(h.note.rel, 0), h.note.rel))[:limit]
+
+    def _bound_to_the_task(self) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+        """The files that the task names by a path, for each note that is bound to them; and the notes that are bound to a symbol, for each
+        symbol that the task names. A word counts as one if it is written like one, or if the task is nothing but such names: `state` and
+        `run` are functions in most projects, and in a sentence they are words."""
+        one: Callable[[str], str] = lambda text: unicodedata.normalize("NFC", text)  # a Mac's shell completes a code file's name in the other form
+        bound = [(doc, *one(target).partition("#")[::2]) for doc, target in self.bindings if doc in self.notes]
+
+        def at(said: str) -> tuple[str, list[tuple[str, str]]]:
+            """The path in a word, "" if there is none, and what is bound to it, which may be nothing."""
+            # `app/(shop)` is a folder, and in "(see src/a.py#pay())." there is a file. `src/a.py:42` is a line of one.
+            forms, here = [*_peeled(said), _bare(said)], ""
+            for path in dict.fromkeys((*forms, *(re.sub(r"(:\d+)+$", "", form) for form in forms[-2:]))):
+                path = path.removeprefix(one(f"{self.repo.resolve()}/")).removeprefix("./")
+                file, _, symbol = path.rstrip("/.").partition("#")
+                there = [(doc, f) for doc, f, s in bound if file and (f == file and symbol in ("", s) or not symbol and f.startswith(file + "/"))]
+                exists = bool(file) and not path.startswith("/") and os.path.exists(self.repo / file)
+                if there or exists and not symbol:
+                    return file, there
+                here = here or (file if exists else "")  # and no more than that, unless a later form has the symbol right
+            return here, []
+        args = [*map(one, self.about)]
+        words = [w for a in args for w in a.split()]
+        found = {said: at(said) for said in dict.fromkeys((*args, *words))}  # an argument can be a path with a space in it
+        # `tests` in a sentence is a word, and a folder too in most projects. With a slash, or if all of the task is paths, it is the folder.
+        all_paths = all(found[a][0] or all(found[w][0] for w in a.split()) for a in args)
+        by_file: dict[str, set[str]] = {}
+        for said, (path, there) in found.items():
+            for doc, f in there:
+                if all_paths or "/" in said or f == path:
+                    by_file.setdefault(doc, set()).add(f)
+        known = {symbol for *_, symbol in bound if symbol}
+        all_names = all(_bare(w) in known or "/" in found[w][0] or any(f == found[w][0] for _, f in found[w][1]) for w in words)
+        names: set[str] = set()
+        for w in words:
+            path, _, symbol = w.partition("#")
+            if "/" in path and not symbol and found[w][0]:
+                continue  # the folders of a path are no symbols
+            text = symbol or w
+            for m in re.finditer(r"\w[\w.]*", text):
+                name = m[0].rstrip(".")
+                if all_names or symbol or "`" in w or re.match(r"\((?!s\))", text[m.end():]) or re.search(r"[\d_.]", name) or name != name.lower():
+                    names.add(name)
+        by_symbol: dict[str, set[str]] = {}
+        for doc, _, symbol in bound:
+            if symbol in names:
+                by_symbol.setdefault(symbol, set()).add(doc)
+        return by_file, by_symbol
+
+    def render(self, max_chars: int | None = None, audit_timeout: float | None = None) -> str:
+        """`max_chars`: no longer than that, whatever is in the vault. `audit_timeout`: how many seconds the check of the notes may take,
+        beside the rest, before the brief does without it."""
+        until = None if audit_timeout is None else time.monotonic() + audit_timeout
+        late = f"drift check timed out (>{audit_timeout:g}s); run asbuilt verify" if audit_timeout is not None else ""
+        to_copy = None if audit_timeout is None else min(audit_timeout / 2, 4.0)
+        audit: Future[tuple[au.VaultAudit | str, Mapping[tuple[str, str], str]]]
+        with contextlib.ExitStack() as stack:
+            try:
+                # Of a sparse checkout the check needs a complete copy. It is made here, because the thread ends with the command and
+                # wouldn't tidy it up. It gets half of the time, and 4 seconds at most: what is too large to copy also takes long to remove.
+                root = stack.enter_context(staged.complete(self.repo, self.vault_rel, to_copy))
+                ws = self.ws if root == self.repo else self.ws.with_files_root(root)
+                audit = _aside(lambda: self.audit(ws, until, late))  # drift takes seconds on a large vault; git and the notes don't wait for it
+            except subprocess.TimeoutExpired as e:
+                limit = to_copy if to_copy is not None else math.ceil(e.timeout)  # Python 3.12 has in it what was left of the time
+                with contextlib.suppress(drift_io.DriftError):
+                    self.lock = drift_io.lock(self.repo)
+                audit = Future()
+                audit.set_result((f"this sparse checkout took too long to complete (>{limit:g}s); run asbuilt verify", self.lock))
             title = next((s.title for s in vt.sections(self.home.text)), "") if self.home else ""
             title = self.repo.resolve().name if title.lower() in ("", *vt.HOMES) else title
-            self.out = [f"# {title}: brief, {day_of(self.now)}", ""]
-            if self.home and (intro := self.home.summary):
-                self.out += [cut(intro, 350), ""]
+            intro = cut(self.home.summary, 350) if self.home else ""
+            self.parts = [Part("top", "", [f"# {title}: brief, {day_of(self.now)}", *(["", intro] if intro else [])])]
             self.checkout()
             self.status()
             self.session()
             self.decisions()
-            said, lock = audit.result()
+            if wait([audit], None if until is None else max(0.0, until - time.monotonic())).done:
+                said, lock = audit.result()
+            else:
+                said, lock = late, self.lock
+                wait([audit], 1.0)  # drift is being stopped, and would outlive this command
             self.bind(lock)
             self.trust(said)
         self.reading()
-        self.out.append("Look things up in the vault as you need them; `asbuilt brief <words or paths>` finds the notes about a task.")
-        return "\n".join(self.out)
+        end = "Look things up in the vault as you need them; `asbuilt brief <words or paths>` finds the notes about a task."
+        return _text(self.parts, end) if max_chars is None else _fitted(self.parts, end, max_chars)
 
 
 def grown(repo: Path, snap: Path, vault_rel: str, notes: list[str], memory: MemoryConfig) -> list[str]:
@@ -418,9 +600,10 @@ def grown(repo: Path, snap: Path, vault_rel: str, notes: list[str], memory: Memo
     return out
 
 
-def brief(repo: str | Path, vault_rel: str, about: list[str] | None = None) -> str:
+def brief(repo: str | Path, vault_rel: str, about: list[str] | None = None, *, max_chars: int | None = None,
+          audit_timeout: float | None = None) -> str:
     if not (Path(repo) / vault_rel).is_dir():
         raise au.CannotVerify(f"there is no vault at {vault_rel}")
     if not gitx.run(repo, "rev-parse", "--git-dir", check=False):
         raise au.CannotVerify(f"{Path(repo).resolve()} is not a git repository")
-    return Brief(Path(repo), vault_rel, about).render()
+    return Brief(Path(repo), vault_rel, about).render(max_chars, audit_timeout)
