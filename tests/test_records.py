@@ -989,7 +989,10 @@ def test_records_that_git_does_not_take_stay_as_they_were(repo, capsys):
     _sub(repo, "src/pkg/a.py", "return y", "return y + 1")
     _git(repo, "add", "-A")
     before = records()
-    assert cli.main(["ack", "B.md", "-m", "x"]) == 2 and "ignored by one of your .gitignore" in capsys.readouterr().err
+    for command in (["ack", "B.md", "-m", "x"], ["ack"]):  # it said "acked and staged: B.md", and then that nothing was recorded
+        assert cli.main(command) == 2
+        out, err = capsys.readouterr()
+        assert not out and "nothing was recorded" in err and "ignored by one of your .gitignore" in err
     assert records() == before
 
 
@@ -1027,8 +1030,8 @@ def test_a_command_that_finds_the_index_taken_says_what_is_left_to_do(repo, comm
         _git(repo, "commit", "-qm", "past the gate")
     (repo / ".git/index.lock").touch()
     assert cli.main(command) == 2
-    err = capsys.readouterr().err
-    assert "the records are written, but git can't stage them" in err and f"git add drift.lock {STAMPS}" in err
+    out, err = capsys.readouterr()
+    assert not out and "the records are written, but git can't stage them" in err and f"git add drift.lock {STAMPS}" in err
     (repo / ".git/index.lock").unlink()
     _git(repo, "add", "drift.lock", STAMPS)
     _commit(repo)

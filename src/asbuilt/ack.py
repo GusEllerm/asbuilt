@@ -78,20 +78,24 @@ def _run(records: RecordStore, asked: list[tuple[list[str], str]], by: str) -> i
                        f"edit stamps it, so `git add` {'it' if len(edited) == 1 else 'them'} and there is nothing to ack")
     # An ack belongs to a commit. Code that is staged is what the commit will contain, so that is what
     # the note is checked against; with none staged, it is the files as they are here.
+    said: list[str] = []
     if set(gitx.changed_files(repo, cached=True)) & records.bound_files() or gitx.sparse(repo):
         with SnapshotSession(records, seed_records_from_repo=True) as session:  # with the acks made here that nobody staged
-            rc = _ack(session.records, named, by, not_staged)
+            rc = _ack(session.records, named, by, not_staged, said)
             session.commit_records()  # with notes left that need somebody, too: what was acked is acked
     else:
-        rc = _ack(records, named, by, not_staged)
+        rc = _ack(records, named, by, not_staged, said)
         records.stage()
+    for line in said:  # not before: if git can't stage the records, there is an error instead
+        print(line)
     return rc
 
 
-def _ack(records: RecordStore, named: list[tuple[list[str], str]], by: str, not_staged: set[str]) -> int:
+def _ack(records: RecordStore, named: list[tuple[list[str], str]], by: str, not_staged: set[str], said: list[str]) -> int:
+    """`said`: takes what there is to say, which is true once the records are staged."""
     code, index = CodeView(records.ws), au.indexed(records)
     if not named:
-        return _benign(records, code, index)
+        return _benign(records, code, index, said)
     done: list[str] = []
     covered: list[str] = []
     here: dict[str, list[str]] = {}  # file with changes that aren't staged → the notes that name it
@@ -102,22 +106,22 @@ def _ack(records: RecordStore, named: list[tuple[list[str], str]], by: str, not_
             for path in sorted(r.stamp.paths() & not_staged):
                 here.setdefault(path, []).append(note)
             for line in stp.said(r):
-                print(line)
+                said.append(line)
     if done:
-        print("acked and staged: " + ", ".join(done))
+        said.append("acked and staged: " + ", ".join(done))
     if covered:
-        print("nothing to ack, the last stamp covers this code: " + ", ".join(covered))
+        said.append("nothing to ack, the last stamp covers this code: " + ", ".join(covered))
     if here and records.ws.is_copy:
-        print(f"but {', '.join(here)} {'has' if len(here) == 1 else 'have'} changes that aren't staged, and an ack covers what is staged. "
-              f"To commit them too, `git add` them and ack again: {', '.join(sorted({n for ns in here.values() for n in ns}))}")
+        said.append(f"but {', '.join(here)} {'has' if len(here) == 1 else 'have'} changes that aren't staged, and an ack covers what is staged. "
+                    f"To commit them too, `git add` them and ack again: {', '.join(sorted({n for ns in here.values() for n in ns}))}")
         return 1 if covered else 0
     if here:
-        print(f"that covers {', '.join(here)} as {'it is' if len(here) == 1 else 'they are'} here: `git add` {'it' if len(here) == 1 else 'them'} "
-              "to the same commit")
+        said.append(f"that covers {', '.join(here)} as {'it is' if len(here) == 1 else 'they are'} here: `git add` {'it' if len(here) == 1 else 'them'} "
+                    "to the same commit")
     return 0
 
 
-def _benign(records: RecordStore, code: CodeView, index: au.Index) -> int:
+def _benign(records: RecordStore, code: CodeView, index: au.Index, said: list[str]) -> int:
     root, repo, vault_rel = records.ws.files_root, records.ws.git_root, records.ws.vault_rel
     audit = au.audit_vault(records, include_unchecked=True, code=code, index=index)
     if audit.failed:
@@ -125,13 +129,13 @@ def _benign(records: RecordStore, code: CodeView, index: au.Index) -> int:
     for r in audit.benign:
         stp.stamp(root, vault_rel, r.note, by="ack", verdict=st.ACK, reason=ck.mechanical_reason(r), idx=index(), records=records, code=code)
     for line in ck.let_through(audit.benign):
-        print("acked and staged, because " + line)
+        said.append("acked and staged, because " + line)
     for note, why in audit.uncovered.items():
         for line in stp.said(stp.vouch(records, note, by="ack", reason=why, idx=index(), code=code)):
-            print(line)
+            said.append(line)
     if audit.uncovered:
-        print("stamped and staged, because no stamp was about their text (a merge put it together, or it was committed past the gate): "
-              + ", ".join(audit.uncovered))
+        said.append("stamped and staged, because no stamp was about their text (a merge put it together, or it was committed past the gate): "
+                    + ", ".join(audit.uncovered))
     left = audit.actionable
     settled = {n for n, kind in audit.dispositions.items() if kind.holds} | {r.note for r in audit.benign} | audit.uncovered.keys()
     late = arrivals.unbound(records, index, only=settled, code=code)  # by the stamps made here
@@ -139,23 +143,23 @@ def _benign(records: RecordStore, code: CodeView, index: au.Index) -> int:
         bound = stp.stamp(root, vault_rel, note, by="ack", verdict=st.ACK, reason=f"the code it names arrived: {', '.join(raws)}", idx=index(),
                           records=records, code=code)
         for line in stp.said(bound):
-            print(line)
+            said.append(line)
     if late:
-        print("bound and staged, because the code these notes already named is here now. Read whether they describe it as it was built: "
-              + arrivals.line(late))
+        said.append("bound and staged, because the code these notes already named is here now. Read whether they describe it as it was built: "
+                    + arrivals.line(late))
     if never := audit.unchecked:
-        print(stp.never_stamped(never))
+        said.append(stp.never_stamped(never))
     if skipped := au.unparsed(audit.reports):
-        print(skipped)
+        said.append(skipped)
     if unmerged := gitx.paths(repo, "diff", "--name-only", "--diff-filter=U", "--", vault_rel):
-        print(f"not looked at, because {'its' if len(unmerged) == 1 else 'their'} merge conflict isn't settled: {', '.join(unmerged)}. "
-              "Settle it, `git add`, and run this again")
+        said.append(f"not looked at, because {'its' if len(unmerged) == 1 else 'their'} merge conflict isn't settled: {', '.join(unmerged)}. "
+                    "Settle it, `git add`, and run this again")
     if not left:
         if not never and not unmerged and not skipped:
-            print("every note is reconciled with the code")
+            said.append("every note is reconciled with the code")
         return 1 if unmerged else 0
-    print(f"{len(left)} note{'s need' if len(left) > 1 else ' needs'} you (`asbuilt check <note>` shows what changed):")
+    said.append(f"{len(left)} note{'s need' if len(left) > 1 else ' needs'} you (`asbuilt check <note>` shows what changed):")
     for line in au.summary_lines(left):
-        print("  " + line)
-    print(f"Edit each one that is now wrong. For those still right:\n  {command([r.note for r in left])}")
+        said.append("  " + line)
+    said.append(f"Edit each one that is now wrong. For those still right:\n  {command([r.note for r in left])}")
     return 1

@@ -113,9 +113,10 @@ class Stamp:
                              "Take that line from git again, or delete it, read the note against its code and `asbuilt ack` it") from e
         if old := [q for b in s.bindings.values() for q, h in b.members.items() if h.startswith(_OLD_SCHEMES) or ":" not in h]:
             raise Unreadable(f"the stamp of {s.note} in stamps.jsonl has hashes from before asbuilt 0.5 (of {', '.join(old[:3])}), which this version "
-                             f"can't compare. 0.5.1 can: {config.bridge('compact', 'rebind')}. It names the notes that it leaves, because their code changed. "
-                             f"Edit those that are wrong, and for the others: {config.bridge('ack')} <note> -m \"<why>\". Then commit. While a file that they "
-                             "name can't be parsed, its old hashes stay: correct the file first, or run 0.5.1 with a newer Python")
+                             f"can't compare. 0.5.1 can: {config.bridge('compact', 'rebind')}. It names the notes that it leaves, because their code changed "
+                             "or they were edited past the gate. Correct those that are wrong and `git add` them. Then, for each of them, corrected or not: "
+                             f"{config.bridge('ack')} <note> -m \"<why>\". Then the first two commands again, until they name none, and commit. While a file "
+                             "that a note names can't be parsed, its old hashes stay: correct the file first, or run 0.5.1 with a newer Python")
         return s
 
 

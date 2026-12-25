@@ -62,7 +62,8 @@ and anything about how your vault is laid out, above or below them.
 
 Apps run hooks with a minimal `PATH`. `init` records where `asbuilt` and `drift` are in the clone's own git config
 (`asbuilt.launcher` and `asbuilt.drift`, never committed), and the hook also looks in `~/.local/bin`, `/opt/homebrew/bin` and
-`/usr/local/bin`.
+`/usr/local/bin`. What is recorded stays while it works. Only a copy in a project's virtual environment gives way to an installed
+one, and a copy that `uvx` made to whichever `asbuilt` runs `init` next.
 
 ## Writing notes
 
@@ -441,10 +442,12 @@ anything, and doesn't say so.
 **5. Let 0.6 finish, and commit:**
 
 ```sh
-git config --unset asbuilt.launcher     # it is uvx's copy of 0.5.1, and Obsidian's commits would go on using that
-asbuilt init                            # records 0.6 instead, and adds the two lines to AGENTS.md
+asbuilt init                  # adds the two lines to AGENTS.md, and records where 0.6 is
 git add -A && git commit
 ```
+
+Run the installed `asbuilt` here, not `uvx asbuilt`: [apps that commit](#obsidian-and-other-apps-that-commit) use the copy that
+`init` records, and until now that was uvx's copy of 0.5.1.
 
 `asbuilt verify` now ends with 0. Every other clone needs `asbuilt init` once after it has pulled this. If the pull leaves a
 `.livedocs/` in the vault with nothing but a `cache/` in it, delete that. A CI job that installs the newest asbuilt fails with 2

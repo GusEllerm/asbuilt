@@ -5,10 +5,10 @@ import subprocess
 
 import pytest
 
-from asbuilt import astdiff, audit as au, checker as ck, cli, drift_io, stamp as stp, stamps as st
+from asbuilt import astdiff, audit as au, checker as ck, cli, drift_io, gitx, stamp as stp, stamps as st
 from asbuilt.checker import Finding, Report, ReportDisposition as Is
 from asbuilt.workspace import RecordStore
-from _helpers import V, _ack, _commit, _note, _sub, needs_drift
+from _helpers import STAMPS, V, _ack, _commit, _note, _sub, needs_drift
 
 
 def _git(repo, *a):
@@ -186,6 +186,25 @@ def test_an_audit_says_what_every_note_asks_for(every_kind, monkeypatch):
     failed = au.audit_vault(RecordStore.at(repo, V), include_arrivals=True, include_unchecked=True, include_ack_counts=True)
     assert failed.failed == "drift not found" and set(failed.dispositions.values()) == {Is.CHECKER_ERROR}
     assert (failed.benign, failed.actionable, failed.uncovered, failed.arrivals, failed.unchecked, failed.ack_counts) == ([], [], {}, {}, [], {})
+
+
+def test_an_ack_says_what_it_did_once_git_has_it(every_kind, capsys):
+    """All that it can say, a line for each kind. It was printed as the notes were gone through, and above the error if git took nothing."""
+    repo = every_kind
+    before = {p: p.read_bytes() for p in (repo / "drift.lock", st.stamps_path(repo / V))}
+    (repo / ".git/index.lock").touch()
+    assert cli.main(["ack"]) == 2
+    out, err = capsys.readouterr()
+    assert not out and "git can't stage them" in err
+    (repo / ".git/index.lock").unlink()
+    for p, was in before.items():
+        p.write_bytes(was)
+    assert cli.main(["ack"]) == 1
+    out = capsys.readouterr().out
+    says = ["acked and staged, because ", "stamped and staged, because no stamp was about their text", "bound and staged, because the code",
+            "1 note was committed without the gate", "src/pkg/broken.py can't be parsed", "1 note needs you", "Edit each one that is now wrong"]
+    assert [x for x in says if x not in out] == [] and [out.index(x) for x in says] == sorted(out.index(x) for x in says)
+    assert set(gitx.changed_files(repo, cached=True)) == {"drift.lock", STAMPS}
 
 
 def test_an_audit_of_a_sparse_checkout_is_the_one_of_a_full_one(every_kind, capsys):

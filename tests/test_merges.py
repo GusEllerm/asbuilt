@@ -1,6 +1,7 @@
 """What a merge, a rebase, a squash, a shallow clone or a `git commit <path>` does to the records: a real
 change must stay a change, and what either branch bound must stay bound."""
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -569,6 +570,36 @@ def test_a_sparse_checkout_reads_the_same_everywhere(repo, capsys):
     assert cli.main(["affected"]) == 0
     out = capsys.readouterr().out
     assert "CHANGED  N.md (body)" in out and "BROKEN" not in out
+
+
+@pytest.mark.parametrize("cone", [True, False])
+def test_a_sparse_checkout_without_the_settings_goes_by_all_of_them(repo, cone, capsys):
+    """Every command asked which folder holds the notes. With only that from git, `gen()` would count as checked, the log would need
+    somebody and the brief would begin with another note."""
+    (repo / "gen").mkdir()
+    (repo / "gen/g.py").write_text("def gen():\n    return 1\n")
+    for name, text in (("N.md", "Uses `foo()` and `gen()`."), ("Log.md", "`bar()` was new."), ("Front.md", "## Status\n\nAll well."), ("Home.md", "## Status\n\nOld.")):
+        _note(repo, name, text)
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": V, "ignore_paths": ["gen/**"], "snapshot_globs": ["Log*"], "memory": {"home": "Front.md"}}))
+    _commit(repo)
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _sub(repo, "src/pkg/a.py", "c1", "c2")
+    _git(repo, "commit", "-qnam", "past the gate")
+    commands = [["verify"], ["verify", "--json"], ["check", "N.md"], ["affected"], ["coverage"], ["brief"], ["brief", "foo"]]
+
+    def says():
+        capsys.readouterr()
+        return [(cli.main(c), capsys.readouterr()) for c in commands]
+    full = says()
+    assert "CHANGED  N.md" in full[0][1].out and "Status, from docs/vault/Front.md" in full[5][1].out
+    _git(repo, "sparse-checkout", "set", *(("src", "docs", "gen") if cone else ("--no-cone", "/*", "!/.asbuilt/")))
+    assert not (repo / ".asbuilt").exists() and says() == full
+    for command in (["init"], ["init", "--vault", V]):  # it would write settings that have only the vault
+        assert cli.main(command) == 2 and "`git sparse-checkout add .asbuilt` brings it here" in capsys.readouterr().err
+    assert not (repo / ".asbuilt").exists()
+    assert cli.main(["ack", "N.md", "-m", "read it"]) == 0 and not any("gen/" in t for t in st.load(repo / V).latest("N.md").bindings)
+    _git(repo, "sparse-checkout", "add", ".asbuilt")
+    assert cli.main(["init", "--no-claude", "--no-agents-block"]) == 0 and json.loads((repo / ".asbuilt/config.json").read_text())["snapshot_globs"] == ["Log*"]
 
 
 # --- several names of one file ---

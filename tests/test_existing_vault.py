@@ -77,10 +77,44 @@ def test_stamp_wants_one_note_or_all(repo, args, capsys):
     assert cli.main(["stamp", *args]) == 2 and "asbuilt stamp:" in capsys.readouterr().err
 
 
-def test_init_knows_the_vault_it_set_up(repo, capsys):
+def test_init_knows_the_vault_it_set_up(repo):
     """After an upgrade or in a new clone, the messages say to run `asbuilt init`: that has to be enough."""
     assert cli.main(["init", "--no-claude", "--no-agents-block"]) == 0
     assert json.loads((repo / ".asbuilt/config.json").read_text())["vault"] == V
+
+
+NEEDS_A_VAULT = [["verify"], ["verify", "--json"], ["check", "A.md"], ["affected"], ["coverage"], ["brief"], ["ack"], ["stamp", "--all"], ["rebind"], ["compact"], ["init"]]
+
+
+def test_without_settings_nothing_was_checked(repo, capsys):
+    """`verify` ended with 1, which says that a note needs somebody."""
+    _git(repo, "rm", "-rq", "--cached", "--ignore-unmatch", ".asbuilt")
     (repo / ".asbuilt/config.json").unlink()
-    with pytest.raises(SystemExit, match="asbuilt init --vault"):
-        cli.main(["init"])
+    for command in NEEDS_A_VAULT:
+        assert cli.main(command) == 2, command
+        out, err = capsys.readouterr()
+        assert not out and "which folder holds the notes?" in err and "`asbuilt init --vault <path>`" in err, command
+
+
+def test_outside_a_repository_it_asks_for_the_vault(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["verify"]) == 2 and "which folder holds the notes?" in capsys.readouterr().err
+
+
+def test_settings_that_were_deleted_are_not_replaced(repo, capsys):
+    """With the vault alone from git, notes would be judged without the other settings, and `init` would write new ones without them."""
+    p = repo / ".asbuilt/config.json"
+    p.write_text(json.dumps({"vault": V, "ignore_paths": ["gen/**"]}))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qnm", "settings")
+    p.unlink()
+    for command in [*NEEDS_A_VAULT, ["init", "--vault", V], ["new-vault", V]]:
+        assert cli.main(command) == 2, command
+        err = capsys.readouterr().err
+        assert "git still has it" in err and "`git checkout -- .asbuilt/config.json` brings it back" in err and "`git add -A`" in err, command
+    assert not p.exists()
+    _git(repo, "checkout", "--", ".asbuilt/config.json")
+    assert cli.main(["init", "--no-claude", "--no-agents-block"]) == 0 and json.loads(p.read_text())["ignore_paths"] == ["gen/**"]
+    p.unlink()
+    _git(repo, "add", "-A")
+    assert cli.main(["init", "--vault", V, "--no-claude", "--no-agents-block"]) == 0 and "ignore_paths" not in json.loads(p.read_text())

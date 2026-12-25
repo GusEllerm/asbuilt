@@ -19,8 +19,7 @@ wrong, `git add` them, and run `uvx 'asbuilt==0.5.1' ack <note> -m "<why>"` for 
 replace its old hashes. Put a code file that can't be parsed right first: 0.5.1 can't bring the notes that name it up to date. In a sparse
 checkout, run `git sparse-checkout disable` before.
 
-At the end, run `git config --unset asbuilt.launcher` and `asbuilt init`. 0.5.1 may have recorded uvx's copy of itself there, and hooks with
-a minimal `PATH`, as Obsidian's, would go on using it.
+At the end, run `asbuilt init` with this version installed. It also records where it is, in place of the copy of 0.5.1 that `uvx` made.
 [The guide](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#from-before-05-or-from-livedocs) goes through it step by step.
 
 Where this version finds something older, `verify`, the gate, `init` and every other command that reads the records stop, name it, and say
@@ -69,8 +68,14 @@ and `init` says so. What stays for good: `livedocs: snapshot` in a note, and `.l
   message. `verify` ended in a traceback, and with 1, which says that a note needs somebody.
 - A config file with a line of many thousand opening brackets is read at once. It took seconds.
 - `signatures` reads Python files that begin with a byte-order mark. It saw no names in them, so their changes were not listed.
-- In a sparse checkout that leaves out `.asbuilt/`, the hooks for Claude Code find the settings in git. They took it for a project
-  without a vault, and said nothing about any note.
+- In a sparse checkout that leaves out `.asbuilt/`, the hooks for Claude Code and the commands go by the settings that git has. The hooks
+  took it for a project without a vault, and said nothing about any note. The commands asked which folder holds the notes.
+- Without any settings, `verify` and the other commands end with 2, for "could not check". They ended with 1, which says that a note needs
+  somebody.
+- `init` and `new-vault` don't write new settings where `config.json` is only missing from the checkout and git still has it. They say how to
+  bring it back, and so do the other commands if it was deleted.
+- `init` replaces a recorded `asbuilt.launcher` that is a copy made by `uvx`. It kept it for as long as uv did, so Obsidian's commits went on
+  with that version whatever was installed later.
 - `coverage` also says of a mention that it waits for a `.toml` file which isn't `git add`ed yet, as it did for `.json` and code.
 - Names in a file with a line break in its path are found.
 
@@ -124,9 +129,9 @@ uses others can say so in `.asbuilt/config.json`, with paths in the vault. Each 
 - A command that finds the records busy for a minute says so and ends with 2. `compact` ended in a traceback.
 - `drift.lock` and the stamps are replaced whole. The gate and `ack` wrote over them, so an interruption could leave half a file.
   And where drift itself fails or is killed halfway, `drift.lock` is put back as it was.
-- If git can't stage the records, `ack` and `stamp --all` say so and what to do. If they came from a copy of what is staged, the ones
-  that were there stay, on disk and in git's index: with `*.lock` in `.gitignore`, a commit that was blocked could still drop bindings
-  from `drift.lock`, and with `*.jsonl` in it `drift.lock` was staged without the stamps.
+- If git can't stage the records, `ack` and `stamp --all` say so and what to do, and `ack` no longer says "acked and staged" first. If the
+  records came from a copy of what is staged, the ones that were there stay, on disk and in git's index: with `*.lock` in `.gitignore`, a
+  commit that was blocked could still drop bindings from `drift.lock`, and with `*.jsonl` in it `drift.lock` was staged without the stamps.
 - A rename that can't be written to the stamps isn't written to `drift.lock` either.
 - Commands that write the records need to write in git's own folder now, also `stamp`, `compact` and `rebind`. Where a sandbox doesn't
   allow that, they say that the records can't be locked.

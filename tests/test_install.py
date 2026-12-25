@@ -229,6 +229,37 @@ def test_a_working_launcher_is_not_repointed_by_another_worktree(tmp_path, monke
     assert _conf(repo, "asbuilt.launcher") == str(venv)
 
 
+@pytest.mark.parametrize("cache", [".cache/uv/archive-v0/LXMHdkhRFDl26e5fkdAld", "my cache/environments-v2/384351ccd92ab8a2", "x/builds-v0/.tmpAb1"])
+def test_a_copy_that_uvx_made_is_no_launcher_to_keep(tmp_path, monkeypatch, cache):
+    """`uvx 'asbuilt==0.5.1' init`, on the way up from livedocs, records its own copy, and Obsidian's commits went on using 0.5.1."""
+    repo = _new_repo(tmp_path / "repo")
+    uvx, newer = _fake(tmp_path / cache / "bin", "true"), _fake(tmp_path / "uv/archive-v0/another/bin", "true")
+    tool, venv = _fake(tmp_path / "tools", "true"), _fake(tmp_path / "wt/.venv/bin", "true")
+
+    def after(*launchers):
+        subprocess.run(["git", "-C", str(repo), "config", "--unset", "asbuilt.launcher"])
+        for launcher in launchers:
+            monkeypatch.setattr(install, "_launcher", lambda launcher=launcher: str(launcher))
+            install.install_git(repo)
+        return Path(_conf(repo, "asbuilt.launcher"))
+    assert after(uvx) == uvx  # with nothing better there, it beats none
+    assert after(uvx, tool) == tool and after(uvx, venv) == venv and after(uvx, newer) == newer
+    assert after(tool, uvx) == tool and after(venv, uvx) == venv
+
+
+def test_what_uv_installs_for_good_is_kept(tmp_path, monkeypatch):
+    """`uv tool install` puts the tool in `…/uv/tools/`, and a link to it on PATH."""
+    repo = _new_repo(tmp_path / "repo")
+    real, other = _fake(tmp_path / "share/uv/tools/asbuilt/bin", "true"), _fake(tmp_path / "tools", "true")
+    shim = tmp_path / "bin/asbuilt"
+    shim.parent.mkdir()
+    shim.symlink_to(real)
+    for launcher in (shim, other):
+        monkeypatch.setattr(install, "_launcher", lambda launcher=launcher: str(launcher))
+        install.install_git(repo)
+        assert _conf(repo, "asbuilt.launcher") == str(shim)
+
+
 def test_a_dry_run_lists_what_a_real_run_does_and_changes_nothing(tmp_path):
     repo = _new_repo(tmp_path)
     tree = lambda: {p.relative_to(repo).as_posix(): p.read_bytes() for p in repo.rglob("*") if p.is_file()}
