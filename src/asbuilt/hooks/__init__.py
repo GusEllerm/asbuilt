@@ -38,6 +38,11 @@ def _answer(event: str, context: str) -> str:
     return json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}})
 
 
+def unknown(e: Exception) -> str:
+    """What an agent is told when the check could not run: all of the message, because the commands that put it right are at its end."""
+    return UNKNOWN_CONTEXT.format(why=f"{type(e).__name__}: {e}"[:1000])
+
+
 def emit(event: str, context: str) -> None:
     print(_answer(event, context))
 
@@ -78,9 +83,21 @@ def repo_root(cwd: str | None) -> Path:
 
 def vault_rel_for(repo: Path, cfg: Config | None = None) -> str | None:
     """The vault path, from ASBUILT_VAULT or the repository's config.json (`cfg`: from these settings)."""
-    from .. import config, names
-    vault = names.env("VAULT") or (cfg or config.load(repo)).vault
-    return config.vault_path(repo, vault) if vault else None
+    from .. import config
+    vault = os.environ.get("ASBUILT_VAULT") or (cfg or config.load(repo)).vault
+    if not vault and cfg is None:  # a sparse checkout may leave the settings out, and that isn't a project without a vault
+        from ..workspace import staged_config
+        vault = staged_config(repo).vault
+    here = config.vault_path(repo, vault) if vault else None
+    old = os.environ.get("LIVEDOCS_VAULT")
+    if old and not os.environ.get("ASBUILT_VAULT"):
+        try:
+            same = config.vault_path(repo, old) == here
+        except config.ConfigError:  # a path outside the repository, and that message doesn't name the variable
+            same = False
+        if not same:  # it was meant to be checked, and wouldn't be
+            raise config.ConfigError("LIVEDOCS_VAULT is no longer read. Call it ASBUILT_VAULT")
+    return here
 
 
 def in_vault(path: str, repo: Path, vault_rel: str) -> str | None:
@@ -90,7 +107,7 @@ def in_vault(path: str, repo: Path, vault_rel: str) -> str | None:
     except (ValueError, OSError):
         return None
     s = str(rel)
-    from .. import names
-    if not s.endswith(".md") or names.in_hidden(s):
+    from .. import config
+    if not s.endswith(".md") or config.in_hidden(s):
         return None
     return s

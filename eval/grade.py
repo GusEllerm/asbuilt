@@ -21,7 +21,7 @@ import subprocess
 from collections import Counter
 from pathlib import Path
 
-from asbuilt import astdiff, gitx, names, stamps as st
+from asbuilt import astdiff, config, gitx, stamps as st
 
 MAX_DIFF_LINES = 160
 MAX_NOTE_LINES = 120
@@ -66,8 +66,7 @@ def _mention_lines(repo: Path, rc: str, vault_rel: str, stamp_id: str | None, pa
     """Note lines whose mentions are bound to `paths`, from the stamp the row was checked against."""
     if not stamp_id:
         return []
-    blob = next((b for d in (names.FOLDER, names.OLD_FOLDER)
-                 if (b := gitx.blob_at(repo, rc, f"{vault_rel}/{d}/stamps.jsonl"))), "")
+    blob = gitx.blob_at(repo, rc, f"{vault_rel}/{config.FOLDER}/stamps.jsonl") or ""
     stamped, _, h12 = stamp_id.partition("|")
     for line in blob.splitlines():
         if stamped in line and h12 in line:

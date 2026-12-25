@@ -21,7 +21,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from . import gitx, names, writer
+from . import gitx, writer
 
 TIMEOUT = 20
 CHECK_TIMEOUT = 180  # a whole vault: 2,300 bindings cost 31 s of CPU, which a two-core CI machine feels
@@ -55,7 +55,7 @@ def binary(repo: str | Path | None = None) -> str:
 
 
 def _candidates(repo: str | Path | None) -> Iterator[str | None]:
-    yield names.env("DRIFT")
+    yield os.environ.get("ASBUILT_DRIFT")
     yield shutil.which("drift")
     yield _git_setting(os.path.realpath(repo or os.getcwd()))
     yield from (str(Path(d).expanduser() / "drift") for d in _DIRS)
@@ -64,7 +64,10 @@ def _candidates(repo: str | Path | None) -> Iterator[str | None]:
 @functools.lru_cache(maxsize=32)
 def _git_setting(repo: str) -> str:
     """Asked once for each repository: it takes a process, and drift runs for every binding."""
-    return names.git_setting("drift", repo)
+    try:
+        return subprocess.run(["git", "-C", repo, "config", "--get", "asbuilt.drift"], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
 
 
 def _run(repo: str | Path, *args: str, git_repo: str | Path | None, timeout: int = TIMEOUT) -> subprocess.CompletedProcess[str]:
@@ -194,7 +197,10 @@ BROKEN_CODES = frozenset({"symbol_not_found", "file_not_found"})
 
 def parse_lock(text: str) -> dict[tuple[str, str], str]:
     try:
-        return {(b["doc"], b["target"]): b["sig"] for b in tomllib.loads(text).get("bindings", ())}
+        lock = {(b["doc"], b["target"]): b["sig"] for b in tomllib.loads(text).get("bindings", ())}
+        if not all(isinstance(x, str) for (doc, target), sig in lock.items() for x in (doc, target, sig)):
+            raise TypeError("a binding holds something else than text")
+        return lock
     except (tomllib.TOMLDecodeError, KeyError, TypeError) as e:
         raise DriftError(f"drift.lock can't be read ({e}). If that is from a merge conflict, `asbuilt ack` keeps the bindings of both "
                          "sides") from None

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from asbuilt import arrivals, audit as au, checker as ck, cli, config, drift_io, githook, gitx, install, moves, names, staged, stamp as stp, stamps as st, workspace, writer
+from asbuilt import arrivals, audit as au, checker as ck, cli, config, drift_io, githook, gitx, install, moves, staged, stamp as stp, stamps as st, workspace, writer
 from asbuilt.hooks import pre_commit, read_gate, stop_heads_up
 from asbuilt.workspace import RecordStore, SnapshotSession, Workspace
 from _helpers import STAMPS, V, _ack, _commit, _git, _note, _state, _sub, _verify, clone
@@ -167,6 +167,37 @@ def test_a_check_that_could_not_run_does_not_pass(repo, monkeypatch, capsys):
     (repo / ".asbuilt/config.json").write_text("{")
     _commit(repo, blocked=True)
     assert "not valid JSON" in capsys.readouterr().out and _verify() == 2
+
+
+@pytest.mark.parametrize("conflict", [False, True], ids=["", "in a conflict"])
+@pytest.mark.parametrize("file, was, names_it", [
+    (STAMPS, b'"reason":"', "the stamp of A.md in stamps.jsonl is damaged"), (STAMPS, b'"note_hash":"', "the stamp of A.md in stamps.jsonl is damaged"),
+    ("drift.lock", b'sig = "', "drift.lock can't be read"), ("drift.lock", b'target = "', "drift.lock can't be read")])
+def test_a_byte_in_the_records_that_is_not_utf_8_is_named_and_kept(repo, file, was, names_it, conflict, capsys):
+    """`ack` ended with a traceback, because it looks for a merge conflict before it reads them. It still settles one: the next thing to
+    do would be to run it, says whatever finds git's markers there."""
+    p = repo / file
+    bad = p.read_bytes().replace(was, was + b"\xe9", 1)
+    assert bad != p.read_bytes()
+    p.write_bytes(b"".join([b"<<<<<<< HEAD\n", bad, b"=======\n", bad.replace(b"\xe9", b"\xe9\xe9"), b">>>>>>> other\n"]) if conflict else bad)
+    for command in (["ack"], ["ack", "A.md", "-m", "why"], ["verify"]):
+        assert cli.main([*command, "--vault", V]) == 2, command
+        said = capsys.readouterr().err
+        assert names_it in said and "merge conflict" not in said, command
+        assert b"\xe9" in p.read_bytes() and b"<<<<" not in p.read_bytes()
+    assert conflict or p.read_bytes() == bad
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("field", ["doc", "target", "sig"])
+@pytest.mark.parametrize("value", ["1", "true", "1979-05-27", "[]", "{}"])
+def test_a_drift_lock_that_holds_something_else_than_text_is_unreadable(field, value):
+    """A number passed for a path, and `verify` ended with a traceback."""
+    good = {"doc": '"a.md"', "target": '"x.py#f"', "sig": '"ab"'}
+    lines = lambda b: "[[bindings]]\n" + "".join(f"{k} = {v}\n" for k, v in b.items())
+    assert drift_io.parse_lock(lines(good)) == {("a.md", "x.py#f"): "ab"}
+    with pytest.raises(drift_io.DriftError, match="drift.lock can't be read"):
+        drift_io.parse_lock(lines(good) + lines(good | {field: value}))
 
 
 def test_a_vault_with_nothing_stamped_yet_verifies(repo):
@@ -552,14 +583,14 @@ def test_the_lock_is_out_of_sight_and_each_worktree_has_its_own(repo, tmp_path, 
     with st.writing(repo / V):
         assert not st.held(other) and _elsewhere(lambda: st.put(other, _stamp("X.md"))) is None  # it has its own files
     before = st.lock_path(repo / V)
-    (repo / V / ".asbuilt").rename(repo / V / ".livedocs")  # and it stays where it is when they move
+    (repo / V / ".asbuilt").rename(repo / V / "elsewhere")  # and it stays where it is when they move
     assert st.lock_path(repo / V) == before
 
 
 @pytest.mark.unit
 def test_a_copy_without_git_is_locked_in_its_cache(tmp_path):
     with st.writing(tmp_path):
-        assert st.held(tmp_path) and st.lock_path(tmp_path) == names.cache(tmp_path).resolve() / "write.lock"
+        assert st.held(tmp_path) and st.lock_path(tmp_path) == tmp_path.resolve() / ".asbuilt/cache/write.lock"
     assert not st.held(tmp_path)
 
 

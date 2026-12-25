@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import langs, mentions as mn, names, stamp as stp, stamps as st, symbols as sy
+from . import config, langs, mentions as mn, stamp as stp, stamps as st, symbols as sy
 from .moves import CodeView
 from .planner import plan
 from .workspace import RecordStore
@@ -49,10 +49,10 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
     idx_u = sy.index(repo, "WORKTREE", untracked=True) if _has_untracked_code(repo) else None
     out: list[NoteCoverage] = []
     for p in sorted(vault.rglob("*.md")):
-        if names.in_hidden(p.relative_to(vault)):
+        if config.in_hidden(p.relative_to(vault)):
             continue
         note = str(p.relative_to(vault))
-        text = p.read_text(encoding="utf-8")
+        text = st.read_note(vault, note)
         if ws.is_snapshot(note, text):
             out.append(NoteCoverage(note, 0, 0, [], 0, True, 0))  # snapshots are out of scope by declaration
             continue
@@ -61,7 +61,7 @@ def coverage(repo: str | Path, vault_rel: str, git_repo: str | Path | None = Non
         before = latest.meant() if latest else {}
         res = sy.resolve_note(f"{vault_rel}/{note}", text, idx, ms, before)
         # Anchored is what the gate checks: what the stamp binds, or, if there is none of this text, what it would.
-        would = {r.mention.raw for r in res if any(sy.binds(r, c, mode=ws.config.whole_files, idx=idx, vault_rel=vault_rel) for c in r.candidates)}
+        would = {r.mention.raw for r in res if any(sy.binds(r, c, mode=ws.config.path_anchors, idx=idx, vault_rel=vault_rel) for c in r.candidates)}
         stamped = latest is not None and latest.note_hash == st.note_hash(text)
         anchored = sum(1 for m in ms if m.raw in (before.keys() if stamped else would))
         # What `rebind` would do about it, so that it is asked; or what the stamp of an edit would.

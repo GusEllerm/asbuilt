@@ -14,8 +14,8 @@ from _helpers import V, _git, _sub
 def test_what_holds_when_nothing_is_said(tmp_path):
     assert config.load(tmp_path) == config.read({}) == Config()
     assert Config() == Config(vault=None, snapshot_globs=(), gate="commit", action_versions="ask", code_roots=(), ignore_paths=(),
-                              path_anchors=600, file_anchors=False, memory=MemoryConfig(home_max_words=2000))
-    keys = {"vault", "snapshot_globs", "gate", "action_versions", "code_roots", "ignore_paths", "path_anchors", "file_anchors", "memory"}
+                              path_anchors=600, memory=MemoryConfig(home_max_words=2000))
+    keys = {"vault", "snapshot_globs", "gate", "action_versions", "code_roots", "ignore_paths", "path_anchors", "memory", "file_anchors"}
     assert config.read(dict.fromkeys(keys)) == Config()  # null, as JSON tools write an unset key
     assert config.read({"of a later version": 1, "memory": {"this too": 1}}) == Config()
 
@@ -24,18 +24,28 @@ def test_what_holds_when_nothing_is_said(tmp_path):
 def test_every_setting_is_read():
     memory = {"home": "Home.md", "decision_log": "Log/Decisions.md", "sessions_dir": "Log", "templates_dir": "T", "home_max_words": 0}
     raw = {"vault": "docs/vault", "snapshot_globs": ["Reviews/*"], "gate": "branch", "action_versions": "pass", "code_roots": ["src"],
-           "ignore_paths": ["content/**"], "path_anchors": "default-export", "file_anchors": False, "memory": memory}
+           "ignore_paths": ["content/**"], "path_anchors": "default-export", "memory": memory}
     assert config.read(json.loads(json.dumps(raw))) == Config("docs/vault", ("Reviews/*",), "branch", "pass", ("src",), ("content/**",),
-                                                              "default-export", False, MemoryConfig(**memory))
+                                                              "default-export", MemoryConfig(**memory))
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("raw, whole", [
     ({}, 600), ({"path_anchors": 0}, 0), ({"path_anchors": "file"}, "file"), ({"path_anchors": "default-export"}, "default-export"),
-    ({"file_anchors": True}, "file"), ({"file_anchors": True, "path_anchors": 50}, "file"), ({"file_anchors": False, "path_anchors": 50}, 50),
 ])
 def test_which_modules_bind_whole(raw, whole):
-    assert config.read(raw).whole_files == whole
+    assert config.read(raw).path_anchors == whole
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value, instead", [(True, 'Write "path_anchors": "file"'), (False, "Delete it"), ("yes", 'Write "path_anchors": "file"')])
+def test_the_setting_that_0_6_dropped_is_refused_whatever_it_says(value, instead):
+    """`"file_anchors": true` bound every module whole. Passed over as a key that nobody knows, it would bind less without a word."""
+    for raw in ({"file_anchors": value}, {"file_anchors": value, "path_anchors": 50}):
+        with pytest.raises(config.ConfigError) as e:
+            config.read(raw)
+        assert str(e.value).startswith('"file_anchors" in config.json') and instead in str(e.value)
+    assert config.read({"file_anchors": None}) == Config()  # null is as good as left out, here too
 
 
 @pytest.mark.unit
@@ -56,8 +66,6 @@ def test_which_modules_bind_whole(raw, whole):
     ({"path_anchors": -1}, '"path_anchors" in config.json is'),
     ({"path_anchors": 1.5}, '"path_anchors" in config.json is'),
     ({"path_anchors": [600]}, '"path_anchors" in config.json is'),
-    ({"file_anchors": "false"}, '"file_anchors" in config.json is true or false, not \'false\''),
-    ({"file_anchors": 1}, '"file_anchors" in config.json is true or false'),
     ({"memory": "Home.md"}, '"memory" in config.json is an object, {…}, not \'Home.md\''),
     ({"memory": []}, '"memory" in config.json is an object, {…}, not []'),
     ({"memory": {"home": ""}}, '"memory.home" in config.json is a path in the vault'),

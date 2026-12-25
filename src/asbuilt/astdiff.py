@@ -1,18 +1,16 @@
 """Symbol source at two versions of a file, and what kind of change happened: the language backends (`langs`), by path.
 
 Every function takes the file's `path` as a keyword. A missing path is Python, and so is a kind of file that asbuilt
-doesn't read. What concerns the hashes in old stamps, and names with several definitions, is only about Python.
+doesn't read.
 """
 
 from __future__ import annotations
 
 from . import langs
 from .langs import ADDED, BODY, COMMENT_ONLY, DECORATOR, REMOVED, SIGNATURE, UNCHANGED, UNPARSEABLE, Change, python
-from .langs.python import current_tag
 
 __all__ = ["ADDED", "BODY", "COMMENT_ONLY", "DECORATOR", "REMOVED", "SIGNATURE", "UNCHANGED", "UNPARSEABLE", "Change", "classify",
-           "covers_first_only", "current_tag", "decorator_hash", "definitions", "first_line", "member_hash", "member_matches", "parses",
-           "symbol_source"]
+           "decorator_hash", "definitions", "first_line", "member_hash", "member_matches", "parses", "symbol_source"]
 
 
 def _backend(path: str) -> langs.LanguageBackend:
@@ -39,15 +37,9 @@ def member_hash(source: str | None, qualname: str, *, path: str = "") -> str | N
     return _backend(path).member_hash(path, source, qualname)
 
 
-def member_matches(stored: str, source: str | None, qualname: str, *, path: str = "", first: bool = False) -> bool:
-    """Whether the member is unchanged since `stored` was taken (`python.member_matches` for what `first` means)."""
-    if _backend(path) is python.BACKEND:
-        return python.member_matches(stored, source, qualname, first=first)
+def member_matches(stored: str, source: str | None, qualname: str, *, path: str = "") -> bool:
+    """Whether the member is unchanged since `stored` was taken."""
     return member_hash(source, qualname, path=path) == stored
-
-
-def covers_first_only(stored: str, source: str | None, qualname: str, *, path: str = "") -> bool:
-    return _backend(path) is python.BACKEND and python.covers_first_only(stored, source, qualname)
 
 
 def definitions(source: str | None, qualname: str, *, path: str = "") -> int:

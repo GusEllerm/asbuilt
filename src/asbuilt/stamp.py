@@ -9,7 +9,7 @@ import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import astdiff, drift_io, gitx, langs, mentions as mn, names, stamps as st, symbols as sy
+from . import astdiff, config, drift_io, gitx, langs, mentions as mn, stamps as st, symbols as sy
 from .moves import CodeView
 from .planner import Plan, plan
 from .workspace import RecordStore
@@ -59,14 +59,10 @@ def compact(repo: str | Path, vault_rel: str) -> tuple[int, int]:
     return records.compact(CodeView(records.ws))
 
 
-def _says_the_same(a: st.Stamp, b: st.Stamp, *, to_the_letter: bool = False) -> bool:
-    """`to_the_letter`: a hash of an older scheme doesn't say the same, though the code is what it was."""
-    def hashes(b: st.Binding) -> st.Binding:
-        return replace(b, members={q: h if to_the_letter else astdiff.current_tag(h) for q, h in b.members.items()}, qualnames=sorted(b.qualnames))
-
+def _says_the_same(a: st.Stamp, b: st.Stamp) -> bool:
     def says(s: st.Stamp) -> tuple[object, ...]:
         said_in = {t: {tuple(x) for x in raws} for t, raws in s.mentions.items()}
-        return s.note_hash, {t: hashes(b) for t, b in s.bindings.items()}, said_in, s.unresolved, s.ambiguous, s.dangling
+        return s.note_hash, {t: replace(b, qualnames=sorted(b.qualnames)) for t, b in s.bindings.items()}, said_in, s.unresolved, s.ambiguous, s.dangling
 
     return says(a) == says(b)
 
@@ -91,7 +87,7 @@ def stamp(repo: str | Path, vault_rel: str, note: str, *, by: str, verdict: str 
     records = records or RecordStore.at(repo, vault_rel)
     ws = records.ws
     code = code or CodeView(ws)
-    text = (ws.vault / note).read_text(encoding="utf-8")
+    text = st.read_note(ws.vault, note)
     if not ws.is_snapshot(note, text):
         current = st.note_hash(text)
         with records.writing():  # drift writes drift.lock in place: read while another command stamps, it can be half a file
@@ -105,7 +101,7 @@ def vouch(records: RecordStore, note: str, *, by: str, reason: str, idx: sy.Symb
           code: CodeView | None = None) -> StampResult:
     """An ack, or the first stamp of this text: whoever says a note is right shouldn't have to know which."""
     ws = records.ws
-    text_hash = st.note_hash((ws.vault / note).read_text(encoding="utf-8"))
+    text_hash = st.note_hash(st.read_note(ws.vault, note))
     known = any(s.note_hash == text_hash for s in records.stamps.for_note(note))
     return stamp(ws.files_root, ws.vault_rel, note, by=by, verdict=st.ACK if known else None, reason=reason, idx=idx,
                  only_if_changed=only_if_changed, records=records, code=code)
@@ -126,7 +122,7 @@ def _stamp(records: RecordStore, code: CodeView, note: str, by: str, verdict: st
            idx: sy.SymbolIndex | None, only_if_changed: bool, rules: bool) -> StampResult:
     ws = records.ws
     repo = ws.files_root
-    text = (ws.vault / note).read_text(encoding="utf-8")
+    text = st.read_note(ws.vault, note)
     current = st.note_hash(text)
     previous = records.previous(note, current, code)
 
@@ -212,7 +208,7 @@ def _stamp(records: RecordStore, code: CodeView, note: str, by: str, verdict: st
                  unresolved=p.unresolved, stamped=st.now_iso(), by=by, verdict=verdict, reason=reason,
                  dangling=p.dangling, ambiguous=sorted({r.mention.raw for r in p.ambiguous}))
     first_look = previous is not None and previous.reason == st.FOUND != reason
-    if only_if_changed and previous is not None and _says_the_same(previous, s, to_the_letter=rules) and not first_look:
+    if only_if_changed and previous is not None and _says_the_same(previous, s) and not first_look:
         return StampResult(previous, len(bindings), failed, True, p.ambiguous, left=p.left)
     for old in records.former_names(note):
         records.forget(old)
@@ -285,7 +281,7 @@ def unstamped(repo: str | Path, vault_rel: str, records: RecordStore | None = No
     known = {*records.stamps.notes(), *records.bound_notes()}
     editing = set(gitx.changed_files(repo))
     notes = [p[len(prefix):] for p in gitx.paths(repo, "ls-files", "--", prefix) if p.endswith(".md") and p not in editing]
-    return sorted(n for n in notes if n not in known and not names.in_hidden(n) and (ws.vault / n).is_file()
+    return sorted(n for n in notes if n not in known and not config.in_hidden(n) and (ws.vault / n).is_file()
                   and not ws.is_snapshot(n, (ws.vault / n).read_text(encoding="utf-8", errors="replace")))
 
 

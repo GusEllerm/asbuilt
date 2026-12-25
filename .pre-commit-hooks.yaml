@@ -7,10 +7,3 @@
   language: system
   pass_filenames: false
   always_run: true
-# The id until 0.3, for configurations that still name it.
-- id: livedocs-gate
-  name: asbuilt gate (notes reconciled with the code they mention)
-  entry: asbuilt hook pre-commit
-  language: system
-  pass_filenames: false
-  always_run: true

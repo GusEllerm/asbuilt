@@ -28,6 +28,11 @@ def paths(repo: str | Path, *args: str) -> list[str]:
     return [x for x in p.stdout.decode("utf-8", "surrogateescape").split("\0") if x]
 
 
+def tracked(repo: str | Path, path: str) -> bool:
+    """Whether git's index has this file, in the checkout or not. Without `:(literal)`, `docs/[v]` finds `docs/v` too, and `:v` nothing."""
+    return bool(paths(repo, "ls-files", "--", f":(literal){path}"))
+
+
 def grep(repo: str | Path, *args: str) -> list[str]:
     """The files that `git grep` finds something in (`<ref>:<path>` when it looks in a commit)."""
     p = subprocess.run(["git", "-C", str(repo), "grep", "--no-color", "-lz", *args], capture_output=True, timeout=120)

@@ -11,7 +11,7 @@ import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
-from . import drift_io, gitx, names, stamps as st, writer
+from . import config, drift_io, gitx, stamps as st, writer
 
 
 def records(root: Path, vault_rel: str) -> list[str]:
@@ -45,17 +45,10 @@ def left_out(repo: Path, vault_rel: str) -> list[str]:
     return sorted(set(rs) & {*gitx.unstaged_files(repo), *gitx.paths(repo, "ls-files", "--others", "--exclude-standard", "--", *rs)})
 
 
-def half_moved(repo: Path, vault_rel: str) -> bool:
-    """Whether the stamps file moved to the vault's other folder here but not in what is staged."""
-    vault = repo / vault_rel
-    other = names.OLD_FOLDER if names.folder(vault).name == names.FOLDER else names.FOLDER
-    return not (vault / other / "stamps.jsonl").exists() and bool(gitx.paths(repo, "ls-files", "--", f"{vault_rel}/{other}/stamps.jsonl"))
-
-
 @contextlib.contextmanager
 def tree(repo: Path, vault_rel: str) -> Iterator[Path]:
     """A copy of the index, removed afterwards."""
-    tmp = Path(tempfile.mkdtemp(prefix=names.COPY))
+    tmp = Path(tempfile.mkdtemp(prefix=config.COPY))
     try:
         # A sparse checkout leaves files out here, not in the commit.
         whole = ["--ignore-skip-worktree-bits"] if gitx.sparse(repo) else []
@@ -66,12 +59,12 @@ def tree(repo: Path, vault_rel: str) -> Iterator[Path]:
         lock = tmp / "drift.lock"
         if not lock.exists():
             lock.write_text("version = 1\n")
-        config = names.folder(repo).relative_to(repo) / "config.json"
-        if not (tmp / config).exists() and (repo / config).exists():  # a clone that keeps it out of git
-            (tmp / config).parent.mkdir(exist_ok=True)
-            shutil.copy(repo / config, tmp / config)
-        if (tmp / vault_rel).is_dir():  # its stamps go in the folder this checkout uses, tracked yet or not
-            (tmp / vault_rel / names.folder(repo / vault_rel).name).mkdir(exist_ok=True)
+        # Old settings that only git has are refused as that. Found in the copy, they would sound as if they were here, for 0.5.1 to move.
+        here = config.file(repo, staged=(tmp / config.OLD_FOLDER / "config.json").exists())
+        there = config.file(tmp)
+        if not there.exists() and here.exists():  # a clone that keeps it out of git
+            there.parent.mkdir(exist_ok=True)
+            shutil.copy(here, there)
         yield tmp
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -96,14 +89,14 @@ def complete(repo: Path, vault_rel: str) -> Iterator[Path]:
 def join(repo: Path, vault_rel: str) -> list[str]:
     """Settle a merge conflict in the records by keeping what both sides have. By hand that is easy to get wrong:
     git's conflict covers only the lines that differ, so in drift.lock both sides together often aren't a
-    table any more. Returns the files that had one."""
+    table any more. Returns the files that had one. A byte that isn't UTF-8 stays as it is: whoever reads the records next says where it is."""
     done = []
     for rel in records(repo, vault_rel):
         p = repo / rel
-        text = p.read_text(encoding="utf-8") if p.is_file() else ""
+        text = p.read_text(encoding="utf-8", errors="surrogateescape") if p.is_file() else ""
         new = drift_io.joined(repo, text) if rel == "drift.lock" else st.joined(text)
         if new is not None:
-            writer.replace_file(p, new.encode("utf-8"))
+            writer.replace_file(p, new.encode("utf-8", "surrogateescape"))
             gitx.run(repo, "add", "--", rel)
             done.append(rel)
     return done

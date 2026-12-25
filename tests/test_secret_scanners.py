@@ -9,7 +9,7 @@ from asbuilt import install, stamps as st
 
 pytestmark = pytest.mark.unit
 
-# The exact line GitGuardian flagged (stamp format v1), trimmed to the relevant binding.
+# The exact line GitGuardian flagged (stamp format v1, of livedocs 0.1), trimmed to the relevant binding.
 V1_LINE = json.dumps({
     "note": "Modules/ALCF Gateway.md", "note_hash": "sha256:" + "41a9" * 16,
     "bindings": {"benchmark/src/smbench/alcf/auth.py#get_access_token": {
@@ -23,20 +23,17 @@ V1_LINE = json.dumps({
 SECRET_SHAPE = re.compile(r'"[^"]*(token|secret|key|password|passwd|auth|sig)[^"]*"\s*:\s*"[0-9a-f]{12,}"', re.I)
 
 
-def test_v1_line_is_what_scanners_flag_and_still_reads():
+def test_a_stamp_has_no_secret_shape_and_round_trips():
     assert SECRET_SHAPE.search(V1_LINE)  # sanity: the regex reproduces the incident
-    s = st.Stamp.from_json(V1_LINE)
-    b = s.bindings["benchmark/src/smbench/alcf/auth.py#get_access_token"]
-    assert b.sig == "5d95c969dc260ad9" and b.members == {"get_access_token": "4bda567785f5c517"}
-
-
-def test_v2_line_has_no_secret_shape_and_round_trips():
-    s = st.Stamp.from_json(V1_LINE)
+    target = "benchmark/src/smbench/alcf/auth.py#get_access_token"
+    s = st.Stamp("Modules/ALCF Gateway.md", "sha256:" + "41a9" * 16,
+                 {target: st.Binding("5d95c969dc260ad9", "0f1e2d3c4b5a6978", ["get_access_token"], {"get_access_token": "py3:4bda567785f5c517"})},
+                 {target: [["get_access_token", 26]]}, [], "2026-09-28T14:37:48Z", "human", st.ACK, "r")
     out = s.to_json()
     assert not SECRET_SHAPE.search(out), out
-    assert '"v":2' in out and '"drift:5d95c969dc260ad9"' in out and '["get_access_token","ast:4bda567785f5c517"]' in out
-    back = st.Stamp.from_json(out)
-    assert back == s  # internal representation unchanged: raw hex, members as a dict
+    assert out.startswith('{"v":3,"note":') and '"fp":"drift:5d95c969dc260ad9","deco":"ast:0f1e2d3c4b5a6978"' in out
+    assert '["get_access_token","py3:4bda567785f5c517"]' in out
+    assert st.Stamp.from_json(out) == s  # `ast:` on the decorators is no old hash
 
 
 def test_gitguardian_config_created_and_merged(tmp_path):

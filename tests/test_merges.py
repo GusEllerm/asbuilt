@@ -826,13 +826,10 @@ def test_many_branches_that_ack_and_one_that_edits(repo):
 
 
 @pytest.mark.unit
-def test_a_file_that_kept_every_stamp_is_history():
-    """Before 0.2.3 nothing was dropped: what an earlier text bound says nothing about this one."""
-    s = lambda h, day, sig, v: st.Stamp("N.md", h, {f"{sig}.py": st.Binding(sig)}, {}, [], f"2026-01-0{day}T00:00:00Z", "t", "update", v=v)
-    for v, bound in ((2, {"d.py"}), (3, {"a.py", "b.py", "c.py", "d.py"})):
-        stamps = [s(h, i, h, v) for i, h in enumerate("abcd", 1)]
-        assert st.vouched(stamps, "d", {}, "N.md")[0].bindings.keys() == {"d.py"}
-        assert st.vouched(stamps, "none", {}, "N.md")[0].bindings.keys() == bound
+def test_each_of_many_merged_branches_speaks_for_a_text_that_none_of_them_had():
+    stamps = [st.Stamp("N.md", h, {f"{h}.py": st.Binding(h)}, {}, [], f"2026-01-0{i}T00:00:00Z", "t", "update") for i, h in enumerate("abcd", 1)]
+    assert st.vouched(stamps, "d", {}, "N.md")[0].bindings.keys() == {"d.py"}
+    assert st.vouched(stamps, "none", {}, "N.md")[0].bindings.keys() == {"a.py", "b.py", "c.py", "d.py"}
 
 
 # --- what a merge brings, and no gate sees ---

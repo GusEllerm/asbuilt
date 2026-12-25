@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import config, gitx, langs, names
+from . import config, gitx, langs
 from .langs import ATTRIBUTE, CLASS, COMPONENT, CONSTANT, FILE, FUNCTION, KEY, LOCAL, METHOD, Symbol
 from .mentions import CAPS, DOTTED, NAME, PATH, Mention, mentions
 
@@ -102,9 +102,9 @@ class SymbolIndex:
         if whole and suffix in pool:  # `package.json` is the root's, not every package's
             return [suffix]
         # `config.json` in a note is not this tool's own, unless the note says so.
-        own = names.in_hidden(suffix)
+        own = config.in_hidden(suffix)
         hits = sorted(f for f in pool if (f == suffix or f.endswith("/" + suffix)) and (within is None or f in within)
-                      and (own or not names.in_hidden(f)))
+                      and (own or not config.in_hidden(f)))
         if len(hits) > 1 and code:  # prefer real code over test or docs copies
             src = [h for h in hits if not is_excluded(h)]
             hits = src or hits
@@ -132,9 +132,9 @@ def left_out(repo: str | Path) -> Callable[[str], str | None]:
 
     def why(path: str) -> str | None:
         if config.ignored(repo, path, cfg):
-            return f"left out by `ignore_paths` in {names.FOLDER}/config.json"
+            return f"left out by `ignore_paths` in {config.FOLDER}/config.json"
         if roots and langs.is_code(path):
-            return None if any(path.startswith(r) for r in roots) else f"outside the `code_roots` in {names.FOLDER}/config.json"
+            return None if any(path.startswith(r) for r in roots) else f"outside the `code_roots` in {config.FOLDER}/config.json"
         if (b := langs.backend_for(path)) and b.should_index(path) and b.is_excluded(path):
             return "tests, `scripts/`, `docs/` and build output are not read as code"
         return None

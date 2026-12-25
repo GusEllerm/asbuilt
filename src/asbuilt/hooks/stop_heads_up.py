@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import sys
 
-from . import UNKNOWN_CONTEXT, deadline, emit, read_input, repo_root, vault_rel_for
+from . import deadline, emit, read_input, repo_root, unknown, vault_rel_for
 
 EVENT = "Stop"
 
@@ -35,7 +35,7 @@ def _main() -> int:
                     "it is now wrong, or `asbuilt ack <note> ... -m \"<why>\"` if it is still right:\n" + body)
         return 0
     except Exception as e:
-        emit(EVENT, UNKNOWN_CONTEXT.format(why=f"{type(e).__name__}: {e}"[:200]))
+        emit(EVENT, unknown(e))
         return 0
 
 

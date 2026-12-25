@@ -28,7 +28,8 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 - **Stages 1 to 3 of 0.6.0, a consolidation of the code, are on `main`** (2026-12-24, D35), by the user's blueprint (D33) and checked by the user's architect. They are not released: `pyproject.toml` still says 0.5.1, though `main` holds more than the release. What each stage holds: [[2026-12-24 Consolidation, Stages 1 to 3]].
 - **Stage 4 is on `main` too** (2026-12-24, D36 to D38), after an audit by the user's architect: one lock per checkout for whoever writes the records, records replaced whole, and `workspace.py` with `Workspace`, `RecordStore` and `SnapshotSession`. The gate looks before it locks. Not released. See [[2026-12-24 Consolidation, Stage 4]].
 - **Stage 5 is on `main` too** (2026-12-24, D39 to D41), after an audit by the user's architect. Six older ways in which a real change could pass are closed with it. The engine is `moves`, `planner`, `checker` and `audit`, in layers that `tests/test_architecture.py` holds in place, and all commands go by one classification of a report. Not released. See [[2026-12-24 Consolidation, Stage 5]].
-- **Stage 6 is on `main` too** (2026-12-24, D42 to D44), after a review by the user's architect, who passed the blueprint's Gate C with it: `vault.py`, a vault that names its own home note, decision log and folders under `memory` in config.json, and `brief` on top of `audit_vault`. Without those settings nothing changes but a few lines that were wrong or missing. Not released. Stage 7, which drops what livedocs and 0.1 wrote, isn't started: it waits for the architect's brief. See [[2026-12-24 Consolidation, Stage 6]].
+- **Stage 6 is on `main` too** (2026-12-24, D42 to D44), after a review by the user's architect, who passed the blueprint's Gate C with it: `vault.py`, a vault that names its own home note, decision log and folders under `memory` in config.json, and `brief` on top of `audit_vault`. Without those settings nothing changes but a few lines that were wrong or missing. Not released. See [[2026-12-24 Consolidation, Stage 6]].
+- **Stage 7 is built, and the fixes for the architect's review wait to be checked** (2026-12-24, D45 and D46), in a pull request from `consolidation/stage-7-legacy-cutover`: asbuilt reads only what 0.5 and later wrote, refuses anything older, and says how 0.5.1 brings it up to date. The section in `AGENTS.md` has markers. Stage 8 (guide, README, version 0.6.0) isn't started. See [[2026-12-24 Consolidation, Stage 7]].
 - **Open for the user:** [[Decision Log#Open for the user (2026-12-24)]].
 - **Known stale notes in adopters:** ten in Baesian, which `verify` names. Its CI doesn't run `verify`.
 - **Note for agents:** develop in a worktree or on a branch here; the user's global tool is the PyPI release (D20), so neither reaches other projects' gates. While you work: `uv run pytest -m unit` (seconds), `uv run ruff check src tests eval`, `uv run mypy src`; before you hand over, `uv run pytest -n auto`.
@@ -110,6 +111,7 @@ Quick triage without opening every note: `grep -rh --include='*.md' '^summary:' 
   - [[Obsidian Platform Constraints]]: what Obsidian can and can't do here.
 - **Decisions:** [[Decision Log]]
 - **Sessions** (newest first):
+  - [[2026-12-24 Consolidation, Stage 7]]
   - [[2026-12-24 Consolidation, Stage 6]]
   - [[2026-12-24 Consolidation, Stage 5]]
   - [[2026-12-24 Consolidation, Stage 4]]

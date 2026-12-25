@@ -30,7 +30,6 @@ Repository = "https://github.com/GusEllerm/asbuilt"
 
 [project.scripts]
 asbuilt = "asbuilt.cli:main"
-livedocs = "asbuilt.cli:main_livedocs"  # the name until 0.3; scripts and hooks still call it
 
 [dependency-groups]
 dev = [
@@ -76,54 +75,8 @@ ignore = [
 
 [tool.mypy]
 python_version = "3.12"
-warn_unused_configs = true
-warn_unused_ignores = true
-warn_redundant_casts = true
+strict = true
 
 [[tool.mypy.overrides]]
 module = ["tree_sitter_typescript.*"]  # it has no types
 ignore_missing_imports = true
-
-# What `strict` turns on, for the modules that pass it. A module joins when it is next rewritten; in the end, all of them.
-[[tool.mypy.overrides]]
-module = [
-    "asbuilt",
-    "asbuilt.arrivals",
-    "asbuilt.astdiff",
-    "asbuilt.audit",
-    "asbuilt.brief",
-    "asbuilt.checker",
-    "asbuilt.config",
-    "asbuilt.drift_io",
-    "asbuilt.gitx",
-    "asbuilt.hooks",
-    "asbuilt.hooks.*",
-    "asbuilt.langs",
-    "asbuilt.langs.*",
-    "asbuilt.mentions",
-    "asbuilt.moves",
-    "asbuilt.names",
-    "asbuilt.planner",
-    "asbuilt.render",
-    "asbuilt.scaffold",
-    "asbuilt.signatures",
-    "asbuilt.staged",
-    "asbuilt.stamp",
-    "asbuilt.stamps",
-    "asbuilt.symbols",
-    "asbuilt.vault",
-    "asbuilt.workflows",
-    "asbuilt.workspace",
-    "asbuilt.writer",
-]
-check_untyped_defs = true
-disallow_any_generics = true
-disallow_incomplete_defs = true
-disallow_subclassing_any = true
-disallow_untyped_calls = true
-disallow_untyped_decorators = true
-disallow_untyped_defs = true
-extra_checks = true
-no_implicit_reexport = true
-strict_equality = true
-warn_return_any = true

@@ -68,9 +68,8 @@ def stamped_source(code: CodeView, doc: str, target: str, binding: st.Binding) -
 
 def _say_it_all(binding: st.Binding) -> bool:
     """Whether a text with these hashes is as good as the one they were made from. Not if something has only drift's, which leaves out
-    decorators and lines of a string, nor if one is from before 0.5: that is of a name's first definition, also where it has more."""
-    hashes = [binding.members.get(q, "") for q in binding.qualnames]
-    return bool(hashes) and all(":" in h and astdiff.current_tag(h) == h for h in hashes)
+    decorators and lines of a string."""
+    return bool(binding.qualnames) and all(q in binding.members for q in binding.qualnames)
 
 
 def _in_history(git_repo: Path, doc: str, target: str, binding: st.Binding, *, own_only: bool = False, tips: Sequence[str] = ("HEAD",)) -> Source | None:
@@ -92,7 +91,7 @@ def _is_from(src: str, target: str, binding: st.Binding) -> bool:
     string constant got."""
     path, _, top = target.partition("#")
     return (not top or astdiff.decorator_hash(src, top, path=path) == binding.deco) \
-        and all(astdiff.member_matches(h, src, q, path=path, first=True) for q, h in binding.members.items() if ":" in h)
+        and all(astdiff.member_matches(h, src, q, path=path) for q, h in binding.members.items())
 
 
 def moves(code: CodeView, doc: str, target: str, binding: st.Binding, idx: Callable[[], sy.SymbolIndex]) -> dict[str, str | None]:
@@ -140,14 +139,7 @@ def moves(code: CodeView, doc: str, target: str, binding: st.Binding, idx: Calla
         return [commit for tip in code.tips() for commit in last(tip)]
 
     def has(src: str | None, path: str, members: dict[str, str]) -> bool:
-        for q, h in members.items():
-            if astdiff.covers_first_only(h, src, q, path=path):  # that hash can't tell, so the text it was made from has to
-                was = stamped_source(code, doc, target, binding)[1]
-                if was is None or astdiff.member_hash(was, q, path=old_path) != astdiff.member_hash(src, q, path=path):
-                    return False
-            elif not astdiff.member_matches(h, src, q, path=path):
-                return False
-        return True
+        return all(astdiff.member_matches(h, src, q, path=path) for q, h in members.items())
 
     def has_all(path: str) -> bool:
         """Whether it has the whole of what was stamped, but for comments and formatting."""

@@ -69,9 +69,8 @@ class Writer:
         p = Path(os.path.realpath(path.parent)) / path.name
         return p.relative_to(self.repo).as_posix() if p.is_relative_to(self.repo) else str(p)
 
-    def write(self, path: Path, text: str, *, executable: bool = False, record: bool = False) -> bool:
-        """Write the file if its text (or its executable bit) would change. Returns whether it did. `record`: other commands may be
-        reading it (`replace_file`)."""
+    def write(self, path: Path, text: str, *, executable: bool = False) -> bool:
+        """Write the file if its text (or its executable bit) would change. Returns whether it did."""
         old = self.read(path)
         if old == text:
             if executable and path.exists() and not os.access(path, os.X_OK):  # git skips such a hook
@@ -85,11 +84,7 @@ class Writer:
             self._pending[path] = text
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
-            data = text.encode("utf-8", "surrogateescape")
-            if record:
-                replace_file(path, data)
-            else:
-                path.write_bytes(data)
+            path.write_bytes(text.encode("utf-8", "surrogateescape"))
             if executable:
                 path.chmod(path.stat().st_mode | 0o111)
         rel = self.rel(path)
@@ -104,39 +99,6 @@ class Writer:
         if not os.access(at, os.W_OK) or at != path and not at.is_dir():
             raise OSError(f"can't write {self.rel(path)}: " + ("it is read-only" if at == path else
                                                                f"{self.rel(at)} is not a folder that can be written to"))
-
-    def remove(self, path: Path) -> None:
-        """Delete a file, in git's index too where git tracks it."""
-        self.log.append(f"remove {self.rel(path)}")
-        if self.dry:
-            return
-        gone = subprocess.run(["git", "-C", str(self.repo), "rm", "-qf", "--", str(path)], capture_output=True)
-        if gone.returncode != 0:  # not tracked
-            path.unlink()
-        if path.parent.is_dir() and not any(path.parent.iterdir()):
-            path.parent.rmdir()
-
-    def move(self, src: Path, dst: Path) -> None:
-        """Move a folder's files, in git's index too where git tracks them. A file already at the
-        destination stays, and so does the source's copy of it."""
-        self.log.append(f"move {self.rel(src)}/ to {self.rel(dst)}/")
-        for f in sorted(p for p in src.rglob("*") if p.is_file()):
-            to = dst / f.relative_to(src)
-            if to.exists():
-                continue
-            if self.dry:
-                self._pending[to] = self.read(f) or ""
-                continue
-            to.parent.mkdir(parents=True, exist_ok=True)
-            moved = subprocess.run(["git", "-C", str(self.repo), "mv", str(f), str(to)], capture_output=True)
-            if moved.returncode != 0:  # not tracked
-                f.rename(to)
-        if not self.dry:
-            for d in sorted((p for p in src.rglob("*") if p.is_dir()), reverse=True):
-                if not any(d.iterdir()):
-                    d.rmdir()
-            if src.is_dir() and not any(src.iterdir()):
-                src.rmdir()
 
     def git_config(self, key: str, value: str) -> None:
         if not self.dry:
