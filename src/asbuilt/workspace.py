@@ -8,7 +8,7 @@ where the files are and where git is; a `RecordStore` has the records of that tr
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -118,9 +118,11 @@ class RecordStore:
         return self._stamps
 
     def _notes(self) -> Mapping[str, list[str]]:
-        """The vault's texts, for `stamps.load`. Kept when a record is written: that changes no note."""
+        """The vault's texts, for `stamps.load`, by the names that git has. Kept when a record is written: that changes no note."""
         if self._texts is None:
-            self._texts = st.texts(self.ws.vault)
+            texts = st.texts(self.ws.vault)
+            git = gitx.spelled(self.ws.git_root, self.ws.vault_rel, [n for notes in texts.values() for n in notes])
+            self._texts = {h: [git[n] for n in notes] for h, notes in texts.items()}
         return self._texts
 
     def targets(self, note: str) -> list[str]:
@@ -211,6 +213,22 @@ class RecordStore:
             with self._changing():
                 st.forget(self.ws.vault, note)
 
+    def one_name(self) -> list[str]:
+        """Leave each note only the records under git's spelling of its name, and return the notes that had others. Up to 0.6.0, `ack`
+        made such on a Mac (`gitx.spelled`). To the gate they were a second note, which no ack gets to now that `ack` goes by git's
+        name. If git's name has none, they move there."""
+        with self.writing():
+            if all(n.isascii() for n in {*self.bound_notes(), *self.stamps.notes()}):
+                return []
+            names: Callable[[], set[str]] = lambda: {*self.bound_notes(), *st.load(self.ws.vault, as_written=True).notes()}
+            others = {n: git for n, git in gitx.spelled(self.ws.git_root, self.ws.vault_rel, sorted(names())).items() if n != git}
+            for n, git in others.items():
+                if git in names():
+                    self.forget(n)
+                else:
+                    self.rename(n, git)
+        return sorted(set(others.values()))
+
     def rename(self, old: str, new: str) -> None:
         """Give a renamed note its records under its new name. A rename vouches for nothing: stamped as a new
         note, one whose code had changed came out verified."""
@@ -222,6 +240,7 @@ class RecordStore:
         """Drop superseded stamps, and the stamps and bindings of notes that are gone."""
         vault = self.ws.vault
         with self.writing():
+            self.one_name()
             for note in sorted(n for n in self.bound_notes() if not (vault / n).exists()):
                 for target in self.targets(note):
                     self.unlink(note, target)

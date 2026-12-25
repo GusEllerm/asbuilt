@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from asbuilt import arrivals, audit as au, checker as ck, cli, config, drift_io, githook, gitx, install, moves, staged, stamp as stp, stamps as st, workspace, writer
+from asbuilt.coverage import coverage
 from asbuilt.hooks import pre_commit, read_gate, stop_heads_up
 from asbuilt.workspace import RecordStore, SnapshotSession, Workspace
 from _helpers import STAMPS, V, _ack, _commit, _git, _note, _state, _sub, _verify, clone
@@ -796,6 +798,79 @@ def test_a_note_with_any_name_keeps_its_records_when_it_is_renamed(repo):
     assert cli.main(["ack", ODD, "-m", "fine"]) == 0
     _commit(repo)
     assert _state(repo, ODD).state == ck.FRESH and drift_io.lock(repo).keys() >= {(f"{V}/{ODD}", t) for t in before}
+
+
+ONE, TWO = "R\u00e9sum\u00e9.md", "Re\u0301sume\u0301.md"  # one name, as git has it and as a Mac's shell completes it
+
+
+def _named(r):
+    """The names that this note has in drift.lock, and in the stamps."""
+    of = lambda names: sorted({n for n in names if not n.isascii()})
+    assert (r / "drift.lock").read_text().count("[[bindings]]") == len(drift_io.lock(r))  # none of them is there twice
+    return of(d.removeprefix(f"{V}/") for d, _ in drift_io.lock(r)), of(st.load(r / V, as_written=True).notes())
+
+
+@pytest.fixture
+def two_names(repo):
+    """A note whose records are also there under a second spelling, as `ack` on a Mac left them up to 0.6.0. Returns a function: `first`
+    is whether they are there under git's too."""
+    _note(repo, "Uses `foo()`.", ONE)
+    _commit(repo)
+
+    def make(first=True):
+        st.put(repo / V, replace(st.load(repo / V).latest(ONE), note=TWO))
+        lock = repo / "drift.lock"
+        head, *bindings = lock.read_text().split("[[")
+        lock.write_text("[[".join([head, *(b for b in bindings if first or ONE not in b), *(b.replace(ONE, TWO) for b in bindings if ONE in b)]))
+        if not first:
+            st.forget(repo / V, ONE)
+        _git(repo, "commit", "-qam", "records under two names")
+        assert _named(repo) == ([TWO, ONE] if first else [TWO],) * 2
+        return repo
+    return make
+
+
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("args", [["ack", ONE, "A.md", "-m", "still so"], ["ack", "A.md", "-m", "still so"], ["ack"]])
+def test_records_under_a_second_spelling_are_settled_by_an_ack(two_names, first, args, capsys):
+    """No ack got to them, so the gate blocked every commit to that code, and named the ack that had just been made."""
+    r = two_names(first)
+    _sub(r, "src/pkg/a.py", "return x", "return x + 1")
+    _commit(r, blocked=True)
+    assert f"asbuilt ack A.md {shlex.quote(ONE)} -m" in capsys.readouterr().out  # once, by the name that an ack finds
+    cli.main(args)
+    assert f"dropped the records under another spelling of the name: {ONE}\n" in capsys.readouterr().out
+    assert _named(r) == ([ONE], [ONE]) and not gitx.unstaged_files(r)
+    if ONE not in args:
+        assert _state(r, ONE).state == ck.CHANGED  # nobody has answered for it yet
+        assert cli.main(["ack", ONE, "A.md", "-m", "still so"]) == 0
+    _commit(r)
+    assert _verify() == 0
+
+
+def test_records_under_a_second_spelling_are_settled_by_the_gate_and_by_compact(two_names):
+    r = two_names()
+    assert stp.compact(r, V)[1] == 3 and _named(r) == ([ONE], [ONE])
+    _git(r, "checkout", "--", ".")
+    _sub(r, "src/pkg/a.py", "return x", "return x ")  # nothing to ask or to stamp
+    _commit(r)
+    assert _named(r) == ([ONE], [ONE]) and not gitx.changed_files(r) and _verify() == 0
+
+
+@pytest.mark.parametrize("name", ["Gone.md", ONE])
+def test_a_note_with_an_accent_that_was_moved_past_the_gate_is_still_known(repo, name, capsys):
+    """Its stamp is found by its text, under the name on the disk. On a Mac that was one that nobody asks for any more."""
+    _note(repo, "Uses `foo()`.", name)
+    _commit(repo)
+    moved = f"Sessions/{name.replace(ONE, TWO)}"
+    (repo / V / "Sessions").mkdir(exist_ok=True)
+    (repo / V / name).rename(repo / V / moved)
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    for _ in ("not staged", "staged"):
+        note = stp.find_note(repo, V, moved)
+        assert _state(repo, note).state == ck.CHANGED
+        assert next(n for n in coverage(repo, V) if n.note == note).stamped
+        _git(repo, "add", "-A")
 
 
 @pytest.mark.unit

@@ -210,6 +210,7 @@ def _check(session: SnapshotSession, changed: list[str], waiting: dict[str, list
     from ..checker import ReportDisposition as Is
     from ..moves import CodeView
     repo, snap, vault_rel = session.ws.git_root, session.ws.files_root, session.ws.vault_rel
+    twice = session.records.one_name()
     index, code = au.indexed(session.records), CodeView(session.ws)  # of the staged tree, for every report and stamp here
     settled = _waited(session, changed, code, index)
     # Notes being committed are vouched for at this commit: stamp any staged note whose text differs from
@@ -259,7 +260,7 @@ def _check(session: SnapshotSession, changed: list[str], waiting: dict[str, list
               f"  {ack.command([r.note for r in blocking])}\n"
               "(a different reason for some: name those, then their own -m). Then commit again.")
         return 1
-    if wrote or acked:
+    if twice or wrote or acked:
         session.commit_records()
     if acked:
         print("\n".join("asbuilt: auto-acked, because " + line for line in ck.let_through(acked)))
