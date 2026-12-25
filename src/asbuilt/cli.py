@@ -272,6 +272,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--no-claude", action="store_true", help="skip the Claude Code adapter")
     s.add_argument("--shared", action="store_true", help="write .claude/settings.json (project) instead of settings.local.json")
     s.add_argument("--read-gate", action="store_true", help="also install the read-time gate (Tier 2, opt-in)")
+    b = s.add_mutually_exclusive_group()
+    b.add_argument("--brief-hook", action="store_true", default=None, help="also give each new Claude Code session `asbuilt brief` to start "
+                   "with (opt-in; later runs of init keep it)")
+    b.add_argument("--no-brief-hook", dest="brief_hook", action="store_false", default=None, help="take that hook out again")
     s.add_argument("--gate", choices=["commit", "branch"], help="ask at every commit (the default), or once per branch: "
                    "feature-branch commits only list the notes that wait, and CI's `asbuilt verify` stops the merge")
     s.add_argument("--no-agents-block", action="store_true", help="don't append the instruction block to AGENTS.md/CLAUDE.md")
@@ -287,7 +291,7 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_new_vault)
 
     s = sub.add_parser("hook", help="hook entry points (called by git and by the harness adapters)")
-    s.add_argument("name", choices=["pre-commit", "stop", "read-gate"])
+    s.add_argument("name", choices=["pre-commit", "stop", "read-gate", "session-start"])
     s.set_defaults(fn=cmd_hook)
 
     argv = sys.argv[1:] if argv is None else argv
@@ -403,7 +407,7 @@ def cmd_install(args: argparse.Namespace) -> int:
         install.install_git(repo, w)
         install.install_gitguardian(repo, args.vault, w=w)
         if not args.no_claude:
-            install.install_claude(repo, shared=args.shared, read_gate=args.read_gate, w=w)
+            install.install_claude(repo, shared=args.shared, read_gate=args.read_gate, brief_hook=args.brief_hook, w=w)
         if not args.no_agents_block and install.install_agents_block(repo, args.vault, w=w) is None:
             w.say("skip the agents block: no AGENTS.md or CLAUDE.md here (add one, then run this again)")
 
@@ -446,7 +450,7 @@ def cmd_new_vault(args: argparse.Namespace) -> int:
 
 
 def cmd_hook(args: argparse.Namespace) -> int:
-    mod = {"pre-commit": "pre_commit", "stop": "stop_heads_up", "read-gate": "read_gate"}[args.name]
+    mod = {"pre-commit": "pre_commit", "stop": "stop_heads_up", "read-gate": "read_gate", "session-start": "session_start"}[args.name]
     import importlib
     rc: int = importlib.import_module(f"asbuilt.hooks.{mod}").main()
     return rc

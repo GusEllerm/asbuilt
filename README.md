@@ -83,7 +83,7 @@ right: it says what changed, and no language model runs in the hook.
 
 `asbuilt brief` prints what a fresh agent needs in about 2,000 tokens: the project's status and how old it is, what was
 merged since, the latest decisions, which notes to trust, and what to read next. `asbuilt brief <words or paths>` finds
-the notes about a task.
+the notes about a task. `asbuilt init --brief-hook` gives the brief to every new Claude Code session by itself.
 
 In one trial on each of two projects, an agent that began with the brief used 41% and 29% fewer tokens to get its bearings
 than one told to read the vault, and described the project about as well.

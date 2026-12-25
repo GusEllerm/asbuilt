@@ -3,6 +3,29 @@
 What changed for people who use asbuilt. How to upgrade is in
 [the guide](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#upgrading).
 
+## Unreleased
+
+**`brief <words or paths>` looks in all of a note, and says which section to read**
+
+- It ranked notes by their titles, summaries and headings. Now it reads everything in them, by section, and a word that few sections have
+  counts for more (BM25). On 342 tasks from the history of one project, a right note was among the first three for 88%, up from 54%.
+- Beside each note is the section that says most about the task: `Relay.md (§ When it stops)`.
+- A function or class counts for more the fewer notes are bound to it. It counted the same if thirty notes were. A file or folder that the
+  task names counts for more than any words, also in the middle of a sentence.
+- An everyday word is taken for a function only if it is written as one (`add()`), or if the task names nothing else.
+
+**A brief at the start of every Claude Code session, if you want it**
+
+- `asbuilt init --brief-hook` adds the hook, later runs of `init` keep it, and `--no-brief-hook` takes it out. It runs for new sessions and after
+  `/clear`, not for those that are resumed, forked or compacted.
+- What it gives has at most 9,500 characters, because Claude Code cuts what is over 10,000 down to its first 2,000. It says so if it had to trim.
+- If the check of the notes takes longer than 8 seconds, the brief comes without it.
+
+**`init`**
+
+- A hook of your project's own that runs asbuilt is found in `settings.json` and in `settings.local.json`, whichever of the two `init`
+  is about to write. It added a second one if yours was in the other.
+
 ## 0.6.1
 
 **`signatures`: what an exported namespace exports is listed by itself**

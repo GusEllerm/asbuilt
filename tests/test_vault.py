@@ -206,3 +206,76 @@ def test_a_link_and_a_task_find_a_name_in_the_other_unicode_form():
 
 def test_the_limit_for_a_home_note_is_said_in_one_place():
     assert vt.HOME_MAX_WORDS == MemoryConfig().home_max_words == 2000
+
+
+# --- a task's words, by section
+
+def _ranked(task, **notes):
+    return [(h.note.rel, h.heading, h.line) for h in vt.rank_sections(task, [vt.Note(f"{name}.md", text) for name, text in notes.items()])]
+
+
+@pytest.mark.unit
+def test_a_note_is_found_by_its_best_section():
+    long = "# Relay\n\nIt passes messages on.\n\n## Limits\n\nA card waits for a day.\n\n### Of a card\n\nA card is 4 kB, and a big card is refused.\n"
+    assert _ranked("how big can a card be", Relay=long, Other="# Other\n\nNothing here.\n") == [("Relay.md", "Of a card", 9)]
+    assert _ranked("messages", Relay=long) == [("Relay.md", "Relay", 1)]
+    assert _ranked("limits", Relay=long) == [("Relay.md", "Limits", 5)]  # a section has only what is right below its heading
+    assert _ranked("", Relay=long) == _ranked("how is the", Relay=long) == _ranked("zebra", Relay=long) == []
+    assert _ranked("card") == _ranked("card", Empty="") == []
+
+
+@pytest.mark.unit
+def test_what_stands_above_the_first_heading_has_the_name_the_summary_and_the_tags():
+    note = "---\nsummary: >\n  Where the ledger\n  is kept.\ntags:\n  - billing\n  - monthly\nowner: treasury\n---\nInvoices go out on Fridays.\n\n# Till\n\nCash.\n"
+    for task in ("ledger", "billing", "monthly", "fridays", "counter"):
+        assert _ranked(task, Counter=note) == [("Counter.md", "Till", 12)] if task == "counter" else [("Counter.md", "", 1)], task
+    assert _ranked("treasury", Counter=note) == []  # the rest of the frontmatter says nothing of the subject
+    assert _ranked("billing", Counter="---\ntags: [billing, x]\n---\n# Till\n") == [("Counter.md", "", 1)]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("opens, closes, inside", [
+    ("```sh", "```", "# deploy the site"), ("~~~", "~~~", "# deploy the site"), ("~~~ sh `x`", "~~~~", "```\n# deploy the site"),
+    ("````md", "````", "```\n# deploy the site\n```"), ("```", "```  ", "~~~\n# deploy the site\n``` sh"), ("   ```", "  ```", "# deploy the site")])
+def test_a_comment_in_a_code_block_is_no_heading_and_is_found(opens, closes, inside):
+    note = f"# Site\n\n## Running it\n\n{opens}\n{inside}\n{closes}\n\n## After that\n\nWait.\n"
+    assert _ranked("deploy", Site=note) == [("Site.md", "Running it", 3)]
+    assert _ranked("wait", Site=note) == [("Site.md", "After that", note[:note.index("## After")].count("\n") + 1)]
+
+
+@pytest.mark.unit
+def test_code_in_a_line_and_a_block_that_never_ends():
+    assert _ranked("wait", N="# N\n\n```x``` is code in a line.\n\n## After\n\nWait.\n") == [("N.md", "After", 5)]
+    assert _ranked("wait", N="# N\n\n    ```\n\n## After\n\nWait.\n") == [("N.md", "After", 5)]  # four spaces make it code already
+    assert _ranked("wait", N="# N\n\n```\n\n## After\n\nWait.\n") == [("N.md", "N", 1)]
+
+
+@pytest.mark.unit
+def test_the_words_of_a_text_as_they_are_counted():
+    assert vt._terms("The caches: cached, or caching. `cache_key`, class 2, of A") == ["cache", "cach", "cach", "cache", "key", "class"]
+    assert vt._terms("Cafe\u0301s naïve ÉTÉ") == ["café", "naïve", "été"]
+    assert vt._terms("ring bed this gas") == ["ring", "bed", "gas"]  # too short to be an ending
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("task", ["café", "cafe\u0301", "CAFÉ", "cafés"])
+def test_an_accent_is_the_same_in_either_form(task):
+    assert _ranked(task, A="# A\n\nThe cafe\u0301 opens.\n", B="# B\n\nThe café opens.\n") == [("A.md", "A", 1), ("B.md", "B", 1)]
+    assert _ranked("cafe", A="# A\n\nThe café opens.\n") == []
+
+
+@pytest.mark.unit
+def test_a_rare_word_says_more_and_a_long_section_less():
+    notes = {f"N{i}": f"# N{i}\n\nThe card is kept.\n" for i in range(5)}
+    assert _ranked("card relay", **notes, Z="# Z\n\nA relay is there.\n")[0][0] == "Z.md"
+    filler = " ".join(f"word{i}" for i in range(300))
+    assert [n for n, *_ in _ranked("relay", A=f"# A\n\nA relay. {filler}\n", B="# B\n\nA relay.\n")] == ["B.md", "A.md"]
+    assert [n for n, *_ in _ranked("relay", B="# B\n\nA relay.\n", A="# A\n\nA relay.\n")] == ["A.md", "B.md"]  # equal, so by name
+
+
+@pytest.mark.unit
+def test_a_long_question_is_answered_by_the_words_that_only_one_note_has():
+    notes = {"Relay": "# Relay\n\n## Retries\n\nA message that fails is sent again after a minute, three times.\n",
+             "Cards": "# Cards\n\nA card is a message with a colour.\n", "Home": "# Home\n\nThe service sends messages and cards.\n"}
+    question = "When the service cannot deliver a message to somebody, how many times is it sent again, and how long after it fails does that happen?"
+    assert _ranked(question, **notes)[0] == ("Relay.md", "Retries", 3) == _ranked("retries", **notes)[0]

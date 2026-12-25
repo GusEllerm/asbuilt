@@ -201,7 +201,13 @@ asked about as usual.
 - what to read next, with each note's size.
 
 `asbuilt brief session expiry` or `asbuilt brief src/shop/sessions.py` lists the notes about a task instead of the reading
-order.
+order, each with the section that says most about it:
+
+- **by words,** anywhere in a note. A word counts for more the fewer sections have it.
+- **by code,** if a note is bound to what you name. A file or a folder counts for more than any words do. A function or a class
+  counts for more the fewer notes are bound to it. If its name is an everyday word, write it as code: `add()`.
+
+[Dated records](#dated-records) come after all other notes.
 
 It needs no setup if your notes have the usual names, and leaves out what it can't find:
 
@@ -219,6 +225,19 @@ clone hasn't the history for that, and `brief` says so too.
 It also names the notes that nothing vouches for: those that were stamped as [dated records](#dated-records) and no longer are,
 which `asbuilt ack` settles, and those the check can't say anything about. If the records are missing, damaged or in a merge
 conflict, it says that nothing was checked and prints the rest.
+
+### At the start of every session
+
+`asbuilt init --brief-hook` gives the brief to each new Claude Code session before its first task, and again after `/clear`. A session that is
+resumed, forked or compacted has its context, or a summary of it, and gets nothing. The hook is off until you ask for it. Later runs of `init`
+keep it, and `asbuilt init --no-brief-hook` takes it out. `--shared` puts it in the project's settings, for everybody. If your project
+has a hook of its own that runs `asbuilt brief` there, `init` leaves it at that.
+
+Claude Code takes at most 10,000 characters from a hook, so this brief has at most 9,500. If yours is longer, it is trimmed in this order:
+what to read next, the newest decisions, the commits, the last session, the status. How this checkout stands and which notes to
+trust go last. The brief then ends with a line that says so, and `asbuilt brief` prints all of it.
+
+If the check of the notes takes longer than 8 seconds, the brief comes without it, and says to run `asbuilt verify`.
 
 ## CI
 
@@ -317,7 +336,7 @@ Inside the repo none of them needs `--repo` or `--vault`.
 | Command | Does |
 |---|---|
 | `asbuilt new-vault <path>` | [makes a vault](#a-new-vault) and sets everything up |
-| `asbuilt init [--vault <path>]` | sets up the gate for [notes you have](#notes-you-already-have); again in a new clone or after an upgrade. `--shared` puts the Claude Code hook in the project's settings, `--read-gate` also reports on each note an agent reads |
+| `asbuilt init [--vault <path>]` | sets up the gate for [notes you have](#notes-you-already-have); again in a new clone or after an upgrade. `--shared` puts the Claude Code hook in the project's settings, `--read-gate` also reports on each note an agent reads, `--brief-hook` [briefs every new session](#at-the-start-of-every-session) |
 | `asbuilt brief [<words or paths>]` | [briefs an agent](#briefing-an-agent) |
 | `asbuilt affected` | the notes your uncommitted changes touch; `--cached` for the staged ones |
 | `asbuilt check <note>` | one note: `fresh`, `changed`, `broken` (what it names is gone), `unknown` (nothing to compare) or `snapshot` |

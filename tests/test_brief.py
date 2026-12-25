@@ -1,5 +1,6 @@
 """Step 4: the briefing (P47), the scaffold (P48) and claims that expire (P49)."""
 
+import contextlib
 import json
 import os
 import signal
@@ -14,6 +15,7 @@ import pytest
 
 from asbuilt import audit as au, brief as br, checker as ck, cli, config, drift_io, gitx, hooks, scaffold, stamp as stp, stamps as st, vault as vt
 from asbuilt.checker import ReportDisposition as Is
+from asbuilt.hooks import session_start
 from asbuilt.writer import SetupError
 from _helpers import STAMPS, V, _ack, _commit, _git, _state, _sub, _verify, clone, template
 
@@ -29,6 +31,11 @@ def _part(out, title):
     out = "\n" + out
     assert f"\n## {title}" in out, out
     return f"## {title}" + out.split(f"\n## {title}", 1)[1].split("\n## ", 1)[0]
+
+
+def _said(b):
+    """What a brief has so far, one part after the other."""
+    return "\n".join(l for p in b.parts for l in (f"## {p.heading}", *p.lines, ""))
 
 
 HOME = """---
@@ -171,7 +178,7 @@ def test_what_is_no_log_on_another_branch_is_not_shown_as_its_log(shop):
     assert "2 commits, last today; its session log: `git show 'side:docs/vault/Sessions/2026-12-02 Payments.md'`" in br.brief(shop, V)
 
 
-@pytest.mark.parametrize("about, first", [(["src/pkg/a.py"], "vault/A.md"), (["how", "carts", "work"], "Design/Carts.md"), (["bar()"], "vault/B.md")])
+@pytest.mark.parametrize("about, first", [(["src/pkg/a.py"], "vault/A.md"), (["how", "a", "cart", "is", "kept"], "Design/Carts.md"), (["bar()"], "vault/B.md")])
 def test_a_brief_for_a_task(shop, about, first):
     read = _part(br.brief(shop, V, about), "Read for")
     assert first in read.split("\n")[1]
@@ -358,7 +365,7 @@ def _decisions(r, text):
     _write(r, "Decision Log.md", "# Decision Log\n\n" + text)
     b = br.Brief(r, V)
     b.decisions()
-    return _part("\n".join(b.out), "Newest decisions").strip().split("\n")[1:]
+    return _part(_said(b), "Newest decisions").strip().split("\n")[1:]
 
 
 @pytest.mark.unit
@@ -493,9 +500,9 @@ def test_every_note_is_counted_once(repo):
 
 
 def _trust(b, audit):
-    b.out = []
+    b.parts = []
     b.trust(audit)
-    return "\n".join(b.out).strip().split("\n")[1:]
+    return _said(b).strip().split("\n")[1:]
 
 
 @pytest.mark.unit
@@ -543,9 +550,9 @@ def test_a_note_is_the_one_in_the_records_in_either_unicode_form(tmp_path, disk,
     b.trust(au.VaultAudit([ck.Report(note, ck.CHANGED, stamp=by_hand)], {note: Is.ACTIONABLE}))
     b.bind({(f"{V}/{note}", "src/a.py#foo"): "sig", (f"{V}/Gone.md", "src/a.py"): "sig", ("docs/other/X.md", "src/a.py"): "sig"})
     assert b.bindings == [(f"{disk}.md", "src/a.py#foo"), ("Gone.md", "src/a.py")]
-    b.out = []
+    b.parts = []
     b.reading()
-    assert b.out[1] == f"- `{V}/{disk}.md` (~1 tokens) **CHANGED**"
+    assert b.parts[0].lines[0] == f"- `{V}/{disk}.md` (~1 tokens) **CHANGED**"
 
 
 def test_a_note_with_an_accent_in_its_name(repo, capsys):
@@ -809,7 +816,262 @@ def test_a_task_finds_its_note(tmp_path, about, found):
     b = br.Brief(tmp_path, V, about)
     b.bind(drift_io.lock(tmp_path))
     b.reading()
-    assert [l.split("`")[1] for l in b.out if l.startswith("- `")] == [f"{V}/{n}" for n in found]
+    assert [l.split("`")[1] for l in b.parts[0].lines if l.startswith("- `")] == [f"{V}/{n}" for n in found]
+
+
+def _ranked(root, about, bound, limit=6, **notes):
+    """(note, section) for each that a task finds, in a vault with these notes and bindings."""
+    for name, text in notes.items():
+        _write(root, f"{name}.md", text)
+    b = br.Brief(root, V, about)
+    b.bind({(f"{V}/{note}.md", code): "sig" for note, code in bound})
+    assert b.matching(limit) == [h.note for h in b.matched(limit)]
+    return [(h.note.rel.removesuffix(".md"), h.heading) for h in b.matched(limit)]
+
+
+@pytest.mark.unit
+def test_a_symbol_that_few_notes_are_bound_to_says_more_than_one_of_many(tmp_path):
+    notes = {f"Hub{i}": f"# Hub{i}\n\nOne of many.\n" for i in range(8)} | {"Rare": "# Rare\n\nAlone.\n", "Words": "# Words\n\nIt is about the load, and about much else that is here.\n"}
+    bound = [(f"Hub{i}", "src/a.py#Store") for i in range(8)] + [("Rare", "src/b.py#put_back")]
+    assert _ranked(tmp_path, ["put_back() and Store"], bound, **notes)[0] == ("Rare", "")
+    assert _ranked(tmp_path, ["the load of Store"], bound)[0] == ("Words", "Words")  # eight of ten have that symbol: it says little
+    assert _ranked(tmp_path, ["the load of put_back()"], bound)[0] == ("Rare", "")
+    assert len(_ranked(tmp_path, ["Store"], bound, limit=20)) == 8
+    twice = [("Rare", "src/b.py#put_back"), ("Rare", "src/c.py#put_back"), ("Words", "src/b.py#put_back")]  # one name, counted once
+    assert _ranked(tmp_path, ["put_back() load"], twice)[0] == ("Words", "Words")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("about, first", [
+    (["src/shop/till.py"], ["Till", "Sale"]), (["./src/shop/till.py"], ["Till", "Sale"]), (["`src/shop/till.py`,"], ["Till", "Sale"]),
+    (["src/shop/till.py#pay"], ["Sale"]), (["src/shop/"], ["Till", "Sale", "Cart"]), (["src/shop"], ["Till", "Sale", "Cart"]),
+    (["why does src/shop/till.py round the price of a cart"], ["Till", "Sale"]), (["src/shop/till.py", "src/shop/cart.py"], ["Till", "Cart", "Sale"]),
+    (["src"], ["Till", "Sale", "Cart", "Price"]), (["the src of it"], []), (["src/shop/gone.py"], []), (["src/shop/till.py#gone"], ["Till"])])
+def test_a_path_that_the_task_names_comes_before_any_words(tmp_path, about, first):
+    notes = {"Price": "# Price\n\nThe price of a cart, the price, the round price.\n", "Till": "# Till\n\nHere.\n", "Sale": "# Sale\n\nThere.\n", "Cart": "# Cart\n\nIt has wheels.\n"}
+    bound = [("Till", "src/shop/till.py"), ("Sale", "src/shop/till.py#pay"), ("Cart", "src/shop/cart.py"), ("Till", "src/shop/cart.py#add"), ("Price", "src/other.py")]
+    by_path = [n for n, _ in _ranked(tmp_path, about, bound, **notes)]
+    if about == ["src"]:
+        assert set(by_path) == set(first)
+    elif first:
+        assert sorted(by_path[:len(first)]) == sorted(first) and (len(first) == 4 or by_path[0] in first)
+    else:
+        assert by_path == []
+
+
+@pytest.mark.unit
+def test_two_files_of_a_task_count_for_more_than_one(tmp_path):
+    notes = {"One": "# One\n\nBilling, billing, billing.\n", "Two": "# Two\n\nQuiet.\n"}
+    bound = [("One", "src/a.py"), ("Two", "src/a.py"), ("Two", "src/b.py")]
+    assert [n for n, _ in _ranked(tmp_path, ["billing in src/a.py and src/b.py"], bound, **notes)] == ["Two", "One"]
+    assert [n for n, _ in _ranked(tmp_path, ["billing in src/a.py"], bound)] == ["One", "Two"]
+
+
+@pytest.mark.unit
+def test_an_everyday_word_is_a_symbol_only_where_it_is_written_as_one(tmp_path):
+    notes = {"Git": "# Git\n\nHow to add a file.\n", "Cart": "# Cart\n\nWheels.\n"}
+    bound = [("Cart", "src/cart.py#add")]
+    assert [n for n, _ in _ranked(tmp_path, ["how do I add a file"], bound, **notes)] == ["Git"]
+    for said in ("how does add() work", "how does `add` work", "add"):
+        assert "Cart" in [n for n, _ in _ranked(tmp_path, [said], bound)], said
+
+
+@pytest.mark.unit
+def test_a_dated_record_comes_after_what_is_kept_up(tmp_path):
+    notes = {"Live": "# Live\n\nA relay.\n", "Then": "---\nasbuilt: snapshot\n---\n# Relay\n\nThe relay, the relay.\n"}
+    assert _ranked(tmp_path, ["relay"], [], **notes) == [("Live", "Live"), ("Then", "Relay")]
+    assert _ranked(tmp_path, ["relay"], [], limit=1) == [("Live", "Live")]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("text, task, shown", [
+    ("# Relay\n\nIt relays.\n\n## When it stops\n\nAfter a day.\n", "day", " (§ When it stops)"),
+    ("# Relay\n\nIt relays.\n", "relay", ""), ("It relays.\n", "relay", ""), ("# Something else\n\nIt relays.\n", "relays", ""),
+    ("# Relay\n\n## relay\n\nAfter a day.\n", "day", ""), ("Hello.\n\n## First\n\nAfter a day.\n", "day", " (§ First)"),
+    ("# R\n\n## `put()` and `get()`\n\nA day.\n", "day", " (§ `put()` and `get()`)"), ("# R\n\n## The ` key\n\nA day.\n", "day", " (§ The  key)"),
+    ("# R\n\n## `" + "long " * 30 + "`\n\nA day.\n", "day", " (§ long long")])
+def test_the_line_of_a_note_says_which_section(tmp_path, text, task, shown):
+    _write(tmp_path, "Relay.md", text)
+    b = br.Brief(tmp_path, V, [task])
+    b.reading()
+    [line] = b.parts[0].lines
+    assert line.startswith(f"- `{V}/Relay.md`{shown}") and ("§" in line) == bool(shown) and line.count("`") % 2 == 0 and len(line) < 220
+
+
+@pytest.mark.unit
+def test_nothing_about_the_task(tmp_path):
+    _write(tmp_path, "Relay.md", "# Relay\n")
+    b = br.Brief(tmp_path, V, ["zebra"])
+    b.reading()
+    assert b.parts == [br.Part("task", "Read for: zebra", ["- No note's title, summary, headings or bindings match."])]
+
+
+# --- the room and the time that a hook has
+
+def _parts(**lines):
+    return [br.Part("top", "", ["# Shop: brief", "", "What it is."]),
+            *(br.Part(key, key.capitalize(), [f"- {key} {i} {'x' * 40}" for i in range(lines.get(key, 5))])
+              for key in ("checkout", "status", "since", "session", "decisions", "trust", "read") if lines.get(key, 5))]
+
+
+def _kept(text):
+    """How many lines each part of a brief still has."""
+    out = {}
+    for l in text.split("\n"):
+        if l.startswith("- "):
+            key = l.split()[1]
+            out[key] = out.get(key, 0) + 1
+    return out
+
+
+@pytest.mark.unit
+def test_a_brief_gives_way_in_order_where_there_is_little_room():
+    parts, end = _parts(), "Look things up."
+    whole = br._text(parts, end)
+    assert br._fitted(parts, end, len(whole)) == whole and br.TRIMMED not in whole
+    full = dict.fromkeys(("checkout", "status", "since", "session", "decisions", "trust", "read"), 5)
+    seen = []
+    for room in range(len(whole) - 1, 0, -1):
+        out = br._fitted(parts, end, room)
+        assert len(out) <= room and (out.endswith(br.TRIMMED) or room < len(br.TRIMMED))
+        if (kept := _kept(out)) not in seen:
+            seen.append(kept)
+    order = [("read", 4), ("read", 3), ("decisions", 4), ("decisions", 3), ("decisions", 2), ("since", 4), ("since", 3), ("since", 2), ("since", 1),
+             ("session", 4), ("session", 3), ("session", 2), ("session", 1), ("status", 4), ("status", 3),
+             ("read", 0), ("decisions", 0), ("since", 0), ("session", 0), ("status", 0)]
+    want = []
+    for key, left in order:
+        full = {k: v for k, v in (full | {key: left}).items() if v}
+        want.append(full)
+    # One line at a time, and two where the last line of a trimmed brief needs the room of the first.
+    steps = [k for k in seen if k in want]
+    assert steps == [w for w in want if w in seen] and len(steps) >= len(want) - 2 and seen[:len(steps)] == steps
+    assert seen[len(steps)] == {"checkout": 5, "trust": 4} and seen[-1] == {}  # then it ends where the room does
+    assert parts == _parts()  # and what was handed over is as it was
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("line", ["x" * 30_000, "\U0001f600" * 30_000, "é" * 30_000, "x\n" * 9_000, "\U0001f600x" * 9_000], ids=["one line", "emoji", "accents", "lines", "mixed"])
+@pytest.mark.parametrize("key", ["top", "checkout", "status", "read", "trust"])
+def test_no_vault_makes_a_brief_longer_than_the_room(line, key):
+    parts = [p._replace(lines=[*p.lines, line]) if p.key == key else p for p in _parts()]
+    for only in (parts, [br.Part(key, "" if key == "top" else "One", [line])]):
+        for room in (9_500, 200, len(br.TRIMMED) + 1, len(br.TRIMMED), 10, 0):
+            out = br._fitted(only, "Look things up.", room)
+            assert len(out.encode("utf-16-le")) // 2 <= room and len(out) <= room and (out.endswith(br.TRIMMED) or room < len(br.TRIMMED))
+            assert room != 9_500 or 1_000 < len(out) and (only is not parts or [*_kept(out)] == [*_kept(br._text(_parts()))])  # it cost no other line its place
+            out.encode()  # no half of a character
+
+
+def test_a_brief_of_a_large_vault_fits_the_room(shop):
+    status = "".join(f"- Point {i} \U0001f600 of the status, {'which goes on ' * 40}\n" for i in range(60))
+    _write(shop, "Home.md", HOME.replace("## Current status\n", f"## Current status\n\n{status}"))
+    for i in range(30):
+        _write(shop, f"Note {i} {'with a long name ' * 8}.md", f"---\nsummary: {'It says a lot. ' * 40}\n---\n# Note {i}\n\n`foo()` and `bar()`.\n")
+    _commit(shop)
+    _sub(shop, "src/pkg/a.py", "return x", "return x + 1")
+    whole = br.brief(shop, V)
+    out = br.brief(shop, V, max_chars=3_000)
+    assert len(whole) > 6_000 and br.TRIMMED not in whole and len(out) <= 3_000 and out.endswith(br.TRIMMED)
+    assert _part(out, "This checkout") == _part(whole, "This checkout") and "CHANGED" in _part(out, "Which notes to trust")
+
+
+@pytest.fixture
+def hangs(tmp_path, monkeypatch):
+    """A drift that says nothing for 25 seconds; the process that is it, whatever the test does, is ended after the test."""
+    drift, pids = tmp_path / "bin/drift", tmp_path / "pids"
+    drift.parent.mkdir()
+    drift.write_text(f"#!/bin/sh\necho $$ >> '{pids}'\nexec sleep 25\n")  # `exec`: the sleep keeps that id
+    drift.chmod(0o755)
+    monkeypatch.setenv("ASBUILT_DRIFT", str(drift))
+    start = time.monotonic()
+    yield pids
+    for pid in pids.read_text().split() if pids.exists() and time.monotonic() - start < 25 else ():  # later its id may be another's
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(int(pid), signal.SIGTERM)
+
+
+def test_a_check_that_takes_too_long_costs_the_check_and_not_the_brief(shop, hangs):
+    whole = "Which notes to trust"
+    start = time.monotonic()
+    out = br.brief(shop, V, audit_timeout=1.5)
+    assert time.monotonic() - start < 15 and hangs.exists()
+    assert _part(out, whole).strip().split("\n")[1:] == [
+        "- Not checked: drift check timed out (>1.5s); run asbuilt verify. Treat what notes say about code as unverified."]
+    for title in ("This checkout", "Status, from", "Newest session log", "Newest decisions"):
+        assert _part(out, title)
+    assert "vault/A.md" in _part(out, "Read next")  # drift.lock was read before that, so what the notes are bound to is known
+
+
+def test_the_time_for_the_check_runs_from_its_start(shop, hangs, monkeypatch):
+    status = br.Brief.status
+    monkeypatch.setattr(br.Brief, "status", lambda self: (time.sleep(1.5), status(self))[1])
+    waited = []
+    trust = br.Brief.trust
+    monkeypatch.setattr(br.Brief, "trust", lambda self, said: (waited.append(time.monotonic()), trust(self, said))[1])
+    decisions = br.Brief.decisions
+    monkeypatch.setattr(br.Brief, "decisions", lambda self: (decisions(self), waited.append(time.monotonic()))[0])
+    assert "timed out (>1s)" in br.brief(shop, V, audit_timeout=1.0)
+    assert waited[1] - waited[0] < 0.5  # it had passed while git and the notes were read
+
+
+def test_a_check_within_its_time_says_what_it_finds(shop, monkeypatch):
+    assert "3 notes checked" in _part(br.brief(shop, V, audit_timeout=60), "Which notes to trust")
+
+    def late(*_a, **_kw):
+        raise TimeoutError("a timeout of its own")
+    monkeypatch.setattr(au, "audit_vault", late)
+    with pytest.raises(TimeoutError, match="of its own"):  # and it isn't taken for the brief's
+        br.brief(shop, V, audit_timeout=60)
+
+
+# --- the hook for a new session
+
+def _session(folder, monkeypatch, capsys, **given):
+    monkeypatch.setattr(session_start, "read_input", lambda: {"cwd": str(folder), **given})
+    assert session_start.main() == 0
+    out = capsys.readouterr()
+    assert out.err == ""
+    if not out.out:
+        return None
+    said = json.loads(out.out)["hookSpecificOutput"]
+    assert said["hookEventName"] == "SessionStart" and out.out.isascii()
+    return said["additionalContext"]
+
+
+@pytest.mark.parametrize("given", [{"source": "startup"}, {"source": "clear"}, {}])
+def test_a_session_that_starts_with_nothing_gets_the_brief(shop, monkeypatch, capsys, given):
+    told = _session(shop / "src", monkeypatch, capsys, **given)
+    assert told == br.brief(shop, V) and "Which notes to trust" in told
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("source", ["resume", "fork", "compact", "something new"])
+def test_a_session_that_has_its_context_gets_nothing(tmp_path, monkeypatch, capsys, source):
+    assert _session(tmp_path, monkeypatch, capsys, source=source) is None
+
+
+def test_a_session_where_there_is_nothing_to_brief(shop, tmp_path, monkeypatch, capsys):
+    (tmp_path / "plain").mkdir()
+    assert _session(tmp_path / "plain", monkeypatch, capsys, source="startup") is None  # no repository
+    subprocess.run(["git", "init", "-q", str(tmp_path / "other")], check=True)
+    assert _session(tmp_path / "other", monkeypatch, capsys, source="startup") is None  # no vault
+    (shop / ".asbuilt/config.json").write_text("{")
+    assert "freshness check failed to run (ConfigError: " in _session(shop, monkeypatch, capsys, source="startup")
+
+
+def test_a_session_does_not_wait_for_a_drift_that_hangs(shop, hangs, monkeypatch, capsys):
+    monkeypatch.setattr(session_start, "AUDIT_TIMEOUT_S", 1.0)
+    monkeypatch.setattr(session_start, "MAX_CHARS", 1_000)
+    start = time.monotonic()
+    told = _session(shop, monkeypatch, capsys, source="startup")
+    assert time.monotonic() - start < 14 and len(told) <= 1_000 and told.endswith(br.TRIMMED)
+    assert "drift check timed out (>1s); run asbuilt verify" in told and "On `main`" in told
+
+
+@pytest.mark.unit
+def test_the_hook_asks_for_what_fits():
+    assert session_start.MAX_CHARS == 9_500 < 10_000 and session_start.AUDIT_TIMEOUT_S == 8 < hooks.DEADLINE_S
 
 
 def test_what_to_read_next(repo):

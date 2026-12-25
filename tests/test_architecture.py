@@ -26,7 +26,7 @@ LAYERS = [
     ("what a note binds", False, "planner"),
     ("one note", False, "arrivals checker stamp"),  # none of these three needs another
     ("many notes", False, "audit"),
-    ("commands", True, "brief scaffold ack coverage render install githook signatures cli hooks hooks.pre_commit hooks.read_gate hooks.stop_heads_up"),
+    ("commands", True, "brief scaffold ack coverage render install githook signatures cli hooks hooks.pre_commit hooks.read_gate hooks.session_start hooks.stop_heads_up"),
 ]
 RANK = {f"asbuilt.{m}": i for i, (_, _, ms) in enumerate(LAYERS) for m in ms.split()}
 ANYBODYS = {"_replace", "_asdict", "_fields", "_make", "_exit"}  # documented for everybody's use: those of a namedtuple, and `os._exit`
