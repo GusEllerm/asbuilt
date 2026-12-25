@@ -27,7 +27,7 @@ import posixpath
 import re
 import threading
 from collections.abc import Callable, Collection, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from .base import (ATTRIBUTE, BODY, CLASS, COMMENT_ONLY, COMPONENT, CONSTANT, DECORATOR, ENUM, FUNCTION, INTERFACE, KEY, LOCAL, METHOD,
@@ -111,6 +111,15 @@ class Decl:
 
 
 @dataclass
+class Space:
+    """One declaration of a namespace, for `exported_api`; a namespace can have several."""
+    name: str  # `A.B` of `namespace A.B { … }`: B, which A exports
+    node: Node
+    exported: bool
+    ambient: bool  # `declare`d: what is in it is exported without saying so
+
+
+@dataclass
 class Module:
     ok: bool  # parsed without syntax errors
     source: bytes  # what was parsed (for .astro: the frontmatter, line-aligned)
@@ -120,16 +129,20 @@ class Module:
     reexports: list[tuple[str, str, str]] = field(default_factory=list)  # (exported name, specifier, imported name)
     default: str | None = None  # qualname of the default export
     exported: set[str] = field(default_factory=set)  # local names an `export { … }` clause exports
+    spaces: list[Space] = field(default_factory=list)  # with `apart`: the namespaces, and `decls` has nothing of them
+    nameless: list[Node] = field(default_factory=list)  # with `apart`: exports that have no entry in `decls`
 
 
-def module(path: str, source: str | None) -> Module | None:
+def module(path: str, source: str | None, *, apart: bool = False) -> Module | None:
+    """`apart`: with the namespaces by themselves (`Module.spaces`). What notes bind goes by the other form, where a namespace is one
+    symbol and each thing declared in it another."""
     if source is None:
         return None
-    return _module(_grammar(path), path.endswith(ASTRO_EXTS), source)
+    return _module(_grammar(path), path.endswith(ASTRO_EXTS), source, apart)
 
 
 @functools.lru_cache(maxsize=256)
-def _module(grammar: str, astro: bool, source: str) -> Module:
+def _module(grammar: str, astro: bool, source: str, apart: bool) -> Module:
     source = source.removeprefix("\ufeff")  # a byte-order mark is not code
     template = ""
     if astro:
@@ -140,7 +153,7 @@ def _module(grammar: str, astro: bool, source: str) -> Module:
     data = code.encode("utf-8")
     tree = _parser(grammar).parse(data)
     m = Module(ok=not tree.root_node.has_error, source=data, full=source)
-    _Walker(m).program(tree.root_node)
+    _Walker(m, apart).program(tree.root_node)
     if astro:
         root = tree.root_node
         props = m.decls.get("Props")
@@ -232,8 +245,8 @@ def _name(n: Node) -> str | None:
 
 
 class _Walker:
-    def __init__(self, m: Module):
-        self.m = m
+    def __init__(self, m: Module, apart: bool = False):
+        self.m, self.apart = m, apart
 
     def add(self, qualname: str, kind: str, node: Node, *, show: Node | None = None, prefix: Sequence[str] = (),
             decorators: Sequence[Node] = (), sig: Sequence[Node] = (), shell: bool = False) -> Decl:
@@ -264,7 +277,11 @@ class _Walker:
         elif t in _DECLS:
             self.declaration(st, wrapper=None, default=False, decorators=[])
         elif t == "expression_statement":
-            self.commonjs(st)
+            inner = st.named_children[0] if st.named_children else None
+            if self.apart and inner is not None and inner.type == "internal_module":  # one that isn't exported here, which a clause may do
+                self.declaration(inner, wrapper=None, default=False, decorators=[])
+            else:
+                self.commonjs(st)
 
     def export(self, st: Node) -> None:
         decos = [c for c in st.children if c.type == "decorator"]
@@ -272,6 +289,8 @@ class _Walker:
         decl = st.child_by_field_name("declaration")
         if decl is not None:
             self.declaration(decl, wrapper=st, default=is_default, decorators=decos)
+            if self.apart:
+                self.m.nameless += _nameless(decl)
             return
         val = st.child_by_field_name("value")
         if is_default and val is not None:
@@ -328,7 +347,7 @@ class _Walker:
         q: Callable[[str], str] = lambda n: f"{scope}{n}"
         if t == "ambient_declaration":
             for inner in decl.named_children:
-                if inner.type in _DECLS and inner.type not in ("internal_module", "module"):
+                if inner.type in _DECLS and (self.apart or inner.type not in ("internal_module", "module")):
                     self.declaration(inner, wrapper=wrapper, default=default, decorators=decorators, scope=scope)
             return
         name = _name(decl)
@@ -385,6 +404,11 @@ class _Walker:
                     self.add(q(n), CONSTANT, d, show=show, prefix=prefix + (kind_tok,))
                     if v is not None:
                         self.keys(v, q(n), 1, [0])
+        elif t in ("internal_module", "module") and self.apart:
+            nm = decl.child_by_field_name("name")
+            if nm is not None and nm.type != "string":  # `declare module "x"` says what is in another module
+                ambient = decl.parent is not None and decl.parent.type == "ambient_declaration"
+                self.m.spaces.append(Space("".join(_text(nm).split()), decl, wrapper is not None, ambient))
         elif t in ("internal_module", "module"):
             if name and not scope:
                 self.add(name, NAMESPACE, decl, show=show, prefix=prefix)
@@ -478,6 +502,14 @@ class _Walker:
                 if n and _IDENT.match(n):
                     budget[0] += 1
                     self.add(f"{prefix}.{n}", KEY, c, sig=[c] if c.type == "method_definition" else [])
+
+
+def _nameless(decl: Node) -> list[Node]:
+    """What is exported here without an entry of its own: `export import S = Other.S`, and each `{ a, b }` of `export const { a, b } = c`."""
+    if decl.type == "import_alias":
+        return [decl]
+    names = [d.child_by_field_name("name") for d in decl.named_children if d.type == "variable_declarator"]
+    return [n for n in names if n is not None and n.type != "identifier"]
 
 
 def _object_of(n: Node | None) -> Node | None:
@@ -657,7 +689,8 @@ def _signature_hash(path: str, source: str | None, qualname: str) -> str:
 
 # --- the exported API --------------------------------------------------------
 
-_NO_BODY = (INTERFACE, TYPE, ENUM, NAMESPACE)
+_NO_BODY = (INTERFACE, TYPE, ENUM)
+_DECLARATION_FILE = re.compile(r"\.d(\.\w+)?\.[cm]?ts$")
 
 
 def _is_private(d: Decl) -> bool:
@@ -701,6 +734,68 @@ def _api_text(m: Module, d: Decl) -> str:
     if node.type == "variable_declarator":
         text = " ".join(t for t in d.prefix if t in ("const", "let", "var")) + " " + text
     return _collapse(text)
+
+
+def _surface(m: Module, *, ambient: bool = False, every: bool = False) -> dict[str, ApiSignature]:
+    """What a module exports, or a namespace, by the name it has there. `every`: that is all of it, whether it says `export` or not."""
+    # local top-level name → the names it is exported under (`export { helper as util }` exports `util`)
+    public: dict[str, set[str]] = {}
+    for q, d in m.decls.items():
+        if "." not in q and (every or "export" in d.prefix):
+            public.setdefault(q, set()).add(q)
+    for s in m.spaces:
+        if every or s.exported:
+            top = s.name.partition(".")[0]
+            public.setdefault(top, set()).add(top)
+    renamed = set(m.aliases.values())
+    for local in m.exported:
+        if local not in renamed:
+            public.setdefault(local, set()).add(local)
+    for alias, local in m.aliases.items():
+        public.setdefault(local, set()).add(alias)
+    if m.default and m.default not in public:
+        public[m.default] = {m.default}
+    out: dict[str, ApiSignature] = {}
+    for q, d in m.decls.items():
+        top, _, rest = q.partition(".")
+        if top not in public or d.kind in (LOCAL, KEY):
+            continue
+        if rest and m.decls[top].kind in _NO_BODY:
+            continue  # an interface's or enum's members are part of the interface's own signature
+        if rest and (rest.startswith("#") or _is_private(d)):
+            continue
+        sig = ApiSignature(_api_key(replace(d, prefix=tuple(p for p in d.prefix if p != "export")) if every else d), _api_text(m, d))
+        for name in public[top]:
+            out[name + ("." + rest if rest else "")] = sig
+    for s in m.spaces:
+        for name in public.get(s.name.partition(".")[0], ()):
+            for q, sig in _space(m, s, ambient or s.ambient).items():
+                full = f"{name}.{q}" if q else name
+                out[full] = _together(out.get(full), sig)
+    return out
+
+
+def _space(m: Module, s: Space, ambient: bool) -> dict[str, ApiSignature]:
+    """What one declaration of a namespace exports, and under "" the namespace itself: its members have signatures of their own, so all
+    that counts here is what has no entry."""
+    name, _, rest = s.name.partition(".")
+    body = s.node.child_by_field_name("body")
+    inner = Module(ok=True, source=m.source)
+    listed = False  # by an `export { … }`, and then the rest isn't exported
+    if rest:
+        inner.spaces.append(Space(rest, s.node, True, ambient))
+    elif body is not None:
+        _Walker(inner, apart=True).program(body)
+        listed = any(st.type == "export_statement" and st.child_by_field_name("declaration") is None for st in body.named_children)
+    own = ApiSignature("|".join(tokens(inner.nameless)), _collapse(" ".join([f"namespace {name}", *map(_text, inner.nameless)])))
+    return {"": own, **_surface(inner, ambient=ambient, every=ambient and not listed)}
+
+
+def _together(a: ApiSignature | None, b: ApiSignature) -> ApiSignature:
+    """Two declarations under one name: of a namespace, of an interface in two of its blocks, or a class and a namespace."""
+    if a is None or not a.key and b.key:
+        return b
+    return ApiSignature(f"{a.key}|{b.key}", _collapse(f"{a.text} {b.text}")) if b.key else a
 
 
 def _collapse(s: str, limit: int = 300) -> str:
@@ -889,35 +984,8 @@ class TypeScriptBackend(ModuleLinkingBackend, WholeFileBackend, ApiSurfaceBacken
     # the exported API
 
     def exported_api(self, path: str, source: str) -> dict[str, ApiSignature]:
-        m = module(path, source)
-        if m is None or not m.ok:
-            return {}
-        # local top-level name → the names it is exported under (`export { helper as util }` exports `util`)
-        public: dict[str, set[str]] = {}
-        for q, d in m.decls.items():
-            if "." not in q and "export" in d.prefix:
-                public.setdefault(q, set()).add(q)
-        renamed = set(m.aliases.values())
-        for local in m.exported:
-            if local not in renamed:
-                public.setdefault(local, set()).add(local)
-        for alias, local in m.aliases.items():
-            public.setdefault(local, set()).add(alias)
-        if m.default and m.default not in public:
-            public[m.default] = {m.default}
-        out: dict[str, ApiSignature] = {}
-        for q, d in m.decls.items():
-            top, _, rest = q.partition(".")
-            if top not in public or d.kind in (LOCAL, KEY):
-                continue
-            if rest and m.decls[top].kind in _NO_BODY:
-                continue  # an interface's or enum's members are part of the interface's own signature
-            if rest and (rest.startswith("#") or _is_private(d)):
-                continue
-            sig = ApiSignature(_api_key(d), _api_text(m, d))
-            for name in public[top]:
-                out[name + ("." + rest if rest else "")] = sig
-        return out
+        m = module(path, source, apart=True)
+        return _surface(m, ambient=bool(_DECLARATION_FILE.search(path))) if m is not None and m.ok else {}
 
 
 BACKEND = TypeScriptBackend()

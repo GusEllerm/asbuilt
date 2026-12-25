@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from asbuilt import cli, signatures as sg
+from asbuilt import cli, langs, signatures as sg
 
 TS = '''\
 // Store API.
@@ -109,23 +109,125 @@ class Store:
 
 
 @pytest.mark.unit
-def test_ts_enums_and_namespaces():
+def test_ts_enums():
     """Whole: what is in one is part of its own signature, and gets no line of its own."""
     p = "src/api.ts"
     src = """export enum Color { Red = 1, Green }
 export const enum Size { S, M }
 enum Hidden { A }
-export namespace Geo { export const R = 6371; export function area(r: number): number { return r * R } }
-namespace Inner { export const X = 1 }
 """
     edit = lambda a, b: src.replace(a, b)
     api = sg.api(p, src)
-    assert set(api) == {"Color", "Size", "Geo"} and api["Color"].text == "enum Color { Red = 1, Green }"
+    assert set(api) == {"Color", "Size"} and api["Color"].text == "enum Color { Red = 1, Green }"
     assert kinds(p, src, edit("Green }", "Green, Blue }")) == kinds(p, src, edit("Red = 1", "Red = 2")) == {("Color", "signature")}
     assert kinds(p, src, edit("const enum", "enum")) == {("Size", "signature")}
-    assert kinds(p, src, edit("area(r: number)", "area(r: number, unit = 'km')")) == {("Geo", "signature")}
     assert kinds(p, src, edit("Green }", "Green /* leaf */ }")) == set()
-    assert kinds(p, src, edit("{ A }", "{ A, B }")) == kinds(p, src, edit("X = 1", "X = 2")) == set()  # not exported
+    assert kinds(p, src, edit("{ A }", "{ A, B }")) == set()  # not exported
+
+
+GEO = """export namespace Geo {
+  const cache = new Map<number, number>();
+  function square(r: number) { return r * r }
+  export const R: number = 6371;
+  export function area(r: number, unit = "km"): number { return square(r) * Math.PI }
+  export const scale = (f: number): number => f * R;
+  export interface Point { x: number; y: number }
+  export type Id = string;
+  export enum Axis { X, Y }
+  export class Shape { private n = 1; draw(on: Canvas): void { on.fill(this.n) } }
+  export namespace Units { export function km(m: number) { return m / 1000 } namespace Old { export const mile = 1609 } }
+}
+"""
+
+
+@pytest.mark.unit
+def test_what_a_namespace_exports_has_a_signature_of_its_own():
+    """The namespace was one signature with all that is in it, so each change in the body of a function, or to a name that it keeps for
+    itself, was listed as a change of the exported API."""
+    p = "src/geo.ts"
+    api = sg.api(p, GEO)
+    assert set(api) == {"Geo", *(f"Geo.{n}" for n in ("R", "area", "scale", "Point", "Id", "Axis", "Shape", "Shape.draw", "Units", "Units.km"))}
+    assert (api["Geo"].text, api["Geo.area"].text) == ("namespace Geo", 'function area(r: number, unit = "km"): number')
+
+    def after(*edits):
+        now = GEO
+        for a, b in edits:
+            assert now.count(a) == 1, a
+            now = now.replace(a, b)
+        return kinds(p, GEO, now)
+    for a, b in (("square(r) * Math.PI", "Math.PI * square(r)"), ("f * R;", "f * 2;"), ("on.fill(this.n)", "on.clear()"), ("m / 1000", "m * 0.001"),
+                 ("6371", "6378"), ("square(r: number) { return r * r }", "square(r: number, by = r) { return r * by }"),  # it isn't exported
+                 ("  const cache = new Map<number, number>();\n", ""), ("mile = 1609", "mile: number = 1610"), ("export type Id", "/** Its name. */ export type Id")):
+        assert after((a, b)) == set(), a
+    for a, b, name in ((', unit = "km")', ")", "area"), ("): number { return square", "): string { return square", "area"), ("(f: number)", "(f: string)", "scale"),
+                       ("y: number }", "y: number; z: number }", "Point"), ("Id = string", "Id = number", "Id"), ("X, Y }", "X, Y, Z }", "Axis"),
+                       ("R: number", "R: bigint", "R"), ("on: Canvas", "on: Svg", "Shape.draw"), ("class Shape", "class Shape extends Base", "Shape"),
+                       ("km(m: number)", "km(m: number, digits = 2)", "Units.km")):
+        assert after((a, b)) == {(f"Geo.{name}", "signature")}, a
+    assert after(("  export type Id = string;\n", "")) == {("Geo.Id", "removed")} and after(("export enum", "enum")) == {("Geo.Axis", "removed")}
+    assert after(("function square", "export function square")) == {("Geo.square", "added")}
+    assert after(("function km", "function miles")) == {("Geo.Units.km", "removed"), ("Geo.Units.miles", "added")}
+    assert after(("namespace Old", "export namespace Old")) == {("Geo.Units.Old", "added"), ("Geo.Units.Old.mile", "added")}
+    assert after(("export namespace Geo", "namespace Geo")) == {(n, "removed") for n in api}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("src, names", [
+    ("export namespace A.B.C { export function f() {} function g() {} }", "A A.B A.B.C A.B.C.f"),
+    ("export namespace A { export const x = 1 }\nexport namespace A { export const y = 2; const x = 3 }", "A A.x A.y"),
+    ("namespace N { export const x = 1 }\nexport { N as M }", "M M.x"), ("namespace N { export const x = 1 }\nexport default N", "N N.x"),
+    ("namespace N { export const x = 1 }", ""), ("export namespace N { function f() {} function g() {} export { f as h } }", "N N.h"),
+    ("export class C { p(): void {} }\nexport namespace C { export type T = 1; const q = 1 }", "C C.p C.T"),
+    ("export enum E { A }\nexport namespace E { export function parse(s: string) { return s } }", "E E.parse"),
+    ("export function f() {}\nexport namespace f { export const v = 1; const w = 2 }", "f f.v"),
+    ("export module M { export const x = 1 }", "M M.x"), ("export namespace Empty {}", "Empty"),
+    # Where nothing runs, all is exported without the word, unless a list says what is.
+    ("export declare namespace D { function f(): void; namespace I { const z: 1 } }", "D D.f D.I D.I.z"),
+    ("export declare namespace D { function f(): void; const c: 1; export { f } }", "D D.f"),
+    ("declare namespace D { const c: 1 }", ""), ('declare module "x" { export const y: 1 }\ndeclare global { namespace G { const z: 1 } }', ""),
+])
+def test_ts_namespaces_in_every_form(src, names):
+    assert set(sg.api("src/a.ts", src)) == set(names.split())
+
+
+@pytest.mark.unit
+def test_a_namespace_in_a_declaration_file_exports_all_of_it():
+    src = "export namespace D { function f(a: number): void; export const c: number }"
+    for path, names in (("src/a.d.ts", {"D", "D.f", "D.c"}), ("src/a.d.mts", {"D", "D.f", "D.c"}), ("src/a.ts", {"D", "D.c"}), ("src/a.dts.ts", {"D", "D.c"})):
+        assert set(sg.api(path, src)) == names, path
+    assert kinds("src/a.d.ts", src, src.replace("a: number", "a: string")) == {("D.f", "signature")}
+    assert kinds("src/a.d.ts", src, src.replace("function f", "export function f")) == set()  # it was exported
+
+
+@pytest.mark.unit
+def test_what_two_declarations_say_of_one_name_counts_together():
+    p = "src/a.ts"
+    src = ("export namespace A { export interface I { a: 1 } }\nexport namespace A { export interface I { b: 2 } }\n"
+           "export class C { parse(): void {} }\nexport namespace C { export function parse(s: string) { return 1 } }\n")
+    for a, b, name in (("a: 1", "a: 2", "A.I"), ("b: 2", "b: 3", "A.I"), ("parse():", "parse(x: 1):", "C.parse"), ("(s: string)", "(s: number)", "C.parse")):
+        assert kinds(p, src, src.replace(a, b)) == {(name, "signature")}, a
+    assert kinds(p, src, src.replace("return 1", "return 2")) == set()
+    assert kinds(p, src, src + "export namespace A { export const more = 1 }\n") == {("A.more", "added")}  # another block of A is no change of A
+
+
+@pytest.mark.unit
+def test_an_export_that_has_no_entry_counts_for_its_namespace():
+    """Nothing that was listed is left out now, though these have no name of their own to be listed under."""
+    p, src = "src/a.ts", "export namespace A { export import S = Other.S; export const { a, b: c } = make(1), d = 2 }"
+    assert set(sg.api(p, src)) == {"A", "A.d"} and sg.api(p, src)["A"].text == "namespace A import S = Other.S; { a, b: c }"
+    assert kinds(p, src, src.replace("Other.S", "Other.T")) == kinds(p, src, src.replace("b: c", "b")) == {("A", "signature")}
+    assert kinds(p, src, src.replace("make(1)", "make(2)")) == set()
+
+
+@pytest.mark.unit
+def test_what_notes_bind_in_a_namespace_does_not_go_by_what_it_exports():
+    p = "src/geo.ts"
+    b = langs.backend_for(p)
+    named = lambda: [s.qualname for s in b.extract_file(p, GEO).symbols]
+    before = named(), b.member_hash(p, GEO, "Geo"), b.member_hash(p, GEO, "Geo.square")
+    assert {"Geo", "Geo.square", "Geo.area"} <= {*before[0]} and all(before[1:]) and "Geo.Units.km" not in before[0]
+    sg.api(p, GEO)
+    assert (named(), b.member_hash(p, GEO, "Geo"), b.member_hash(p, GEO, "Geo.square")) == before
 
 
 @pytest.mark.unit

@@ -9,12 +9,13 @@ Exported:
           methods (and dunders such as `__init__`) and attributes of exported classes.
   TS/JS   declarations marked `export`, names in an `export { … }` clause, the default export; members of
           exported classes that are not `#private` or `private`, members of exported interfaces via the
-          interface. "Exported anywhere": re-export reachability from an entry point is not computed.
+          interface; what an exported namespace exports, as `Geo.area`. "Exported anywhere": re-export reachability from an entry point is not computed.
 Signature:
   functions/methods  name, parameters with their defaults, return type, type parameters, async/generator
   classes            name, type parameters, heritage (Python: bases and keywords)
   fields/attributes  name, modifiers and type (TS); the whole assignment (Python: a dataclass default is API)
-  interfaces/types/enums/namespaces  everything (they have no body)
+  interfaces/types/enums  everything (they have no body)
+  namespaces         the name: what is in one has signatures of its own
   constants          a declared type annotation only
 Bodies, comments, formatting and decorators never count. A symbol that moves files is `removed` from one
 path and `added` to the other.
