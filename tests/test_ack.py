@@ -41,6 +41,7 @@ def test_one_command_after_a_blocked_commit(repo, capsys):
     _commit(repo, blocked=True)
     assert 'asbuilt ack A.md B.md -m "<why>"' in capsys.readouterr().out
     assert cli.main(["ack", "A.md", "-m", "still adds nothing", "docs/vault/B.md", "-m", "other"]) == 0
+    assert capsys.readouterr().out == "acked and staged: A.md, B.md\n"
     assert (_last(repo, "A.md").reason, _last(repo, "B.md").reason) == ("still adds nothing", "other")
     assert pre_commit.main() == 0  # nothing left to `git add`
     _git(repo, "commit", "-qm", "x")

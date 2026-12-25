@@ -28,6 +28,7 @@ from typing import Any
 
 from . import config, githook, gitx, stamps as st
 from .githook import PRE_COMMIT  # noqa: F401  (part of this module's surface)
+from .workspace import only_in_git
 from .writer import Writer
 
 NOT_FOUND = ("asbuilt: `asbuilt` was not found (not on PATH or in ~/.local/bin), so the freshness check did not run. "
@@ -230,6 +231,8 @@ def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] =
     """Refuses, before anything is written, a project whose records this version can't read."""
     w = w or Writer(repo)
     p = config.file(repo, staged=_only_in_git(repo, repo, "config.json"))
+    if why := only_in_git(repo):
+        raise config.ConfigError(why)
     st.refuse_old(repo / vault_rel, staged=_only_in_git(repo, repo / vault_rel, "stamps.jsonl"))
     for _ in st.load(repo / vault_rel, as_written=True):  # each line of them
         pass

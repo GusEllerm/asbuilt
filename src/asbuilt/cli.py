@@ -172,10 +172,26 @@ def _resolve(args: argparse.Namespace) -> None:
     from . import config
     args.repo = args.repo or _repo_default()
     if not args.vault:
-        args.vault = config.load(args.repo, gate=getattr(args, "gate", None)).vault
+        args.vault = config.load(args.repo, gate=getattr(args, "gate", None)).vault or _vault_in_git(Path(args.repo))
         if not args.vault:
-            raise SystemExit("asbuilt: which folder holds the notes? Nothing here says yet: `asbuilt init --vault <path>` sets it")
+            raise config.ConfigError("which folder holds the notes? Nothing here says yet: `asbuilt init --vault <path>` sets it")
     args.vault = config.vault_path(args.repo, args.vault)
+
+
+def _vault_in_git(repo: Path) -> str | None:
+    """The vault by the settings that git has, for a sparse checkout that leaves them out: whatever reads one takes the rest of them from
+    there too (`Workspace.at`), and `init` refuses. Where the file was only deleted, nothing has the rest, so this says what to do."""
+    from . import config, gitx
+    from .workspace import only_in_git, staged_config
+    if config.file(repo).exists():
+        return None
+    try:
+        vault = staged_config(repo).vault  # raises for what livedocs left in git, too
+    except gitx.GitError:  # this is no repository
+        return None
+    if vault and not gitx.sparse(repo) and (why := only_in_git(repo)):
+        raise config.ConfigError(why)
+    return vault
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -3,7 +3,7 @@
 What changed for people who use asbuilt. How to upgrade is in
 [the guide](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#upgrading).
 
-## 0.6.0 (not released)
+## 0.6.0
 
 **A project from before 0.5 goes through 0.5.1 first**
 
@@ -14,18 +14,24 @@ it up to date once, with nothing uncommitted, and commit what changes:
 uvx 'asbuilt==0.5.1' init && uvx 'asbuilt==0.5.1' compact && uvx 'asbuilt==0.5.1' rebind
 ```
 
-`rebind` names the notes that it leaves as they are, because their code changed or they were edited past the gate. Edit those that are
-wrong, and for the others run `uvx 'asbuilt==0.5.1' ack <note> -m "<why>"`. Put a code file that can't be parsed right first: 0.5.1 can't
-bring the notes that name it up to date. In a sparse checkout, run `git sparse-checkout disable` before.
+`rebind` names the notes that it leaves as they are, because their code changed or they were edited past the gate. Correct those that are
+wrong, `git add` them, and run `uvx 'asbuilt==0.5.1' ack <note> -m "<why>"` for each, also for one that you corrected: an edit alone doesn't
+replace its old hashes. Put a code file that can't be parsed right first: 0.5.1 can't bring the notes that name it up to date. In a sparse
+checkout, run `git sparse-checkout disable` before.
 
-You can't miss it by accident. Where this version finds something older, `verify`, the gate, `init` and every command that reads the
-records stop, name it, and say which command helps. That goes for:
+At the end, run `asbuilt init` with this version installed. It also records where it is, in place of the copy of 0.5.1 that `uvx` made.
+[The guide](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#from-before-05-or-from-livedocs) goes through it step by step.
+
+Where this version finds something older, `verify`, the gate, `init` and every other command that reads the records stop, name it, and say
+which command helps. For old stamps, `brief` says so and prints the rest. A git hook that livedocs wrote never gets that far: it says
+`livedocs: not found`, or goes on with an old copy that it still finds. What this version refuses:
 
 - `.livedocs/config.json`, and stamps in the vault's `.livedocs/`, also when a branch from before the move brings them back in a merge. An
   old folder with only a cache in it is no reason to stop.
 - Stamps in a format, or with hashes, from before 0.5, whichever note they are about.
 - `"file_anchors"` in `config.json`. Write `"path_anchors": "file"` in its place, or delete it if it is `false`.
-- `LIVEDOCS_VAULT` in the environment, if it names another vault than the settings do.
+- `LIVEDOCS_VAULT` in the environment, if it names another vault than the settings do. That stops the gate and the hooks for Claude Code,
+  and nothing else: no other command ever read it.
 
 Gone without such a word: the command `livedocs`, the hook `livedocs-gate` for the pre-commit framework (it is `asbuilt-gate`),
 `LIVEDOCS_DRIFT` and `git config livedocs.drift`. A git hook of your own that still runs `livedocs` doesn't count as the gate any more,
@@ -36,31 +42,40 @@ and `init` says so. What stays for good: `livedocs: snapshot` in a note, and `.l
 - What `init` writes there now stands between `<!-- >>> asbuilt >>> -->` and `<!-- <<< asbuilt <<< -->`. A later `init` replaces what is
   between the two lines, and nothing else. **Write your own rules above or below them.**
 - A section from 0.5 that nobody changed gets the lines from `init`, and what follows it stays as it is. One that was edited, or is older,
-  is left alone, and `init` says what is new.
+  is left alone, and `init` says so if something important is missing from it.
 - What `new-vault` says about the layout of a vault stands below the lines, so that `init` doesn't take it away.
 
 **Damaged records**
 
 - A stamp that was cut off or damaged, and a note that isn't UTF-8, are named, with what to do. `verify` ends with 2, a commit is
-  blocked, and `brief` says that nothing was checked and prints the rest. `verify` and `brief` ended in a traceback, and `verify` with 1,
-  which says that a note needs somebody.
+  blocked, and `brief` says that nothing was checked, prints the rest and ends with 0. `verify` and `brief` ended in a traceback, and
+  `verify` with 1, which says that a note needs somebody.
+- A damaged stamp stops the commands that read the stamps whichever note it is about. `check` of another note went on without a word.
 - The same goes for a `drift.lock` that has a number, say, where a path belongs. `ack` ended in a traceback if either file had a byte in it
   that isn't UTF-8. It names the damage now, and still settles a merge conflict in that file.
 
 **Settings and files**
 
-- A `tsconfig.json` that holds a list, or that is nested too deeply to read, no longer stops every command with a traceback.
+- A `tsconfig.json` that holds a list, or that is nested too deeply to read, no longer blocks every commit, or ends `ack`, `stamp`,
+  `coverage` and `rebind` in a traceback.
 - A setting in `.asbuilt/config.json` with a value it can't have stops every command, and the message names it. Until now some
-  were misread without a word: `"ignore_paths": "*.md"`, a string where a list belongs, was read letter by letter, and its
+  were misread: `"ignore_paths": "*.md"`, a string where a list belongs, was read letter by letter, and its
   `*` left out every file, so nothing was checked. An empty name, `"vault": ""`, was taken for no vault at all, and commits passed
-  unchecked. If the message comes up after the upgrade, check what the setting was meant to do: it may have done something else. A key that is `null` counts as left out. `init` puts a wrong `vault` or `gate` right if
-  you give it `--vault` or `--gate`, and refuses to run while another setting is wrong.
+  unchecked. If the message comes up after the upgrade, check what the setting was meant to do: it may have done something else.
+  A key that is `null` counts as left out. `init` puts a wrong `vault` or `gate` right if you give it `--vault` or `--gate`, and
+  refuses to run while another setting is wrong.
 - A `config.json` that isn't UTF-8, is nested too deeply, or holds a number of thousands of digits stops every command with a
   message. `verify` ended in a traceback, and with 1, which says that a note needs somebody.
 - A config file with a line of many thousand opening brackets is read at once. It took seconds.
 - `signatures` reads Python files that begin with a byte-order mark. It saw no names in them, so their changes were not listed.
-- In a sparse checkout that leaves out `.asbuilt/`, the hooks for Claude Code find the settings in git. They took it for a project
-  without a vault, and said nothing about any note.
+- In a sparse checkout that leaves out `.asbuilt/`, the hooks for Claude Code and the commands go by the settings that git has. The hooks
+  took it for a project without a vault, and said nothing about any note. The commands asked which folder holds the notes.
+- Without any settings, `verify` and the other commands end with 2, for "could not check". They ended with 1, which says that a note needs
+  somebody.
+- `init` and `new-vault` don't write new settings where `config.json` is only missing from the checkout and git still has it. They say how to
+  bring it back, and so do the other commands if it was deleted.
+- `init` replaces a recorded `asbuilt.launcher` that is a copy made by `uvx`. It kept it for as long as uv did, so Obsidian's commits went on
+  with that version whatever was installed later.
 - `coverage` also says of a mention that it waits for a `.toml` file which isn't `git add`ed yet, as it did for `.json` and code.
 - Names in a file with a line break in its path are found.
 
@@ -95,8 +110,8 @@ uses others can say so in `.asbuilt/config.json`, with paths in the vault. Each 
   checks them until `asbuilt ack` does, and those that the check can't say anything about.
 - A note that was bound as found, and that nobody ever read against its code, isn't listed as checked because a comment in that code
   has changed.
-- A decision log or a template in a folder of session logs, and what is in `.trash/`, isn't shown as a session log. With another branch it
-  could be.
+- A decision log or a template in a folder of session logs, and what is in `.trash/`, isn't shown as a session log. The decision log
+  could be, and with another branch the other two as well.
 - With a merge conflict in the stamps it says that nothing was checked, and prints everything else, as with one in `drift.lock`. It
   printed only the error.
 - When something goes wrong in it, it ends at once. It could wait three minutes for drift first.
@@ -114,9 +129,9 @@ uses others can say so in `.asbuilt/config.json`, with paths in the vault. Each 
 - A command that finds the records busy for a minute says so and ends with 2. `compact` ended in a traceback.
 - `drift.lock` and the stamps are replaced whole. The gate and `ack` wrote over them, so an interruption could leave half a file.
   And where drift itself fails or is killed halfway, `drift.lock` is put back as it was.
-- If git can't stage the records, `ack` and `stamp --all` say so and what to do. If they came from a copy of what is staged, the ones
-  that were there stay, on disk and in git's index: with `*.lock` in `.gitignore`, a commit that was blocked could still drop bindings
-  from `drift.lock`, and with `*.jsonl` in it `drift.lock` was staged without the stamps.
+- If git can't stage the records, `ack` and `stamp --all` say so and what to do, and `ack` no longer says "acked and staged" first. If the
+  records came from a copy of what is staged, the ones that were there stay, on disk and in git's index: with `*.lock` in `.gitignore`, a
+  commit that was blocked could still drop bindings from `drift.lock`, and with `*.jsonl` in it `drift.lock` was staged without the stamps.
 - A rename that can't be written to the stamps isn't written to `drift.lock` either.
 - Commands that write the records need to write in git's own folder now, also `stamp`, `compact` and `rebind`. Where a sandbox doesn't
   allow that, they say that the records can't be locked.
@@ -125,7 +140,7 @@ uses others can say so in `.asbuilt/config.json`, with paths in the vault. Each 
 
 - That holds for the settings too now: a change to `.asbuilt/config.json` that isn't staged no longer decides what a commit is asked
   about. With `ignore_paths` widened, or another `vault`, or the file deleted, and none of it staged, commits passed that should have asked.
-- `check` and the gate asked what an edited note binds by the settings of the checkout, where the stamp then went by the staged ones.
+- The gate also asked what an edited note binds by the settings of the checkout, where the stamp then went by the staged ones.
 
 **Records**
 
@@ -147,7 +162,8 @@ uses others can say so in `.asbuilt/config.json`, with paths in the vault. Each 
   `unknown` first. It still ends with 2.
 - `ack` without a note names the files that it can't parse, with their notes, as `verify` does. It said that every note was reconciled
   with the code. Both name all such files; they named one for each note.
-- A deleted file doesn't count as moved because one constant that the note names is in another file now. The gate acked that by itself.
+- A deleted file that a note is about as a whole doesn't count as moved because one constant that the note names is in another file now.
+  The gate acked that by itself.
   A file that is all there under another name still counts as moved, also with other comments.
 - A note that was edited past the gate, and whose code has changed as well, is asked about by the commit that changes it, also if that
   commit brings something else that the note was waiting for. The gate acked the note then, "because the code it names arrived".
@@ -171,11 +187,9 @@ uses others can say so in `.asbuilt/config.json`, with paths in the vault. Each 
   that drift says nothing about, also in `rebind`.
 - `check` shows the code that was stamped, or none. After an ack of a new decorator it could show the code from before that ack as what
   the note was checked against.
-- A note that 0.4 or earlier bound to asbuilt's own settings, because it says `config.json`, is no longer told that nothing checks that
-  any more.
 - `"code_roots": [""]` stops every command with a message, and so do `"/"`, `"."` and paths that lead out of the repository. No file is
   in such a folder, so every code file was left out, without a word. `"./src"` works like `"src"`.
-- `verify` searches git's history once for code that several notes are about, if 0.5 or later stamped them. It did so for each of them.
+- `verify` searches git's history once for code that several notes are about. It did so for each of them.
   In `--json`, `base_commit` can therefore be another commit than before with the same code in it.
 
 **Gone**
@@ -184,13 +198,17 @@ What was only there for the experiments behind the design:
 
 - `asbuilt survey`, `asbuilt replay` and `asbuilt grade`. The last two are in the repository as `eval/replay.py` and `eval/grade.py`.
 - `init --bypass-log` and its hook. After the upgrade, `asbuilt init` takes the hook out of `.claude/settings*.json`; until then
-  it does nothing.
-- The log that the gate kept in `<vault>/.asbuilt/cache/precommit.jsonl`. You can delete that file, and `bypass.jsonl` beside it.
+  it logs nothing, and prints a usage error.
+- The log that the gate kept in `<vault>/.asbuilt/cache/precommit.jsonl`. You can delete that file, and `bypass.jsonl`
+  and `write.lock` beside it.
+- The gate took staged files of `.asbuilt/cache/` out of a commit. The `.gitignore` that `init` writes keeps them out, unless somebody adds
+  them with `git add -f`.
 - `asbuilt install-hooks`, an old name for `asbuilt init`.
 
 And everything that read what livedocs wrote: see the beginning.
 
-For scripts that read `check --json`: the key `refined` is gone. It was always empty.
+For scripts that read `check`, `affected` or `verify` with `--json`: the key `refined` is gone. It listed what had changed around the names
+in a note without changing any of them, such as another method of a class.
 
 ## 0.5.1
 

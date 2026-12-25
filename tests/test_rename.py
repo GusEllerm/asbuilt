@@ -191,6 +191,36 @@ def test_whatever_reads_a_sparse_checkout_says_that_the_records_are_not_in_it(re
         assert "git still has it" in said and "`git sparse-checkout disable`" in said and ALL in said, command
 
 
+def test_settings_of_livedocs_that_only_git_has_are_named_without_being_told_the_vault(repo, capsys):
+    """In a sparse checkout, or deleted and not staged. It said that nothing here has settings, which `init` was to write."""
+    REFUSED["the settings are in the old folder"][0](repo)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "as livedocs left it")
+    (repo / ".livedocs/config.json").unlink()
+    for sparse in (False, True):
+        if sparse:
+            _git(repo, "checkout", "--", ".")
+            _git(repo, "sparse-checkout", "set", "src", "docs")
+        assert not (repo / ".livedocs/config.json").exists()
+        for command in (["verify"], ["check", "A.md"], ["ack"], ["brief"], ["init"]):
+            assert cli.main(command) == 2, command
+            said = capsys.readouterr().err
+            assert ".livedocs/config.json isn't in this checkout, but git still has it" in said and ALL in said, command
+
+
+@pytest.mark.unit
+def test_the_way_up_from_old_hashes_has_all_its_steps():
+    """It said to edit a note that is wrong, and to ack the others. The edit alone leaves the old hashes there, so the commit was blocked
+    with the same words again."""
+    old = st.Stamp("B.md", "sha256:0", {"a.py#bar": st.Binding("1", members={"bar": "py2:1"})}, {}, [], "2026-01-01T00:00:00Z", "t", st.UPDATE)
+    with pytest.raises(st.Unreadable) as e:
+        st.Stamp.from_json(old.to_json())
+    steps = [f"{BRIDGE}compact && {BRIDGE}rebind", "Correct those that are wrong and `git add` them", "corrected or not", f'{BRIDGE}ack <note> -m "<why>"',
+             "the first two commands again, until they name none", "and commit"]
+    at = [str(e.value).index(step) for step in steps]
+    assert at == sorted(at)
+
+
 @pytest.mark.parametrize("where", [".asbuilt", f"{V}/.asbuilt"])
 def test_a_link_between_the_two_folders_is_not_for_0_5_1(repo, where, capsys):
     """It joins what is in both, and then deletes the old one, which is the only one."""

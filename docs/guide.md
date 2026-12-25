@@ -33,6 +33,11 @@ You need git, Python 3.12 or later (`uv` fetches it) and [drift](https://github.
 
 `--dry-run` lists all of it and changes nothing.
 
+If your home note, decision log, session logs or templates should have other names, say so under [`memory`](#memory) in
+`.asbuilt/config.json` before you run it: `new-vault` makes them in those places. Where they can't work it refuses, says why
+and writes nothing. That goes for a home note or a decision log among the session logs or templates, for instance, where
+nothing would check it.
+
 ### Notes you already have
 
 `asbuilt init --vault docs/notes` sets up the same around an existing folder, and leaves the notes alone. A commit binds the
@@ -49,11 +54,16 @@ Git doesn't switch on a repository's hooks by itself, so each clone needs `asbui
 it says so when that leaves the gate inactive, with the line to add and the file it goes in. That includes husky, pre-commit
 and lefthook, which each keep their hooks in a file of their own.
 
+In `AGENTS.md`, the section that `init` and `new-vault` write stands between two lines, `<!-- >>> asbuilt >>> -->` and
+`<!-- <<< asbuilt <<< -->`. The next `init` replaces what is between them and nothing else, so write your project's own rules,
+and anything about how your vault is laid out, above or below them.
+
 ### Obsidian and other apps that commit
 
 Apps run hooks with a minimal `PATH`. `init` records where `asbuilt` and `drift` are in the clone's own git config
 (`asbuilt.launcher` and `asbuilt.drift`, never committed), and the hook also looks in `~/.local/bin`, `/opt/homebrew/bin` and
-`/usr/local/bin`.
+`/usr/local/bin`. What is recorded stays while it works. Only a copy in a project's virtual environment gives way to an installed
+one, and a copy that `uvx` made to whichever `asbuilt` runs `init` next.
 
 ## Writing notes
 
@@ -95,8 +105,8 @@ binding every named file whole asked 931 questions in 338 commits, half of them 
 that to about 362 and still catches five of six sampled changes that the default export alone missed. `path_anchors`
 [sets it](#settings).
 
-A path to a Python file binds nothing by itself. A path never binds another note, an image or other media, a font, an
-archive or a lockfile.
+A path to a Python file binds nothing by itself, unless `path_anchors` is `"file"`. A path never binds another note, an image or
+other media, a font, an archive or a lockfile.
 
 ### Names that several files define
 
@@ -193,10 +203,22 @@ asked about as usual.
 `asbuilt brief session expiry` or `asbuilt brief src/shop/sessions.py` lists the notes about a task instead of the reading
 order.
 
-It needs no setup, and leaves out what it can't find. It looks for a `Home.md` (or `Start Here.md`) with a status and a
-reading order, a decision log, and a folder of session logs, which is what `new-vault` makes. Dates come from the
-decisions themselves or from `git blame`, so a status nobody has touched for a month says so. A shallow clone hasn't the
-history for that, and `brief` says so too.
+It needs no setup if your notes have the usual names, and leaves out what it can't find:
+
+- **the home note,** at the top of the vault: `Home.md`, `Start Here.md`, `Index.md`, `README.md` or `Status.md`, or else the
+  first note there with a heading about the status;
+- **the decision log:** a note called `Decision Log`, `Decisions` or `Decision`;
+- **the session logs:** the notes in a folder with "session" in its name.
+
+`new-vault` makes one of each. If yours have other names, set their paths under [`memory`](#memory). Then only that path counts:
+if there is no note at it, `brief` says so, and doesn't take another one for it.
+
+Dates come from the decisions themselves or from `git blame`, so a status nobody has touched for a month says so. A shallow
+clone hasn't the history for that, and `brief` says so too.
+
+It also names the notes that nothing vouches for: those that were stamped as [dated records](#dated-records) and no longer are,
+which `asbuilt ack` settles, and those the check can't say anything about. If the records are missing, damaged or in a merge
+conflict, it says that nothing was checked and prints the rest.
 
 ## CI
 
@@ -211,22 +233,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }                # to show what the code was when a note was last checked
+        with: { fetch-depth: 0 }                # verify needs the history, to tell code that moved from code that is gone
       - run: curl -fsSL https://drift.fp.dev/install.sh | sh && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - uses: astral-sh/setup-uv@v5
       - run: uv tool install asbuilt
       - run: asbuilt verify
 ```
 
-`verify` exits with 1 if a note needs somebody, and 2 if it could not check, for instance because drift is missing. It also
-names, without failing, notes that were committed without the gate, that a merge put together, or whose code arrived in a
-merge, and says why a note is `unknown`.
+`verify` exits with 1 if a note needs somebody, and 2 if it could not check, for instance because drift is missing or the
+records are [from before 0.5](#from-before-05-or-from-livedocs). It also names, without failing, notes that were committed
+without the gate, that a merge put together, or whose code arrived in a merge, and says why a note is `unknown`.
 
-With the [pre-commit](https://pre-commit.com) framework, the gate is:
+With the [pre-commit](https://pre-commit.com) framework, the gate is as follows. It runs the `asbuilt` on your `PATH`, whatever
+`rev` says:
 
 ```yaml
 - repo: https://github.com/GusEllerm/asbuilt
-  rev: v0.5.1
+  rev: v0.6.0
   hooks: [{ id: asbuilt-gate }]
 ```
 
@@ -251,10 +274,41 @@ nothing else in the file changed, also in an `action.yml`. Still asked about is 
 | `code_roots` | found | where the code is: `["lib", "services/api"]` |
 | `action_versions` | `"ask"` | `"pass"`: [other versions of the same actions](#when-a-bot-updates-actions) in a GitHub workflow don't ask |
 | `ignore_paths` | `[]` | paths that never bind, and whose commits pass untouched: `["content/**"]` for a site edited from Obsidian |
-| `path_anchors` | `600` | the line limit for [paths to code](#paths-to-code); `"file"`: always the whole file; `"default-export"`: never |
-| `file_anchors` | `false` | `true`: a bare module name (`` `server` ``) binds its whole file too |
+| `path_anchors` | `600` | the line limit for [paths to code](#paths-to-code); `"file"`: always the whole file, also for a Python file and a bare module name (`` `server` ``); `"default-export"`: never |
+| `memory` | | where the home note, the decision log, the session logs and the templates are, if they have [names of their own](#memory) |
 
-A changed setting applies to a note when it is next edited, or to all of them with `asbuilt rebind`.
+A change to `path_anchors` or `code_roots` applies to a note when it is next edited, or to all of them with `asbuilt rebind`.
+The other settings apply at once, except that a note which is no longer a dated record waits for `asbuilt ack`. A setting with a
+value it can't have stops every command, and the message names it.
+
+### Memory
+
+`brief`, `new-vault` and the gate find the notes that a session starts from by [their usual names](#briefing-an-agent). If yours
+have others, say which. Leave out what has a usual name:
+
+```json
+{
+  "vault": "docs/vault",
+  "memory": {
+    "home": "guide/Front page.md",
+    "decision_log": "adr/Log.md",
+    "sessions_dir": "journal",
+    "templates_dir": "forms",
+    "home_max_words": 3000
+  }
+}
+```
+
+| Key | Without it | |
+|---|---|---|
+| `home` | `Home.md` and the like | the note with the status and the reading order |
+| `decision_log` | `Decision Log.md` and the like | the note with the decisions and the open questions |
+| `sessions_dir` | any folder with "session" in its name | the folder of session logs |
+| `templates_dir` | `Templates` | the folder of templates, which `brief` leaves out |
+| `home_max_words` | `2000` | the commit that makes the home note longer than this passes, and says once that it has grown too long to read first. `0`: never |
+
+The paths are from the vault. Session logs in a folder of your own are [dated records](#dated-records) only if `snapshot_globs`
+(`"journal/*"`) or their frontmatter says so. `new-vault` adds the pattern by itself, and `init` doesn't.
 
 ## Commands
 
@@ -272,7 +326,7 @@ Inside the repo none of them needs `--repo` or `--vault`.
 | `asbuilt coverage` | what in each note is checked, which names no longer exist, and which are ambiguous |
 | `asbuilt verify` | checks every note, for [CI](#ci) |
 | `asbuilt rebind` | binds unedited notes by the current rules, after an [upgrade](#upgrading) or a changed setting |
-| `asbuilt compact` | drops superseded records written before 0.2.3 |
+| `asbuilt compact` | leaves one stamp for each note where merges left several, and none for a note that is gone |
 | `asbuilt signatures` | [exported API changes](#api-signature-changes) |
 
 `check`, `affected`, `verify`, `coverage` and `signatures` take `--json`.
@@ -319,41 +373,100 @@ stays there as long as that code is there. A plain word, such as `status`, that 
 written after the note has that name: `asbuilt coverage` lists those, with what to write if the note does mean that code. What
 each version changed is in the [changelog](https://github.com/GusEllerm/asbuilt/blob/main/CHANGELOG.md).
 
-### Coming from livedocs
+### From 0.5
 
-`asbuilt` is `livedocs` under a new name. Swap the tool, then move each project when it suits you.
+The commands above are all that most projects need. What to know:
 
-**First update whatever still runs livedocs 0.2.2 or older** on the same projects: a CI job that pins it, a project's own
-virtual environment, another machine. Those versions crash on records that asbuilt has written, from the first commit after
-the swap. livedocs 0.2.3 reads them, so `livedocs==0.2.3` is enough until the project moves. In a project that has moved,
-their hook lets every commit through without checking anything and doesn't say so.
+- **Upgrade everything that works in the same checkout together,** for instance the command and a project's own virtual
+  environment. 0.6 has a lock of its own, `asbuilt-write.lock` in git's own folder. The two versions don't wait for each other,
+  so what one writes, the other can overwrite. A sandbox that agents work in has to let them write in that folder.
+- **`AGENTS.md`:** `init` puts [the two lines](#every-clone) around the section it wrote. If somebody has edited that section, it
+  stays as it is, without the lines, and `init` mentions it only if something important is missing from it. To have it kept up to
+  date again, put the two lines around it yourself: the next `init` replaces what is between them.
+- **`"file_anchors"` in the settings** stops every command. Write `"path_anchors": "file"` in its place, or delete it if it is
+  `false`.
+- **CI needs `fetch-depth: 0`,** as in [the example](#ci). Without the history, `verify` can't tell whether code moved, and asks.
+- **A project that already runs 0.5 can still have older stamps,** of notes that nobody has touched since. 0.5 read them and 0.6
+  doesn't. If `asbuilt init` or `verify` stops at one, go on with the next section.
+- **A few commands are gone:** `survey`, `replay`, `grade`, `install-hooks` (it is `init`), `init --bypass-log`, and `livedocs` as
+  another name for `asbuilt`. The [changelog](https://github.com/GusEllerm/asbuilt/blob/main/CHANGELOG.md) has the details.
+
+### From before 0.5, or from livedocs
+
+`asbuilt` was called `livedocs` until 0.3. 0.6 reads what 0.5 wrote, and nothing older. Where it finds something older, its gate
+blocks the commit, `verify` and `init` end with 2, and each prints what to run. 0.5.1 reads both, and brings a project up to date
+once and for all. `uvx` runs it without installing it.
+
+**1. Get 0.6** on each machine: `uv tool upgrade asbuilt`, or if it still has the old package:
 
 ```sh
 uv tool uninstall livedocs && uv tool install asbuilt
-cd your-repo
-asbuilt init --dry-run      # what it would do
-asbuilt init
-asbuilt rebind
-asbuilt compact             # drops the superseded records that 0.2 kept; git has them
+```
+
+A project whose hook still calls `livedocs` now blocks each commit with `livedocs: not found … install it`. Don't install it: go
+on with step 2. Don't rely on being stopped, either. If the hook still finds an old copy, in the project's virtual environment for
+instance, that goes on checking as before and says nothing.
+
+**2. Bring the project up to date,** with nothing uncommitted. In a sparse checkout, run `git sparse-checkout disable` first.
+
+```sh
+uvx 'asbuilt==0.5.1' init && uvx 'asbuilt==0.5.1' compact && uvx 'asbuilt==0.5.1' rebind
+```
+
+`init` moves the two `.livedocs/` folders, updates the text it wrote, and names any other file that points into them.
+
+**3. Settle the notes that `rebind` leaves.** It lists them: their code changed, or they were edited past the gate. Read each
+against its code, and correct or delete it if it is wrong. Then stage everything and ack them, also those you corrected:
+
+```sh
+git add -A
+uvx 'asbuilt==0.5.1' ack <note> <note> -m "<why>"
+uvx 'asbuilt==0.5.1' compact && uvx 'asbuilt==0.5.1' rebind
+```
+
+You are done when `rebind` names none any more. If it still does, the code of that note can't be parsed: put that right, and
+run the last line again.
+
+**4. Change what `init` doesn't:**
+
+| Where | Instead of | Write |
+|---|---|---|
+| `.asbuilt/config.json` | `"file_anchors": true` | `"path_anchors": "file"` (if it is `false`, delete it) |
+| `.pre-commit-config.yaml` | `livedocs-gate` | `asbuilt-gate`, with `rev: v0.6.0` |
+| the environment | `LIVEDOCS_VAULT` | `ASBUILT_VAULT` |
+| CI, hooks and scripts of your own | `livedocs` | `asbuilt`; the old command is gone |
+
+Don't leave a hook that still runs `livedocs` 0.2. In a project that has moved, it lets every commit through without checking
+anything, and doesn't say so.
+
+**5. Let 0.6 finish, and commit:**
+
+```sh
+asbuilt init                  # adds the two lines to AGENTS.md, and records where 0.6 is
 git add -A && git commit
 ```
 
-Until you move it, a project works as it is: `.livedocs/` folders, `livedocs: snapshot` notes, hooks and scripts that call `livedocs`
-(the command is still there) and the old git settings are all still read. `init` moves the two folders, updates the text it
-wrote, and names any other file that points into `.livedocs/`, pins the old package or imports it. Move the project's CI in
-the same commit, because `livedocs` 0.2 can't read a moved project.
+Run the installed `asbuilt` here, not `uvx asbuilt`: [apps that commit](#obsidian-and-other-apps-that-commit) use the copy that
+`init` records, and until now that was uvx's copy of 0.5.1.
 
-**Branches from before the move:** merge the moved branch into them before their next commit. If git reports a conflict in
-`.livedocs/stamps.jsonl`, deleted on one side and changed on the other, leave the file where it is and run `asbuilt init`: it
-puts the records of both sides together, where `git rm` would lose the branch's own. Then run `asbuilt ack`, which lists the
-notes that need a look, and commit.
+`asbuilt verify` now ends with 0. Every other clone needs `asbuilt init` once after it has pulled this. If the pull leaves a
+`.livedocs/` in the vault with nothing but a `cache/` in it, delete that. A CI job that installs the newest asbuilt fails with 2
+until the commit is in: if the project can't move yet, have the job install `asbuilt==0.5.1`.
 
-What changes for your notes:
+**Branches from before the move** bring the old records back when they are merged. That is caught too: `verify` ends with 2, and if
+the merge stopped for a conflict, its commit is blocked. git usually reports `.livedocs/stamps.jsonl` as deleted on one side and
+changed on the other. Leave the file where it is, because `git rm` would lose the branch's own records. Settle the conflicts in
+your code and notes, and run `asbuilt ack`: it settles `drift.lock`, and then stops at the old stamps. Go on from step 2, without
+committing in between.
+
+**What stays as it is, for good:** `livedocs: snapshot` in a note's frontmatter still marks a dated record, and what is in a
+`.livedocs/` folder never counts as a note.
+
+**What changes for your notes:**
 
 - **From 0.2:** a path to a JSON or TOML file no longer asks about every change to it. Write the key (`package.json#version`),
-  or `package.json#*` for the whole file. A name that several files define binds none of them until the note says which. The
-  first `verify` can also turn up notes that 0.2 had stopped checking without saying so, mostly after merges: read each
-  against its code, then edit or ack it.
+  or `package.json#*` for the whole file. A name that several files define binds none of them until the note says which.
+  `rebind` can also list notes that 0.2 had stopped checking without saying so, mostly after merges: settle them as in step 3.
 - **From 0.1:** notes about TypeScript were bound to whole files, and hashes of Python code depended on the Python version.
   `rebind` moves them to the current ones.
 

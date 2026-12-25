@@ -168,8 +168,9 @@ def _record_tools(repo: Path, launcher: str | None, w: Writer) -> None:
             continue
         path, now = str(Path(path).absolute()), config(repo, key)
         # All worktrees of a clone share this setting, so one that works stays: running setup in one
-        # worktree used to point the others at that worktree's virtualenv.
-        if now and os.access(now, os.X_OK) and not (_in_project_venv(now) and not _in_project_venv(path)):
+        # worktree used to point the others at that worktree's virtualenv. uvx's copy never stays: it is one version for good, and
+        # the way up from livedocs records 0.5.1 there, which Obsidian's commits then went on using.
+        if now and os.access(now, os.X_OK) and not _in_uv_cache(now) and not (_in_project_venv(now) and not _ephemeral(path)):
             continue
         if now != path:
             w.git_config(key, path)
@@ -178,3 +179,13 @@ def _record_tools(repo: Path, launcher: str | None, w: Writer) -> None:
 def _in_project_venv(path: str) -> bool:
     """Whether an executable lives in some project's virtualenv, which goes when that checkout goes."""
     return any(d.name in (".venv", "venv") for d in Path(path).parents)
+
+
+def _in_uv_cache(path: str) -> bool:
+    """Whether it is a copy that `uvx` made for one run, which goes when uv cleans its cache: `…/uv/archive-v0/<id>/bin/asbuilt`. The
+    cache can be anywhere (`UV_CACHE_DIR`), so its folders tell. What `uv tool install` makes is not in there."""
+    return any(re.fullmatch(r"(archive|builds|environments)-v\d+", d.name) for d in Path(path).parents)
+
+
+def _ephemeral(path: str) -> bool:
+    return _in_project_venv(path) or _in_uv_cache(path)

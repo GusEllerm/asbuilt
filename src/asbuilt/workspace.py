@@ -31,7 +31,7 @@ class Workspace:
     def at(cls, files_root: str | Path, vault_rel: str, git_root: str | Path | None = None) -> Workspace:
         files, git = Path(files_root), Path(git_root or files_root)
         there = config.file(files).exists()
-        return cls(files, git, vault_rel, config.load(files if there else git))  # a clone can keep its settings out of git
+        return cls(files, git, vault_rel, config.load(files) if there else checkout_config(git))  # a clone can keep its settings out of git
 
     def with_files_root(self, root: Path) -> Workspace:
         """The same vault in another tree, by that tree's settings."""
@@ -54,6 +54,24 @@ class Workspace:
 
     def ignored(self, path: str) -> bool:
         return config.ignored(self.files_root, path, self.config)
+
+
+def checkout_config(repo: Path) -> Config:
+    """The settings of a checkout. A sparse one may leave the file out, and git has it. If it was only deleted, nothing is taken from
+    there: see `only_in_git`."""
+    here = config.file(repo).exists() or not (repo / ".git").exists() or not gitx.sparse(repo)
+    return config.load(repo) if here else staged_config(repo)
+
+
+def only_in_git(repo: Path) -> str | None:
+    """What to do about settings that git has and the checkout doesn't; None if there are none such. With the vault alone from them, notes
+    would be judged without `ignore_paths` and the rest, and `init` would write new ones in their place."""
+    rel = f"{config.FOLDER}/config.json"
+    if (repo / rel).exists() or not gitx.tracked(repo, rel):
+        return None
+    return f"{rel} isn't in this checkout, but git still has it. " + (
+        f"This checkout is sparse: `git sparse-checkout add {config.FOLDER}` brings it here" if gitx.sparse(repo) else
+        f"`git checkout -- {rel}` brings it back. If it is to go, stage that too: `git add -A`")
 
 
 def staged_config(repo: Path) -> Config:
