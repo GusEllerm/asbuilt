@@ -2,7 +2,7 @@
 type: session
 status: active
 authority: log
-summary: "A syntax error in a file could cost a note what it was bound to there, so a later change passed. Whoever stamps, such a binding now stays as it was last checked. In a pull request of its own, for the architect's review."
+summary: "A syntax error in a file could cost a note what it was bound to there, so a later change passed. Whoever stamps, such a binding now stays as it was last checked. It passed the architect's review and is merged."
 created: 2026-12-25
 updated: 2026-12-25
 reviewed: 2026-12-25
@@ -11,7 +11,7 @@ tags: [live-docs, session]
 
 # 2026-12-25 A file that does not parse
 
-Follows [[2026-12-25 0.7.0, Stage 1]], which found the fault. The user passed on the architect's brief for the fix (D59).
+Follows [[2026-12-25 0.7.0, Stage 1]], which found the fault. The user passed on the architect's brief for the fix (D59). Pull request 13 is merged as `7d66547` (D60).
 
 ## The fault
 
@@ -37,5 +37,5 @@ In all but the last, a later change to that code then passed `verify` and the ga
 
 ## Open threads / next steps
 
-- **For the architect:** when drift can't find Python code in a broken file, as with an error in the function's own signature, the gate stops the commit, and `ack -m` can't settle it until the file parses. Stage 5 chose that, so that nothing gets quieter ([[2026-12-24 Consolidation, Stage 5]]). It now holds for `walk()` in `walk.py`, where the ack used to pass by dropping the binding. TypeScript lets such a commit through and says that the file wasn't checked.
-- **A neighbouring gap, left as it is:** a name that two files have is bound to neither. If one of the two then stops parsing, an edit or an `ack` binds the name to the other, and it stays there. No binding is lost, so it isn't part of this fix.
+- **Settled by the architect (D60): it stays.** When drift can't find Python code in a broken file, as with an error in the function's own signature, the gate stops the commit, and `ack -m` can't settle it until the file parses. Stage 5 chose that, so that nothing gets quieter ([[2026-12-24 Consolidation, Stage 5]]). It now holds for `walk()` in `walk.py`, where the ack used to pass by dropping the binding. TypeScript lets such a commit through and says that the file wasn't checked.
+- **A neighbouring gap, deferred (D60):** a name that two files have is bound to neither. If one of the two then stops parsing, an edit or an `ack` binds the name to the other, and it stays there. No binding is lost, so it isn't part of this fix.
