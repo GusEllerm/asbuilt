@@ -52,10 +52,25 @@ Two of its findings stay, because the brief asks for what causes them:
 - **A leftover cache can be committed.** Whoever pulls the move out of `.livedocs/` keeps the untracked `<vault>/.livedocs/cache/`, whose ignore rule has moved. The gate took it out of a commit until now. `git add -A` stages it.
 - **The history of stamps begins with `.asbuilt/`.** `changes` no longer looks for commits that changed `.livedocs/stamps.jsonl`. In one case, two copies of a TypeScript file of which one was removed before the move, `verify` said "broken" and says "changed" now. Both fail.
 
+## What the architect's review found
+
+Gate D of `53e1244` asked for three fixes and seven small ones (D46). Each was tried on the old code first, and has a test in the file that owns its subject.
+
+- **The two agent hooks said nothing in a sparse checkout that leaves out `.livedocs/`.** They took it for a project without a vault. Leaving out today's `.asbuilt/` did the same, in 0.5.1 too. Both hooks now ask git's index when they find no vault, as the gate does (`workspace.staged_config`). They ask only then: between the move by 0.5.1 and its `git add`, git still has the old settings, and nothing is wrong.
+- **`fp` and `deco` in a stamp could be a list or an object,** and `verify` ended in a traceback. All other fields were tried with every wrong type as well, and held.
+- **`ack` ended in a traceback for a byte that isn't UTF-8,** because `staged.join` looks for a conflict before anything reads the records. The review proposed to pass over such a file. But if it has git's conflict markers too, the message would say to run `ack`, for ever. So `join` settles the conflict and leaves the byte as it is, and whatever reads the file next names it.
+- **The small ones:** `gitx.tracked` takes a path and not a pattern, `runs_gate` isn't fooled by a folder `asbuilt.git/`, a vault may be called `path`, a damaged hash of a note that is gone is `Unreadable`, `LIVEDOCS_VAULT` is named when it points outside the repository, the test of a hook with a byte that isn't UTF-8 has something to replace, and `eval/replay.py` keeps the newer settings of two.
+
+Looking for more of the same kind found two:
+
+- **`drift.lock` with a number or a date where text belongs** ended `verify`, `ack`, `brief` and others in a traceback. `parse_lock` refuses it now.
+- **Commands that read a sparse checkout through a complete copy** said to move the old records with 0.5.1, which can't see them there. They now say what the gate says: `git sparse-checkout disable` first. Followed word for word with the real 0.5.1, that ends with a `verify` that passes.
+
 ## Verification
 
-- 1212 tests pass, 1 is skipped. 459 of them are unit tests, which took one second. ruff is clean, and so is mypy with `strict = true` for the whole package.
-- **55 guards taken out, one at a time,** each in a copy of its own: a test notices every one. The first run missed one, that `init` parses each stamp, which has a test now.
+- 1264 tests pass, 1 is skipped. 495 of them are unit tests, which took one second. ruff is clean, and so is mypy with `strict = true` for the whole package.
+- **71 guards taken out, one at a time,** each in a copy of its own: a test notices every one. In the first run, with 55, a test was missing for one, that `init` parses each stamp.
+- **Every field of a stamp with every wrong type** under `verify`, `check` and `brief`, and **every field of `drift.lock` with nine wrong values, and a wrong byte in seven places of the two files,** under ten commands and the gate: nothing ends in a traceback.
 - **Projects made with each of the nine released versions before 0.5.1,** with a note whose code had changed, one that was edited past the gate, and an old branch merged after the move. Doing word for word what the messages said led to records that this version reads, also through the merge conflict.
 - **Copies of ten real projects:** all ten had stamps in the old format and were refused. `compact` and `rebind` of 0.5.1 were enough for nine, and one needed two notes acked. After that `verify`, `verify --json`, `brief --json`, `coverage` and the gate print the same as `main`. These copies are from before the last updates of the projects, so they don't say what the projects need today.
 - **Python hashes** of 9,045 names in 154 files of the standard library are the same as before. The golden hashes in the tests have names with several definitions now, made with 0.5.1.
@@ -63,7 +78,7 @@ Two of its findings stay, because the brief asks for what causes them:
 
 ## Open threads / next steps
 
-- **The pull request waits for the architect's Gate D review.** Nothing is merged.
+- **The pull request waits for the architect to check the fixes.** Nothing is merged.
 - **For stage 8:** `docs/guide.md` still describes the way from livedocs as if this version read old projects, and says nothing of `memory` or the markers. README mentions livedocs once. The version is still 0.5.1.
 - **For stage 8, before the release:** which adopters still have old stamps. Each of them needs 0.5.1's `compact` and `rebind` before 0.6.0, and its CI must not get 0.6.0 first.
 - Left from stage 6: `brief` reads `drift.lock` twice, a file name in decomposed Unicode counts as not bound there, and `memory` changed by hand can put the home note among the session logs.
