@@ -10,9 +10,19 @@ What changed for people who use asbuilt. How to upgrade is in
 - A function in `export namespace Geo` is `Geo.area`, with the signature that it would have outside, and so are classes, types, constants
   and namespaces in it. The namespace was one signature with everything that is in it, so a change in the body of a function, or to a
   name that isn't exported, was listed as a change of `Geo`. **If you have a rule for `Geo`, look for `Geo.` as well.**
-- `export namespace A.B` and `export declare namespace` are listed. They were left out. In the second, as in a `.d.ts` file, everything
-  counts as exported unless an `export { … }` says what is.
-- What a class or a function shares its name with as a namespace is listed only if it is exported there.
+- `export namespace A.B` and `export declare namespace` are listed. They were left out.
+- Names that a namespace exports without declaring them are listed too: `export { x }` with an `x` from outside, `export import S = O.S`,
+  and `export const { a, b } = c`.
+
+**`signatures`: exports that it missed, in modules too**
+
+- A type and a value can have one name (`export const Info = …; export type Info = …`). Only the first of the two counted: a change of the
+  other wasn't listed, or only as `Info.id` if it was to one member, and a type that isn't exported could hide a function that is. Now
+  each counts by itself, and both are `Info`.
+- In a `.d.ts` file, or in a `declare namespace`, everything is exported without the word, unless an `export { … }` says what is.
+- `export { f, f as g }` lists both. Only `g` was listed.
+- Names with letters like `ö` are listed.
+- `export function f` that becomes `function f` with an `export { f }` is no change.
 
 **`brief`**
 
@@ -24,8 +34,9 @@ What changed for people who use asbuilt. How to upgrade is in
 **Names with accents on a Mac**
 
 - macOS can keep `é` as two characters, where git has one. `brief` and `coverage` took a note with such a name for one that nothing checks.
-- `ack`, `check` and `stamp` take such a name as the shell completes it. `ack` said "acked and staged", made records under a second name,
-  and the commit was still blocked.
+- `ack`, `check` and `stamp` take the name of such a note as the shell completes it. `ack` said "acked and staged", made records under a
+  second name, and the commit was still blocked. The next `ack`, `compact` or commit that has to do with the notes drops what was recorded
+  under a second name.
 - `snapshot_globs` finds a name in either form.
 
 ## 0.6.0
