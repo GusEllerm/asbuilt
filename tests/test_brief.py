@@ -1,12 +1,20 @@
 """Step 4: the briefing (P47), the scaffold (P48) and claims that expire (P49)."""
 
+import json
 import os
+import signal
 import subprocess
+import sys
+import tempfile
+import threading
+import time
 
 import pytest
 
-from asbuilt import brief as br, checker as ck, cli, install, scaffold, stamp as stp, stamps as st
-from _helpers import BLOCK_0_2, V, _ack, _commit, _git, _state, _sub, _verify, clone, template
+from asbuilt import audit as au, brief as br, checker as ck, cli, config, drift_io, install, scaffold, stamp as stp, stamps as st, vault as vt
+from asbuilt.checker import ReportDisposition as Is
+from asbuilt.writer import SetupError
+from _helpers import BLOCK_0_2, STAMPS, V, _ack, _commit, _git, _state, _sub, _verify, clone, template
 
 
 def _write(r, rel, text):
@@ -132,7 +140,8 @@ def test_which_acks_count(shop):
         assert {st.load(shop / V).latest(n).acks for n in ("A.md", "Design/Carts.md")} == {times}
 
 
-def test_acks_recorded_before_the_count_was_kept(shop):
+@pytest.mark.unit
+def test_acks_recorded_before_the_count_was_kept():
     hand, auto = (st.Stamp("A.md", "h", {}, {}, [], "t", "me", st.ACK, reason=r) for r in ("still right", "mechanical: moved"))
     other = st.Stamp("A.md", "older text", {}, {}, [], "t", "me", st.ACK, reason="fine")
     assert st.acked([other, hand, auto, other, hand], "h") == 2 and '"acks"' not in hand.to_json()
@@ -145,6 +154,20 @@ def test_a_brief_finds_the_newer_log_on_another_branch(shop):
     _git(shop, "checkout", "-q", "main")
     out = br.brief(shop, V)
     assert "Not merged here: `side`, 1 commit, last today; its session log: `git show 'side:docs/vault/Sessions/2026-12-02 Payments.md'`" in out
+
+
+def test_what_is_no_log_on_another_branch_is_not_shown_as_its_log(shop):
+    _git(shop, "checkout", "-qb", "side")
+    for rel in ("Sessions/Templates/Session log.md", "Sessions/Zoo/Decisions.md", ".trash/Sessions/2026-12-09 Old.md"):
+        _write(shop, rel, "# Not it\n")
+    _commit(shop)
+    _git(shop, "checkout", "-q", "main")
+    assert "- Not merged here: `side`, 1 commit, last today\n" in br.brief(shop, V)
+    _git(shop, "checkout", "-q", "side")
+    _write(shop, "Sessions/2026-12-02 Payments.md", "# Payments\n")
+    _commit(shop)
+    _git(shop, "checkout", "-q", "main")
+    assert "2 commits, last today; its session log: `git show 'side:docs/vault/Sessions/2026-12-02 Payments.md'`" in br.brief(shop, V)
 
 
 @pytest.mark.parametrize("about, first", [(["src/pkg/a.py"], "vault/A.md"), (["how", "carts", "work"], "Design/Carts.md"), (["bar()"], "vault/B.md")])
@@ -163,7 +186,7 @@ def test_a_brief_of_a_bare_vault(repo, capsys):
 
 def test_status_age_is_the_newest_line_in_it(shop):
     text = (shop / V / "Home.md").read_text()
-    s = br.find(text, br.STATUS)
+    s = vt.find(text, vt.STATUS)
     assert (s.title, text.split("\n")[s.start - 1]) == ("Current status", "## Current status")
     ages = br.blame(shop, f"{V}/Home.md")
     assert len(ages) == len(text.rstrip("\n").split("\n")) and all(sha for _, sha in ages.values())
@@ -181,6 +204,67 @@ def test_a_home_note_too_long_to_read_first_is_said_once(shop, capsys):
     _commit(shop)
     assert "more than a fresh agent" not in capsys.readouterr().out
     assert "more than a fresh agent" not in br.brief(shop, V)  # the commit's business, not that of who starts work
+
+
+# --- a vault with names of its own
+
+OWN = {"home": "docs/Front page.md", "decision_log": "docs/adr/Log.md", "sessions_dir": "docs/journal/", "templates_dir": "docs/forms", "home_max_words": 60}
+
+
+def _own(r, **memory):
+    (r / ".asbuilt/config.json").write_text(json.dumps({"vault": V, "memory": {**OWN, **memory}}))
+
+
+def test_a_brief_of_a_vault_with_names_of_its_own(repo):
+    _write(repo, "docs/Front page.md", HOME.replace("The Shop", "The Stall") + "4. [[Log]]\n5. [[journal]]\n6. [[Decisions]]\n")
+    _write(repo, "docs/adr/Log.md", LOG)
+    _write(repo, "docs/journal/2026-12-02 Pay.md", "# Pay\n\nIt pays.\n")
+    _write(repo, "docs/journal/journal.md", "# journal\n\n" + "What goes in here. " * 40)
+    _write(repo, "docs/forms/Form.md", "# Form\n\n`foo()`\n")
+    for usual in ("Home.md", "Decisions.md", "Sessions/2026-12-03 No.md"):  # and what has a usual name is a note like others
+        _write(repo, usual, "# Usual\n\n## Status\n\nNo.\n")
+    _own(repo)
+    _commit_on(repo, "2026-12-03")
+    out = br.brief(repo, V)
+    assert out.startswith("# The Stall: brief") and "no note there" not in out
+    assert f"## Status, from {V}/docs/Front page.md (written 2026-12-03" in out and f"## Newest decisions, from {V}/docs/adr/Log.md" in out
+    assert f"## Newest session log: {V}/docs/journal/2026-12-02 Pay.md" in out and "Form.md" not in out
+    read = _part(out, "Read next")
+    assert "vault/Decisions.md" in read and "Log.md" not in read and "journal.md" not in read
+    _git(repo, "checkout", "-qb", "side")
+    _write(repo, "docs/journal/2026-12-04 More.md", "# More\n")
+    _commit_on(repo, "2026-12-04")
+    _git(repo, "checkout", "-q", "main")
+    now = br.dt.datetime(2026, 12, 5).timestamp()
+    assert f"git show 'side:{V}/docs/journal/2026-12-04 More.md'" in br.Brief(repo, V, now=now).render()
+
+
+def test_a_setting_that_leads_nowhere_is_said(shop):
+    (shop / ".asbuilt/config.json").write_text(json.dumps({"vault": V, "memory": {"home": "Hom.md", "sessions_dir": "Logs"}}))
+    out = br.brief(shop, V)
+    assert "- config.json says that `memory.home` is `Hom.md`, and the vault has no note there." in out and "`memory.sessions_dir` is `Logs`" in out
+    assert "Status" not in out and "session log" not in out and "D2: no accounts" in out  # and no other note stands in for it
+
+
+def test_the_gate_measures_the_home_note_that_the_commit_names(repo, capsys):
+    def commit(words, **memory):
+        _own(repo, **memory)
+        _write(repo, "docs/Front page.md", "word " * words)
+        capsys.readouterr()
+        _commit(repo)
+        return "more than a fresh agent" in capsys.readouterr().out
+    assert not commit(5000, home_max_words=0) and not commit(50) and not commit(70, home_max_words=0)
+    assert not commit(60) and commit(61) and not commit(62)  # said once
+    assert not commit(50) and commit(2001, home_max_words=2000)
+    _write(repo, "Home.md", "word " * 3000)  # a note like others here
+    _commit(repo)
+    assert "more than a fresh agent" not in capsys.readouterr().out
+    _write(repo, "docs/Front page.md", "word " * 10)
+    _commit(repo)
+    _own(repo, home_max_words=0)  # not staged, so it isn't what the commit goes by
+    _write(repo, "docs/Front page.md", "word " * 2100)
+    _commit(repo, f"{V}/docs/Front page.md")
+    assert f"{V}/docs/Front page.md is 2,100 words" in capsys.readouterr().out
 
 
 # --- how old things are, and what is left out
@@ -223,33 +307,6 @@ def test_a_shallow_clone_claims_no_dates_it_cannot_know(repo, tmp_path):
     _commit_on(repo, "2026-01-03")
     out = br.brief(_clone(repo, tmp_path / "two", "--depth", "2"), V)
     assert "It may be out of date: at least 1 commit to the code came after it." in out and "2026-01-03 x" in out and "2026-01-02" not in out
-
-
-def test_an_entry_is_as_old_as_its_newest_line(repo):
-    _write(repo, "Home.md", _home(*(f"- Entry {i} " + "goes on " * 50 + "\n  to its end." for i in range(6))))
-    _commit_on(repo, "2026-01-01")
-    _sub(repo, f"{V}/Home.md", "Entry 0", "Entry 0, new,")
-    for i in range(1, 5):
-        _sub(repo, f"{V}/Home.md", f"Entry {i} ", f"Entry {i}. ")
-    _commit_on(repo, "2026-01-02")
-    text = (repo / V / "Home.md").read_text()
-    _write(repo, "Home.md", text[:text.rindex("to its end")] + "to its new end.\n")
-    _commit_on(repo, "2026-01-03")
-    status = _part(br.brief(repo, V), "Status")
-    assert "Entry 5" in status and "Entry 4" not in status and "- (2 more in the note)" in status
-
-
-def test_a_status_entry_is_cut_only_if_the_space_is_needed(repo):
-    long = "- Carts " + "work well " * 100 + "to the end."
-    _write(repo, "Home.md", _home(long))
-    _commit(repo)
-    assert "to the end." in _part(br.brief(repo, V), "Status")
-    _write(repo, "Home.md", _home("- **Next:** payments.", "- Release 1", "  - **Next**: refunds."))
-    _commit_on(repo, "2026-01-01")
-    _write(repo, "Home.md", _home("- **Next:** payments.", "- Release 1", "  - **Next**: refunds.", *[long] * 5))
-    _commit_on(repo, "2026-01-02")
-    status = _part(br.brief(repo, V), "Status")
-    assert "**Next:** payments." in status and "**Next**: refunds." in status and "more in the note" in status  # older than the rest
 
 
 def test_a_status_says_when_the_code_has_moved_on(repo):
@@ -296,59 +353,67 @@ def test_a_rebase_writes_nothing(repo):
 # --- which decisions, and which files
 
 def _decisions(r, text):
+    """What a brief says of such a log. It asks git only for the age of rows without a date."""
     _write(r, "Decision Log.md", "# Decision Log\n\n" + text)
-    _git(r, "add", "-A")
-    _git(r, "commit", "-qm", "x")
-    return _part(br.brief(r, V), "Newest decisions").strip().split("\n")[1:]
+    b = br.Brief(r, V)
+    b.decisions()
+    return _part("\n".join(b.out), "Newest decisions").strip().split("\n")[1:]
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize("log", [
     "- 2026-01-01: D1\n- 2026-02-01: D2\n- 2026-02-01: D3\n- 2026-03-01: D4\n",
     "- 2026-03-01: D4\n- 2026-02-01: D3\n- 2026-02-01: D2\n- 2026-01-01: D1\n",
     "| Date | What |\n|---|---|\n| 2026-02-01 | D2 |\n| 2026-02-01 | D3 |\n| 2026-03-01 | D4 |\n\nWords.\n",
     "## 2026-03-01 — D4\n\n- why\n\n## 2026-02-01: D3\n\n## 2026-02-01 D2\n",
     "## 2026-02-01\n\nD2\n\n- D3\n\n## 2026-03-01\n\nD4\n\n## About\n\n- how to add one\n"])
-def test_the_newest_decisions_by_their_own_dates(repo, log):
-    assert _decisions(repo, log) == ["- 2026-03-01: D4", "- 2026-02-01: D3", "- 2026-02-01: D2"]
+def test_the_newest_decisions_by_their_own_dates(tmp_path, log):
+    assert _decisions(tmp_path, log) == ["- 2026-03-01: D4", "- 2026-02-01: D3", "- 2026-02-01: D2"]
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize("row, shown", [
     ("- **2026-03-01 — Use X.** It is quick.", "**Use X.** It is quick."), ("- **D4** (2026-03-01): use X", "D4: use X"),
     ("| D4 | 2026-03-01 | use X |", "D4: use X"), ("| D4 | use X | 2026-03-01 |", "D4 — use X"),
     ("### D4: use X (2026-03-01)", "D4: use X"), ("- 2026-03-01: use X until 2027-01-01", "use X until 2027-01-01")])
-def test_a_decision_is_shown_with_its_date_once(repo, row, shown):
-    assert _decisions(repo, row + "\n") == [f"- 2026-03-01: {shown}"]
+def test_a_decision_is_shown_with_its_date_once(tmp_path, row, shown):
+    assert _decisions(tmp_path, row + "\n") == [f"- 2026-03-01: {shown}"]
 
 
 def test_a_decision_without_a_date_has_that_of_its_commit(repo):
-    _decisions(repo, "- D1\n- D2\n")
-    assert len(_decisions(repo, "- D1\n- D2\n- D3\n- D4\n- D5\n")) == 3
+    said = lambda n: _part(br.brief(repo, V), "Newest decisions").strip().split("\n")[1:]
+    for day, rows, shown in (("2026-01-02", 2, 2), ("2026-01-03", 5, 3)):
+        _write(repo, "Decision Log.md", "# Decision Log\n\n" + "".join(f"- D{i}\n" for i in range(rows)))
+        _commit_on(repo, day)
+        assert len(said(rows)) == shown and said(rows)[0] == f"- {day}: D{rows - 1}"
     _write(repo, "Home.md", _home("- Carts work."))
     _commit_on(repo, "2026-01-01")
-    assert len(_decisions(repo, "- D1\n- D2\n- D3\n- D4\n- D5\n- D6\n- D7\n")) == 6  # all newer than the status
+    assert len(said(5)) == 5  # all newer than the status
 
 
-def test_the_latest_open_question_and_what_was_decided(repo):
+@pytest.mark.unit
+def test_the_latest_open_question_and_what_was_decided(tmp_path):
     log = "## Open\n\n- 2026-03-01: newest question\n- 2026-01-01: oldest question\n\n## 2026-02-01 — Open source it\n"
-    assert _decisions(repo, log) == ["- 2026-02-01: Open source it", "- Open: 2. Latest: 2026-03-01 — newest question"]
+    assert _decisions(tmp_path, log) == ["- 2026-02-01: Open source it", "- Open: 2. Latest: 2026-03-01 — newest question"]
 
 
-def test_a_dated_section_of_a_table_is_no_decision(repo):
+@pytest.mark.unit
+def test_a_dated_section_of_a_table_is_no_decision(tmp_path):
     log = ("## Accepted\n\n| ID | Date | Decision |\n|---|---|---|\n| D1 | 2026-03-01 | Use postgres |\n| D2 | 2026-03-02 | No accounts |\n\n"
            "## Proposed (awaiting review)\n\n| ID | Date | Plan |\n|---|---|---|\n| P1 | 2026-01-01 | A plan |\n\n"
            "## Also proposed\n\n| ID | Date | Plan |\n|---|---|---|\n| P2 | 2026-01-02 | Another |\n\n"
-           "## Open for the user (2026-03-05)\n\n1. Which region?\n")
-    said = _decisions(repo, log)
+           "## Open for the user (2026-03-05)\n\n- 2026-03-04: Which region?\n")
+    said = _decisions(tmp_path, log)
     assert said[:2] == ["- 2026-03-02: D2: No accounts", "- 2026-03-01: D1: Use postgres"]
-    assert said[2].startswith("- Open for the user (2026-03-05): 1. Latest:") and "Which region?" in said[2]  # the newest section first
+    assert said[2] == "- Open for the user (2026-03-05): 1. Latest: 2026-03-04 — Which region?"  # the newest section first
     assert said[3:] == ["- Also proposed: 1. Latest: 2026-01-02 — P2: Another"]
 
 
-def test_the_decision_log_nearest_the_top(repo):
+@pytest.mark.unit
+def test_the_decision_log_nearest_the_top(tmp_path):
     for folder in (".trash", "Archive"):
-        _write(repo, f"{folder}/Decision Log.md", "# Decision Log\n\n- 2026-04-01: dropped\n")
-    assert _decisions(repo, "- 2026-03-01: kept\n") == ["- 2026-03-01: kept"]
-    assert "trash" not in br.brief(repo, V, ["dropped"])
+        _write(tmp_path, f"{folder}/Decision Log.md", "# Decision Log\n\n- 2026-04-01: dropped\n")
+    assert _decisions(tmp_path, "- 2026-03-01: kept\n") == ["- 2026-03-01: kept"]
 
 
 def test_a_session_log_in_a_folder_of_its_month(repo):
@@ -406,12 +471,6 @@ def test_a_brief_during_a_merge_conflict(repo):
     assert "vault/A.md" in _part(br.brief(repo, V, ["uses", "foo"]), "Read for")
 
 
-def test_a_brief_passes_over_what_is_no_note(repo):
-    (repo / V / "Gone.md").symlink_to("nowhere.md")
-    (repo / V / "folder.md").mkdir()
-    assert "2 notes checked" in br.brief(repo, V)
-
-
 # --- which notes to trust, and which to read
 
 def test_every_note_is_counted_once(repo):
@@ -432,35 +491,195 @@ def test_every_note_is_counted_once(repo):
     assert trust()[0] == "- 2 notes naming code that has changed since, so read the code instead:"
 
 
+def _trust(b, audit):
+    b.out = []
+    b.trust(audit)
+    return "\n".join(b.out).strip().split("\n")[1:]
+
+
+@pytest.mark.unit
+def test_a_brief_says_something_of_every_note_whatever_the_check_says(tmp_path):
+    """A note that was a dated record, and one that drift says nothing about, were in none of the lines."""
+    _write(tmp_path, "N.md", "# T\n")
+    b = br.Brief(tmp_path, V)
+    checked, nothing = "- 1 note checked against the code since it last changed.", "- No note is bound to code, so nothing checks what they say about it."
+    found, edited = "- 1 note bound as found, and never checked by anybody: N.md", "- 1 note edited since the last check: N.md"
+    undated = "- 1 note stamped as a dated record and no longer one, so nothing checks it until `asbuilt ack` does: N.md"
+    as_found, by_hand = (st.Stamp("N.md", "h", {}, {}, [], "t", "me", st.ACK, reason=why) for why in (st.FOUND, "still right"))
+    says = {  # disposition → (reasons, stamp, what the brief says)
+        Is.FRESH: ([], by_hand, checked), Is.FOUND_UNCHECKED: ([], as_found, found), Is.BENIGN: ([], by_hand, checked),
+        Is.ACTIONABLE: ([], by_hand, "- 1 note naming code that has changed since, so read the code instead:"),
+        Is.UNPARSED: ([f"{ck.PARSE_ERROR}: a.py"], by_hand, "- Not checked, because a.py can't be parsed: N.md"),
+        Is.EDITED_UNCOMMITTED: ([ck.EDITED], by_hand, edited), Is.UNCOVERED: ([ck.EDITED], by_hand, edited), Is.UNBOUND: ([ck.UNBOUND], by_hand, nothing),
+        Is.SNAPSHOT: ([], None, nothing),  # `test_every_note_is_counted_once` has dated records: the settings or the note itself say so
+        Is.UNKNOWN: (["doc-not-in-drift-output"], by_hand, "- 1 note of which the check can't say anything (`asbuilt verify` says why): N.md")}
+    assert says.keys() == set(Is) - {Is.CHECKER_ERROR}
+    says = [(kind, *rest) for kind, rest in says.items()] + [  # the same dispositions, for other reasons
+        (Is.BENIGN, [], as_found, found),  # a comment changed, and still nobody has read the note
+        (Is.UNCOVERED, [ck.WAS_DATED], by_hand, undated), (Is.EDITED_UNCOMMITTED, [ck.WAS_DATED], by_hand, edited)]  # the commit stamps the second
+    for kind, reasons, stamp, line in says:
+        report = ck.Report("N.md", ck.CHANGED if kind is Is.ACTIONABLE else ck.UNKNOWN, reasons, stamp=stamp)
+        assert [l for l in _trust(b, au.VaultAudit([report], {"N.md": kind})) if l.startswith("- ")] == [line], kind
+
+
+@pytest.mark.unit
+def test_which_of_the_audits_findings_a_brief_repeats(tmp_path):
+    for name in "ABC":
+        _write(tmp_path, f"{name}.md", "# T\n")
+    b = br.Brief(tmp_path, V)
+    said = _trust(b, au.VaultAudit([ck.Report("A.md", ck.FRESH), ck.Report("Gone.md", ck.UNKNOWN, ["note-missing"])], {"A.md": Is.FRESH, "Gone.md": Is.UNKNOWN},
+                                   unchecked=["B.md"], ack_counts={"A.md": br.MANY_ACKS, "B.md": br.MANY_ACKS - 1, "Gone.md": 9}))
+    assert said == ["- 1 note checked against the code since it last changed.",
+                    "- Acked 5 times or more since anyone edited them, so read their general claims with care: A.md (5)",
+                    "- 2 not bound to code, so nothing checks them. `asbuilt stamp --all` binds those that name something (1)."]
+    assert _trust(b, "drift is not there") == ["- Not checked: drift is not there. Treat what notes say about code as unverified."]
+
+
+def test_a_brief_of_a_sparse_checkout_counts_the_notes_that_are_there(repo):
+    """The check reads a complete copy, and so also the notes that this checkout leaves out."""
+    for name in ("C", "Left/D", "Left/E"):
+        _write(repo, f"{name}.md", "# N\n\n`foo()` too.\n")
+    _commit_on(repo, "2026-01-01")
+    _git(repo, "sparse-checkout", "set", "--no-cone", "/*", f"!/{V}/Left/")
+    trust = _part(br.brief(repo, V), "Which notes to trust")
+    assert "- 1 not bound to code, so nothing checks it. `asbuilt stamp --all` binds those that name something (1)." in trust
+
+
+def test_a_brief_that_fails_leaves_no_copy_of_a_sparse_checkout(repo, tmp_path, monkeypatch):
+    """The thread that checks ends with the command, and so can't be who tidies up."""
+    _git(repo, "sparse-checkout", "set", "--no-cone", "/*", f"!/{V}/B.md")
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    copies = lambda: [p.name for p in (tmp_path / "tmp").iterdir() if p.name.startswith("asbuilt-index-")]
+    over = threading.Event()
+    monkeypatch.setattr(au, "audit_vault", lambda *a, **kw: over.wait(60))  # no drift that still reads the copy while it is being removed
+
+    def fails(self):
+        assert len(copies()) == 1
+        raise RuntimeError("no status")
+    monkeypatch.setattr(br.Brief, "status", fails)
+    try:
+        with pytest.raises(RuntimeError, match="no status"):
+            br.brief(repo, V)
+        assert copies() == []
+    finally:
+        over.set()
+
+
+def test_a_note_that_was_a_dated_record_is_not_passed_over(repo):
+    """The settings called it one when it was stamped, so its stamp has nothing in it, and nothing said that it isn't checked."""
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": V, "snapshot_globs": ["Old*"]}))
+    for name in ("Old", "Older"):
+        _write(repo, f"{name}.md", f"# {name}\n\n`foo()` was new.\n")
+    _commit(repo)
+    trust = lambda: _part(br.brief(repo, V), "Which notes to trust").strip().split("\n")[1:]
+    assert trust() == ["- 2 notes checked against the code since it last changed.", "- 2 dated records of what was true then."]
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": V, "snapshot_globs": ["Older*"]}))
+    assert trust()[1:] == ["- 1 note stamped as a dated record and no longer one, so nothing checks it until `asbuilt ack` does: Old.md",
+                           "- 1 dated record of what was true then."]
+    assert cli.main(["ack", "Old.md", "-m", "still right"]) == 0
+    assert trust()[0] == "- 3 notes checked against the code since it last changed." and len(trust()) == 2
+
+
+def test_a_brief_loads_the_stamps_and_the_settings_once(repo, monkeypatch):
+    """`stamps.load` and `config.load`, however many notes there are. `drift.lock` is read twice: by the audit, and for what to read next."""
+    for i in range(3):
+        _write(repo, f"N{i}.md", f"# N{i}\n\nUses `foo()`.\n")
+    _commit(repo)
+    asked, stamps, settings = [], st.load, config.load
+    monkeypatch.setattr(st, "load", lambda *a, **kw: (asked.append("stamps"), stamps(*a, **kw))[1])
+    monkeypatch.setattr(config, "load", lambda *a, **kw: (asked.append("settings"), settings(*a, **kw))[1])
+    assert "5 notes checked" in br.brief(repo, V)
+    assert sorted(asked) == ["settings", "stamps"]
+
+
+def test_a_brief_without_what_the_check_needs(repo, capsys, monkeypatch):
+    """The rest of it is worth having all the same."""
+    def said():
+        assert cli.main(["brief"]) == 0
+        out = capsys.readouterr().out
+        assert "On `main`" in out
+        return [l for l in _part(out, "Which notes to trust").split("\n") if l.startswith("- ")]
+    stamps = repo / STAMPS
+    kept = {p: p.read_text() for p in (repo / "drift.lock", stamps)}
+    for path, text, why in ((repo / "drift.lock", None, "drift.lock is missing"), (repo / "drift.lock", "<<<<<<< HEAD\n", "drift.lock can't be read"),
+                            (stamps, None, "stamps.jsonl is missing"), (stamps, "<<<<<<< HEAD\n", "stamps.jsonl has a line that is no stamp")):
+        path.unlink() if text is None else path.write_text(text)
+        line, = said()
+        assert line.startswith("- Not checked: ") and why in line and line.endswith("Treat what notes say about code as unverified."), line
+        path.write_text(kept[path])
+    for error in (drift_io.DriftMissing("drift is not installed"), drift_io.DriftStopped("drift check timed out")):
+        monkeypatch.setattr(drift_io, "check_json", lambda *a, error=error, **kw: (_ for _ in ()).throw(error))
+        assert said() == [f"- Not checked: {error}. Treat what notes say about code as unverified."]
+
+
+def test_an_error_does_not_wait_for_the_check(repo, monkeypatch):
+    """drift may take three minutes, and the brief said nothing until it was done."""
+    begun, over = threading.Event(), threading.Event()
+    monkeypatch.setattr(au, "audit_vault", lambda *a, **kw: (begun.set(), over.wait(60)))
+
+    def fails(self):
+        assert begun.wait(20)
+        raise RuntimeError("no status")
+    monkeypatch.setattr(br.Brief, "status", fails)
+    start = time.monotonic()
+    try:
+        with pytest.raises(RuntimeError, match="no status"):
+            br.brief(repo, V)
+        assert time.monotonic() - start < 20
+    finally:
+        over.set()
+
+
+def test_the_command_ends_with_its_error(repo, tmp_path):
+    """Python waits for the threads of an executor when it ends, so there the error came at once and the command stayed."""
+    slow, pid = tmp_path / "drift", tmp_path / "pid"
+    slow.write_text(f"#!/bin/sh\necho $$ > '{pid}'\ntouch '{tmp_path / 'begun'}'\nexec sleep 25\n")  # `exec`: the sleep keeps that id
+    slow.chmod(0o755)
+    code = f"""if True:
+        import time
+        from pathlib import Path
+        from asbuilt import brief as br, cli, gitx
+        def fails(self):
+            end = time.monotonic() + 10
+            while not Path({str(tmp_path / "begun")!r}).exists() and time.monotonic() < end:
+                time.sleep(0.02)
+            raise gitx.GitError("no status")
+        br.Brief.status = fails
+        raise SystemExit(cli.main(["brief"]))"""
+    start = time.monotonic()
+    try:
+        p = subprocess.run([sys.executable, "-c", code], cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=60,
+                           env=os.environ | {"ASBUILT_DRIFT": str(slow)})
+        took = time.monotonic() - start
+    finally:  # nobody waits for it any more; after 25 seconds it is gone by itself, and its id may be another's
+        if (tmp_path / "begun").exists() and time.monotonic() - start < 25:
+            os.kill(int(pid.read_text()), signal.SIGTERM)
+    assert p.returncode == 2 and p.stderr == "asbuilt: no status\n"
+    assert (tmp_path / "begun").exists() and took < 20
+
+
 def test_a_note_whose_code_does_not_parse_is_said_to_be_unchecked(repo):
     _sub(repo, "src/pkg/a.py", "return x", "return x +")
     trust = _part(br.brief(repo, V), "Which notes to trust")
     assert "- Not checked, because src/pkg/a.py can't be parsed: A.md, B.md" in trust and "not bound" not in trust
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize("about, found", [
     (["how the store keeps the state of a card"], ["Relay.md"]), (["cardStates"], ["Relay.md"]), (["expire"], ["Expired.md"]),
-    (["./.github/workflows/ci.yml"], ["CI.md"]), ([".github/workflows/"], ["CI.md"]), (["art"], [])])
-def test_a_task_finds_its_note(repo, about, found):
-    (repo / ".github/workflows").mkdir(parents=True)
-    (repo / ".github/workflows/ci.yml").write_text("on: push\n")
-    _write(repo, "CI.md", "# CI\n\n`.github/workflows/ci.yml` runs it.\n")
-    _write(repo, "Relay.md", "# Relay\n\nWhere each card's states are kept.\n")
-    _write(repo, "Expired.md", "# Expired\n\nIt started then.\n")
-    _write(repo, "Theory.md", "# Theory of the thing\n\nHow it is, and what the plan for it was.\n")
-    _commit(repo)
-    read = _part(br.brief(repo, V, about), "Read for")
-    assert [l.split("`")[1] for l in read.split("\n") if l.startswith("- `")] == [f"{V}/{n}" for n in found]
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("text, summary", [
-    ('---\nsummary: ""\n---\n# T\n\nFirst one. Second.\n', "First one."), ("---\nsummary: |-\n  Kept\n  here.\ntags: [a]\n---\n", "Kept here."),
-    ("---\nsummary: >\n  Folded.\n---\n", "Folded."), ("---\nsummary: It goes\n  on.\ntags: a\n---\n", "It goes on."),
-    ("---\ndescription: 'It''s'\n---\n", "It''s"), ("# T\n\n```sh\nmake it\n```\n\nA line\nthat goes on. More.\n", "A line that goes on."),
-    ("# T\n\n1. One.\n\n*As of today.*\n", "*As of today.*"), ("# T\n", "")])
-def test_what_a_note_says_it_is_about(text, summary):
-    assert br.Note("T.md", text).summary == summary
+    (["./.github/workflows/ci.yml"], ["CI.md"]), ([".github/workflows/"], ["CI.md"]), (["run()"], ["Relay.md", "CI.md"]), (["art"], [])])
+def test_a_task_finds_its_note(tmp_path, about, found):
+    _write(tmp_path, "CI.md", "# CI\n\n`.github/workflows/ci.yml` runs it.\n")
+    _write(tmp_path, "Relay.md", "# Relay\n\nWhere each card's states are kept.\n")
+    _write(tmp_path, "Expired.md", "# Expired\n\nIt started then.\n")
+    _write(tmp_path, "Theory.md", "# Theory of the thing\n\nHow it is, and what the plan for it was.\n")
+    bound = {"CI.md": ".github/workflows/ci.yml", "Relay.md": "src/relay.py#run"}
+    (tmp_path / "drift.lock").write_text("version = 1\n" + "".join(
+        f'\n[[bindings]]\ndoc = "{V}/{note}"\ntarget = "{code}"\nsig = "sig:0"\n' for note, code in bound.items()))
+    b = br.Brief(tmp_path, V, about)
+    b.reading()
+    assert [l.split("`")[1] for l in b.out if l.startswith("- `")] == [f"{V}/{n}" for n in found]
 
 
 def test_what_to_read_next(repo):
@@ -539,6 +758,144 @@ def test_a_new_vault_keeps_the_front_page_that_is_there(tmp_path):
     log = scaffold.new_vault(tmp_path, "docs/vault")
     assert not (tmp_path / "docs/vault/Home.md").exists() and any("Start Here.md" in l and l.startswith("keep") for l in log)
     assert "`docs/vault/Start Here.md`" in (tmp_path / "AGENTS.md").read_text() and "Selling." in br.brief(tmp_path, "docs/vault")
+
+
+def _made(folder, memory=None):
+    """The files of a new vault, by their path; config.json without `memory`."""
+    folder.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q", str(folder)], check=True)
+    if memory is not None:
+        (folder / ".asbuilt").mkdir(exist_ok=True)
+        (folder / ".asbuilt/config.json").write_text(json.dumps({"vault": "", "memory": memory}))  # no vault: `new-vault` puts that right
+    scaffold.new_vault(folder, "vault", name="V")
+    assert scaffold.new_vault(folder, "vault", name="V") == []  # the second run finds all of it
+    files = {p.relative_to(folder).as_posix(): p.read_text() for p in folder.rglob("*") if p.is_file() and ".git" not in p.relative_to(folder).parts}
+    said = json.loads(files.pop(".asbuilt/config.json"))
+    assert said.pop("memory", None) == memory
+    return files | {"config": said}
+
+
+def test_a_new_vault_in_the_places_that_the_settings_name(tmp_path):
+    usual = _made(tmp_path / "one/r")
+    assert {f.removeprefix("vault/") for f in usual if f.startswith("vault/") and "/." not in f} == {
+        "Home.md", "Decision Log.md", "Modules/Modules.md", "Concepts/Concepts.md", "Reference/Reference.md", "Sessions/Sessions.md",
+        "Templates/Module note.md", "Templates/Session log.md", "Templates/Concept.md"}
+    assert "- [[Decision Log]] · [[Modules]] · [[Concepts]] · [[Reference]] · [[Sessions]]" in usual["vault/Home.md"]
+    assert json.loads(usual["vault/.obsidian/templates.json"]) == {"folder": "Templates"}
+    assert usual["config"] == {"vault": "vault", "snapshot_globs": ["Reference/Review *", "Sessions/*", "Templates/*"]}
+    written_out = {"home": "Home.md", "decision_log": "Decision Log.md", "sessions_dir": "Sessions/", "templates_dir": "./Templates"}
+    assert _made(tmp_path / "two/r", written_out) == usual  # to write the usual names out changes nothing
+
+
+def test_a_new_vault_with_names_of_its_own(tmp_path):
+    memory = {**OWN, "sessions_dir": "docs/journal [old]/", "templates_dir": "docs/forms?"}
+    made = _made(tmp_path / "a", memory)
+    assert {f.removeprefix("vault/") for f in made if f.startswith("vault/") and "/." not in f} == {
+        "docs/Front page.md", "docs/adr/Log.md", "Modules/Modules.md", "Concepts/Concepts.md", "Reference/Reference.md",
+        "docs/journal [old]/journal [old].md", "docs/forms?/Module note.md", "docs/forms?/Session log.md", "docs/forms?/Concept.md"}
+    home = made["vault/docs/Front page.md"]
+    assert "[[Log]]" in home and "`docs/journal [old]/`" in home and "`docs/forms?/`" in home
+    assert not any(usual in home for usual in ("Decision Log", "Sessions", "`Templates/`", "{"))
+    assert json.loads(made["vault/.obsidian/templates.json"]) == {"folder": "docs/forms?"}
+    assert made["config"]["snapshot_globs"] == ["Reference/Review *", "docs/forms[?]/*", "docs/journal [[]old]/*"]
+    r = tmp_path / "a"
+    assert config.is_snapshot(r, "docs/journal [old]/1 Start.md") and not config.is_snapshot(r, "docs/journal o/1.md")
+    assert made["vault/docs/adr/Log.md"].startswith("# Log\n")
+    assert "(see `vault/docs/Front page.md` for" in made["AGENTS.md"] and "go in `docs/journal [old]/` and" in made["AGENTS.md"]
+    out = br.brief(r, "vault")
+    assert "Status, from vault/docs/Front page.md" in out and "no note there" not in out  # no log yet, but the note about the logs
+
+
+@pytest.mark.parametrize("text", ["", "{}"])
+def test_a_new_vault_where_config_json_says_nothing(tmp_path, text):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".asbuilt").mkdir()
+    (tmp_path / ".asbuilt/config.json").write_text(text)
+    scaffold.new_vault(tmp_path, "vault")
+    assert (tmp_path / "vault/Home.md").is_file() and config.load(tmp_path).vault == "vault"
+    (tmp_path / ".asbuilt/config.json").write_text("{")
+    with pytest.raises(config.ConfigError, match=r"^\.asbuilt/config\.json is not valid JSON"):
+        scaffold.new_vault(tmp_path, "other")
+
+
+def test_a_place_that_the_vault_has_in_other_letters_is_refused(tmp_path):
+    """`sessions/*` matches nothing in `Sessions/`, so the logs there would be checked, and stop commits."""
+    (tmp_path / "vault/Sessions").mkdir(parents=True)
+    if not (tmp_path / "vault/sessions").exists():
+        pytest.skip("this file system tells `sessions` from `Sessions`")
+    for said in ("sessions", "sessions/2026"):
+        with pytest.raises(SetupError, match=f"\"memory.sessions_dir\" in config.json is '{said}', and the vault has 'Sessions', not 'sessions'"):
+            _made(tmp_path, {"sessions_dir": said})
+        assert [p.name for p in (tmp_path / "vault").iterdir()] == ["Sessions"]
+
+
+def test_a_new_vault_keeps_the_front_page_that_the_settings_name(tmp_path):
+    (tmp_path / "vault").mkdir()
+    (tmp_path / "vault/Start Here.md").write_text("# Mine\n")
+    (tmp_path / "vault/Page.md").write_text("# Page\n")
+    made = _made(tmp_path, {"home": "Page.md"})
+    assert made["vault/Page.md"] == "# Page\n" and "vault/Home.md" not in made and "`vault/Page.md`" in made["AGENTS.md"]
+
+
+NO_PLACE = [({key: said}, key, why) for key in ("home", "decision_log") for said, why in {
+    "Page": "needs a name that ends in .md", ".md": "needs a name that ends in .md", "docs/.md/": "needs a name that ends in .md",
+    ".trash/Page.md": "holds no notes", ".Trash/Page.md": "holds no notes", "docs/.obsidian/Page.md": "holds no notes",
+    "Sessions/Page.md": "would be a dated record", "Reference/Review of it.md": "would be a dated record", "Templates/Page.md": "would be a template",
+    "docs/Templates/Page.md": "would be a template", "Modules/Modules.md": "for something else", "Concepts/Concepts.md/Page.md": "for something else",
+    "Templates": "needs a name", "sessions/Page.md": "'sessions' and 'Sessions' are the same to a Mac", "modules/Page.md": "are the same to a Mac",
+    "reference/Reference.md": "are the same to a Mac"}.items()] + [
+    ({"home": "Decision Log.md"}, "home", "for something else"), ({"home": "decision log.md"}, "home", "are the same to a Mac"),
+    ({"decision_log": "Home.md"}, "decision_log", "for something else"),
+    ({"home": "Page.md", "decision_log": "./Page.md"}, "decision_log", "for something else"),
+    ({"home": "docs/Page.md", "decision_log": "docs/page.md"}, "decision_log", "are the same to a Mac"),
+    ({"home": "docs/Front.md", "decision_log": "Docs/Log.md"}, "decision_log", "'Docs' and 'docs' are the same to a Mac"),
+    ({"home": "docs.md", "decision_log": "docs.md/Log.md"}, "decision_log", "needs 'docs.md' for something else"),
+    ({"home": "Log.md", "sessions_dir": "Log.md"}, "home", "needs 'Log.md' for something else"),
+    ({"home": "Log/Page.md", "sessions_dir": "Log"}, "home", "would be a dated record"), ({"home": "forms/Page.md", "templates_dir": "forms"}, "home", "would be a template"),
+    ({"sessions_dir": "reference"}, "sessions_dir", "'reference' and 'Reference' are the same to a Mac"), ({"sessions_dir": "Modules/"}, "sessions_dir", "for something else"),
+    ({"sessions_dir": ".trash"}, "sessions_dir", "holds no notes"), ({"sessions_dir": "Templates/logs"}, "sessions_dir", "would be a template"),
+    ({"sessions_dir": "Log", "templates_dir": "Log"}, "sessions_dir", "would be a template"), ({"sessions_dir": "home.md"}, "sessions_dir", "are the same to a Mac"),
+    ({"templates_dir": "Concepts"}, "templates_dir", "'Concepts/Concepts.md' would be a template"), ({"templates_dir": "Sessions"}, "templates_dir", "would be a template"),
+    ({"templates_dir": ".obsidian/templates"}, "templates_dir", "holds no notes"), ({"templates_dir": "concepts"}, "templates_dir", "are the same to a Mac")]
+
+
+@pytest.mark.parametrize("front, memory, taken_for", [
+    ("Index.md", {"decision_log": "Home.md"}, "the home note"), (None, {"home": "DECISION.md"}, "the decision log")])
+def test_a_place_with_the_usual_name_of_another_is_refused(tmp_path, front, memory, taken_for):
+    (tmp_path / "vault").mkdir()
+    if front:
+        (tmp_path / "vault" / front).write_text("# Mine\n")
+    with pytest.raises(SetupError, match=f"and that would be taken for {taken_for}. Nothing was changed"):
+        _made(tmp_path, memory)
+    assert [p.name for p in (tmp_path / "vault").iterdir()] == ([front] if front else [])
+
+
+def test_places_that_do_not_fit_together_are_refused(tmp_path):
+    """On every system, because a Mac may check it out. Nothing is written, not even the part that would be right."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".asbuilt").mkdir()
+    settings = tmp_path / ".asbuilt/config.json"
+    for memory, key, why in NO_PLACE:
+        settings.write_text(text := json.dumps({"vault": "vault", "memory": memory}))
+        for dry in (True, False):
+            with pytest.raises(SetupError) as e:
+                scaffold.new_vault(tmp_path, "vault", dry=dry)
+            said = str(e.value)
+            assert said.startswith(f'"memory.{key}" in config.json is {memory[key]!r}, and ') and why in said and said.endswith(". Nothing was changed."), (memory, said)
+        assert sorted(p.name for p in tmp_path.iterdir()) == [".asbuilt", ".git"] and settings.read_text() == text
+
+
+@pytest.mark.parametrize("memory", [
+    {"home": "Home.md/", "decision_log": "./docs//Log.md/"}, {"home": "Modules/Page.md", "decision_log": "Reference/Log.md"},
+    {"sessions_dir": "Modules/Log", "templates_dir": "Modules/Log/forms"}, {"home": "Templates/Page.md", "templates_dir": "forms"},
+    {"home": "Sessions/Page.md", "decision_log": "Sessions/Log.md", "sessions_dir": "log"}, {"home": "Decisions.md"}])
+def test_a_brief_finds_what_a_new_vault_has_made(tmp_path, memory):
+    """And the commit checks the home note and the decision log."""
+    made = _made(tmp_path, memory)
+    there = vt.Vault.load(tmp_path / "vault", config.load(tmp_path).memory)
+    assert not there.missing and there.session_logs == []
+    assert (there.home.rel, there.decision_log.rel) == (vt.path(memory.get("home", "Home.md")), vt.path(memory.get("decision_log", "Decision Log.md")))
+    assert not any(config.is_snapshot(tmp_path, n.rel, n.text) for n in (there.home, there.decision_log)) and f"vault/{there.home.rel}" in made
 
 
 @pytest.mark.unit

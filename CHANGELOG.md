@@ -10,14 +10,50 @@ What changed for people who use asbuilt. How to upgrade is in
   were misread without a word: `"ignore_paths": "*.md"`, a string where a list belongs, was read letter by letter, and its
   `*` left out every file, so nothing was checked. An empty name, `"vault": ""`, was taken for no vault at all, and commits passed
   unchecked. If the message comes up after the upgrade, check what the setting was meant to do: it may have done something else. A key that is `null` counts as left out. `init` puts a wrong `vault` or `gate` right if
-  you give it `--vault` or `--gate`, and refuses to run while another setting is wrong. The key `memory` is taken, for a later
-  version: nothing uses it yet, but its values are checked like the others.
+  you give it `--vault` or `--gate`, and refuses to run while another setting is wrong.
 - A `config.json` that isn't UTF-8, is nested too deeply, or holds a number of thousands of digits stops every command with a
   message. `verify` ended in a traceback, and with 1, which says that a note needs somebody.
 - A config file with a line of many thousand opening brackets is read at once. It took seconds.
 - `signatures` reads Python files that begin with a byte-order mark. It saw no names in them, so their changes were not listed.
 - `coverage` also says of a mention that it waits for a `.toml` file which isn't `git add`ed yet, as it did for `.json` and code.
 - Names in a file with a line break in its path are found.
+
+**A vault with names of its own**
+
+`brief` finds the home note, the decision log and the session logs by the names that vaults have, and still needs no setting. A vault that
+uses others can say so in `.asbuilt/config.json`, with paths in the vault. Each of these can be left out:
+
+```json
+"memory": {
+  "home": "guide/Front page.md",
+  "decision_log": "adr/Log.md",
+  "sessions_dir": "journal",
+  "templates_dir": "forms",
+  "home_max_words": 3000
+}
+```
+
+- `brief` reads those, and the gate goes by them when it says that a home note has grown too long to read first. That is at 2,000 words
+  without the setting, and never with `0`.
+- What a setting names is all that counts. If there is no note there, `brief` says so, and doesn't take another one for it.
+- `new-vault` makes the notes and folders in those places if the settings are there before it runs, and leaves the logs and templates
+  there unchecked. Obsidian's templates point to the same folder.
+- `new-vault` refuses places that can't work, and then writes nothing: a home note or a decision log whose name doesn't end in `.md`, that
+  is in `.trash/`, or that would be among the session logs or the templates, where nothing checks it; two things in one place; and names
+  that differ only in upper and lower case (`docs/` and `Docs/`, or `sessions` where the vault has `Sessions`), because a Mac takes them
+  for the same.
+
+**`brief`**
+
+- It names notes that it passed over without a word: those that were stamped as a dated record and no longer are one, so that nothing
+  checks them until `asbuilt ack` does, and those that the check can't say anything about.
+- A note that was bound as found, and that nobody ever read against its code, isn't listed as checked because a comment in that code
+  has changed.
+- A decision log or a template in a folder of session logs, and what is in `.trash/`, isn't shown as a session log. With another branch it
+  could be.
+- With a merge conflict in the stamps it says that nothing was checked, and prints everything else, as with one in `drift.lock`. It
+  printed only the error.
+- When something goes wrong in it, it ends at once. It could wait three minutes for drift first.
 
 **Commands that run at the same time**
 
