@@ -3,6 +3,31 @@
 What changed for people who use asbuilt. How to upgrade is in
 [the guide](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#upgrading).
 
+## Unreleased
+
+**`signatures`: what an exported namespace exports is listed by itself**
+
+- A function in `export namespace Geo` is `Geo.area`, with the signature that it would have outside, and so are classes, types, constants
+  and namespaces in it. The namespace was one signature with everything that is in it, so a change in the body of a function, or to a
+  name that isn't exported, was listed as a change of `Geo`. **If you have a rule for `Geo`, look for `Geo.` as well.**
+- `export namespace A.B` and `export declare namespace` are listed. They were left out. In the second, as in a `.d.ts` file, everything
+  counts as exported unless an `export { … }` says what is.
+- What a class or a function shares its name with as a namespace is listed only if it is exported there.
+
+**`brief`**
+
+- In a sparse checkout that leaves out `drift.lock`, it finds the notes for what was worked on lately, and those about a file. It reads
+  that file once now.
+- It says so if a pattern in `snapshot_globs` makes the home note a dated record, or the decision log that `memory` names. Nothing checks
+  them then. `new-vault` refuses such places, but `config.json` can be edited later.
+
+**Names with accents on a Mac**
+
+- macOS can keep `é` as two characters, where git has one. `brief` and `coverage` took a note with such a name for one that nothing checks.
+- `ack`, `check` and `stamp` take such a name as the shell completes it. `ack` said "acked and staged", made records under a second name,
+  and the commit was still blocked.
+- `snapshot_globs` finds a name in either form.
+
 ## 0.6.0
 
 **A project from before 0.5 goes through 0.5.1 first**
