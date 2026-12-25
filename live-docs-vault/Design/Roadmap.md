@@ -2,7 +2,7 @@
 type: design
 status: active
 authority: specifies
-summary: "Roadmap from the adopter study. Steps 1–4 (fixes, the name asbuilt and a new README, a quieter gate, a briefing for fresh agents) are built as 0.2.3–0.5.0, with what they measured. Step 5 (per-claim freshness, anchors beyond this repo's code) is proposed."
+summary: "Roadmap from the adopter study. Steps 1–4 (fixes, the name asbuilt and a new README, a quieter gate, a briefing for fresh agents) are built as 0.2.3–0.5.0, with what they measured. Step 5 (per-claim freshness, an audit command) is being built as 0.7.0, in five stages."
 created: 2026-12-22
 updated: 2026-12-25
 reviewed: 2026-12-22
@@ -11,7 +11,7 @@ tags: [live-docs, design, roadmap]
 
 # Roadmap
 
-Proposed by an agent from [[Adopter Study 2026-12]]; the user accepted the order on 2026-12-22 and asked for steps 1–4 to be built (D25). Step 5 is still a proposal. The IDs are rows in [[Decision Log]], which also says how each was built.
+Proposed by an agent from [[Adopter Study 2026-12]]; the user accepted the order on 2026-12-22 and asked for steps 1–4 to be built (D25). Step 5 is being built as 0.7.0 (D56), but for P51. The IDs are rows in [[Decision Log]], which also says how each was built.
 
 **Status, 2026-12-23: steps 1–4 are built** as 0.2.3 to 0.5.0, and released. What each step measured is in its section.
 

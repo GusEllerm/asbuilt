@@ -8,7 +8,8 @@ What changed for people who use asbuilt. How to upgrade is in
 **`brief <words or paths>` looks in all of a note, and says which section to read**
 
 - It ranked notes by their titles, summaries and headings. Now it reads all of their text, by section, and a word that few sections have
-  counts for more (BM25). On 342 tasks from the history of one project, a right note was among the first three for 88%, up from 54%.
+  counts for more (BM25). On 342 tasks from the history of one project, a right note was among the first three for
+  88%, up from 54%. On 186 later ones that weren't used while building it, for 85%, up from 49%.
 - Beside each note is the section that says most about the task: `Relay.md (§ When it stops)`.
 - A function or class counts for more the fewer notes are bound to it. It counted the same if thirty notes were. A file or folder that the
   task names counts for more than any words, also in the middle of a sentence.
