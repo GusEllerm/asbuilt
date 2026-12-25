@@ -30,6 +30,7 @@ class StampResult:
     lost: list[tuple[str, int, str]] = field(default_factory=list)  # (mention, line, why) bound until now, and still in the note
     turned: list[tuple[str, int, str, str]] = field(default_factory=list)  # (mention, line, what it meant, what it means now): files, or names in one
     left: dict[str, list[str]] = field(default_factory=dict)  # words that are names of code written after the note: not bound by `rebind`
+    unread: list[tuple[str, int, str]] = field(default_factory=list)  # (mention, line, its file, which doesn't parse): still as last checked
 
     def dropped(self) -> dict[str, str]:
         """What nothing checks any more since this stamp: why → the mentions."""
@@ -118,6 +119,11 @@ def _unbind(records: RecordStore, note: str, targets: list[str]) -> None:
             pass
 
 
+def _asks_unparsed(target: str) -> bool:
+    lang = langs.backend_for(target.split("#", 1)[0])
+    return lang is not None and lang.unparseable_is_changed
+
+
 def _stamp(records: RecordStore, code: CodeView, note: str, by: str, verdict: str | None, reason: str, file_anchors: bool,
            idx: sy.SymbolIndex | None, only_if_changed: bool, rules: bool) -> StampResult:
     ws = records.ws
@@ -142,11 +148,13 @@ def _stamp(records: RecordStore, code: CodeView, note: str, by: str, verdict: st
 
     # A dated record binds nothing, so acking a note that was one binds it for the first time.
     ack = verdict == st.ACK and not rules and not (previous and previous.snapshot)
-    unseen = ack and by in st.MECHANICAL
-    p = plan(ws, note, text, idx or sy.index_worktree(repo), previous, file_anchors=file_anchors, ack=ack, unseen=unseen, rules=rules, code=code)
+    p = plan(ws, note, text, idx or sy.index_worktree(repo), previous, file_anchors=file_anchors, ack=ack, rules=rules, code=code)
     quals, raws = p.quals, p.raws
-    # The bindings to a file that can't be read here. Only a person can say that the note is right about it as it is now.
-    held = p.carried if unseen else {}
+    # The bindings to a file that doesn't parse stay as they were, whoever stamps. drift has a fingerprint for many such files, and with
+    # that the note would pass for checked against them. But the check asks about every change of a config file that doesn't parse, so a
+    # person has to be able to answer for one as it is now. The keys in it that the note names stay as they were all the same.
+    held = {t: b for t, b in p.carried.items() if not _asks_unparsed(t)}
+    unread = [(raw, line, t.split("#", 1)[0]) for t in sorted(held) for raw, line in raws[t]]
     sigs = {t: b.sig for t, b in held.items()}
     failed: list[str] = []
     fallback: list[str] = []
@@ -157,9 +165,6 @@ def _stamp(records: RecordStore, code: CodeView, note: str, by: str, verdict: st
             raise  # it says nothing about this target: never record a stamp that is unbound because of that
         except drift_io.DriftError as e:
             path = target.split("#", 1)[0]
-            if target in p.carried:
-                sigs[target] = p.carried[target].sig  # which drift.lock still has
-                continue
             if "#" in target and langs.whole_file(path) and "cannot compute fingerprint" in str(e):
                 # drift can't fingerprint this symbol (JSX in a .js file, a declaration form it doesn't
                 # parse): bind the file and let the member hashes carry the substance (P24's pattern).
@@ -181,7 +186,7 @@ def _stamp(records: RecordStore, code: CodeView, note: str, by: str, verdict: st
     bindings: dict[str, st.Binding] = {}
     for target, sig in sorted(sigs.items()):
         if target in held:
-            bindings[target] = held[target]
+            bindings[target] = replace(held[target], qualnames=quals[target])  # an edit may name more of it
             continue
         deco = ""
         members: dict[str, str] = {}
@@ -190,7 +195,7 @@ def _stamp(records: RecordStore, code: CodeView, note: str, by: str, verdict: st
         if langs.backend_for(path) and (repo / path).exists():
             src = (repo / path).read_text(encoding="utf-8", errors="replace")
             if "#" in target:
-                deco = was.deco if was else astdiff.decorator_hash(src, target.split("#", 1)[1], path=path)
+                deco = astdiff.decorator_hash(src, target.split("#", 1)[1], path=path)
             for q in quals.get(target, []):
                 if not q:
                     continue
@@ -209,13 +214,13 @@ def _stamp(records: RecordStore, code: CodeView, note: str, by: str, verdict: st
                  dangling=p.dangling, ambiguous=sorted({r.mention.raw for r in p.ambiguous}))
     first_look = previous is not None and previous.reason == st.FOUND != reason
     if only_if_changed and previous is not None and _says_the_same(previous, s) and not first_look:
-        return StampResult(previous, len(bindings), failed, True, p.ambiguous, left=p.left)
+        return StampResult(previous, len(bindings), failed, True, p.ambiguous, left=p.left, unread=unread)
     for old in records.former_names(note):
         records.forget(old)
     records.put(s)
     told = set(previous.ambiguous) if previous else set()  # said once, when it was written; coverage keeps listing it
     return StampResult(s, len(bindings), failed, False, p.ambiguous, [r for r in p.ambiguous if r.mention.raw not in told], p.lost,
-                       _turned(previous, s, p), p.left)
+                       _turned(previous, s, p), p.left, unread)
 
 
 def _turned(before: st.Stamp | None, now: st.Stamp, p: Plan) -> list[tuple[str, int, str, str]]:
@@ -234,6 +239,15 @@ def said(r: StampResult) -> list[str]:
     out += [f"{r.stamp.note}: nothing checks {those} any more{why}" for why, those in r.dropped().items()]
     out += [f"{r.stamp.note}: drift could not bind {f}" for f in r.failed]
     return out
+
+
+def unread_lines(r: StampResult) -> list[str]:
+    """What a stamp doesn't say, for whoever asked for it. The gate and a bare `ack` say it of every note that they looked at."""
+    names: dict[str, list[str]] = {}
+    for raw, line, path in r.unread:
+        names.setdefault(path, []).append(f"`{raw}` (line {line})")
+    return [f"{r.stamp.note}: {path} can't be parsed, so this doesn't cover {', '.join(dict.fromkeys(those))}. That stays bound as it was "
+            "last checked: put the file right, and the gate asks if it changed" for path, those in names.items()]
 
 
 def ambiguous_lines(note: str, ambiguous: list[sy.Resolution], limit: int = 8) -> list[str]:

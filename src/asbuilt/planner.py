@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import functools
+import re
 import sys
 from collections import defaultdict
 from collections.abc import Set
@@ -38,13 +39,13 @@ class Plan:
 
 
 def plan(ws: Workspace, note: str, text: str, idx: sy.SymbolIndex, previous: st.Stamp | None, *, file_anchors: bool = False,
-         ack: bool = False, unseen: bool = False, rules: bool = False, code: CodeView | None = None) -> Plan:
+         ack: bool = False, rules: bool = False, code: CodeView | None = None) -> Plan:
     """What `text` binds, given what the note bound before. A mention that meant code in one file still means
     that code: another file or function that has the name by now is not what it was about. In an `ack` the
     whole text is the one that was stamped, so whatever it bound stays bound where the code still is; a
-    comment-only commit must not drop a binding because a rule changed. `unseen`: an ack that nobody made who has
-    read the note, so a name whose file can't be read stays bound to that. `rules`: bind by the rules alone.
-    `code`: from whoever plans more than one note."""
+    comment-only commit must not drop a binding because a rule changed. `rules`: bind by the rules alone. In each
+    case what was bound to a file that doesn't parse now stays as it was while the note names it. `code`: from whoever
+    plans more than one note."""
     code = code or CodeView(ws)
     repo, git_repo, vault_rel, doc = ws.files_root, ws.git_root, ws.vault_rel, ws.doc(note)
     mode = "file" if file_anchors else ws.config.path_anchors
@@ -70,9 +71,6 @@ def plan(ws: Workspace, note: str, text: str, idx: sy.SymbolIndex, previous: st.
     whole = {(raw, t) for t, b in bindings.items() if "#" not in t and "" in b.qualnames
              for raw, _ in mentioned.get(t, [])} if ack else set()
 
-    # Mentions of code in a file that can't be read now. That another file has the name says nothing.
-    unread = {raw for raw, files in before.items() if any(map(broken, files))} if unseen else set()
-
     out = Plan(defaultdict(list), defaultdict(list), [], [], [], {}, [], {}, moved_to, [])
     means: dict[tuple[str, str], set[str]] = defaultdict(set)  # (mention of a name, file) → what it is there
     unresolved: dict[str, mn.Mention] = {}
@@ -87,12 +85,36 @@ def plan(ws: Workspace, note: str, text: str, idx: sy.SymbolIndex, previous: st.
                                                        and r.mention.raw not in {*before, *awaited}]) if rules and previous is not None else None
     if as_written:
         rs = sy.resolve_note(doc, text, idx, ms, before, keep=1, files=files, weigh=as_written)
+    # A file that doesn't parse defines nothing, or only some of what is in it: what was bound to it stays, as it was when it did.
+    # That another file has such a name says nothing then, nor that the file itself is called that.
+    old = sy.respelled(ms, before)
+    known = {*before, *previous.unresolved, *previous.ambiguous} if previous else set()
+
+    def left(r: sy.Resolution, path: str, b: st.Binding) -> bool:
+        """Whether that code isn't in the file any more, whatever else is wrong there: an edit says so, or its name is nowhere in the
+        text, and the one other file that has the name has the code just as it was."""
+        return r.rule.endswith(sy.NAMED) or bool(r.candidates) and r.status != sy.AMBIGUOUS and not any(
+            q.rsplit(".", 1)[-1] in (idx.read(path) or "") for q in b.qualnames) and all(
+            astdiff.member_matches(b.members.get(c.qualname, ""), idx.read(c.path), c.qualname, path=c.path) for c in r.candidates)
+
+    def stays(r: sy.Resolution, path: str, raws: list[list[Any]], b: st.Binding) -> bool:
+        m = r.mention
+        if any(m.raw == raw for raw, _line in raws):
+            return not left(r, path, b)
+        return m.raw not in known and (path in old.get(m.raw, ()) or all(broken(c.path) for c in r.candidates)) and rewritten(m, b, raws, path)
+
+    staying = {t: [r.mention for r in rs if stays(r, path, mentioned.get(t, []), b)] for t, b in bindings.items() if broken(path := t.split("#", 1)[0])}
+    held = {id(m) for those in staying.values() for m in those}
     for r in rs:
         raw = r.mention.raw
+        if id(r.mention) in held:  # and until 0.4 a name was bound in every file that has it: in those that can be read it still is
+            r = replace(r, candidates=tuple(c for c in r.candidates if c.path in old.get(raw, ()) and not broken(c.path)))
+            if not r.candidates:
+                continue
         if as_written and (later := as_written.newer.get(id(r.mention))) and not could_bind(r):
             unresolved[raw] = r.mention
             out.left[raw] = sorted({f"{c.path}#{c.qualname}" for c in later.candidates})
-        elif r.status == sy.UNRESOLVED or raw in unread and not {c.path for c in r.candidates} <= before[raw].keys():
+        elif r.status == sy.UNRESOLVED:
             unresolved[raw] = r.mention
         elif ack and previous and raw not in before and not sy.names_code(r.mention) and not (raw in awaited and sy.expired(r)):
             # A word, and code that came later has it: it waits as before, if it did.
@@ -115,13 +137,11 @@ def plan(ws: Workspace, note: str, text: str, idx: sy.SymbolIndex, previous: st.
                 out.raws[t].append([raw, r.mention.line])
                 if r.mention.kind != mn.PATH:  # a path means the file, whatever that exports
                     means[raw, c.path].add(q)
-    for t, b in bindings.items():
-        # A file that doesn't parse defines nothing: what was bound to it stays, as it was when it did.
-        mine = [[m.raw, m.line] for m in ms if m.raw in {*unresolved, *unread} and any(m.raw == r for r, _ in mentioned.get(t, []))]
-        if (mine or t in out.quals) and broken(t.split("#", 1)[0]):
-            out.quals[t] += [q for q in b.qualnames if mine and q not in out.quals[t]]
-            out.raws[t] += [x for x in mine if x not in out.raws[t]]
-            out.carried[t] = b
+    for t, those in staying.items():
+        if those or t in out.quals:
+            out.quals[t] += [q for q in bindings[t].qualnames if those and q not in out.quals[t]]
+            out.raws[t] += [[m.raw, m.line] for m in those]
+            out.carried[t] = bindings[t]
     bound = out.bound
     out.unresolved = sorted(unresolved.keys() - bound)
     told = {r.mention.raw for r in out.ambiguous}
@@ -266,3 +286,30 @@ class _AsWritten:
         self.newer[id(r.mention)] = r
         # Nobody said that the word is about the older code, and that newer code has the name too is no reason to think so.
         return replace(old, status=sy.UNRESOLVED, candidates=()) if len({c.path for c in old.candidates}) == 1 else old
+
+
+def names_in(m: mn.Mention) -> list[str]:
+    return re.split(r"[.#]", m.symbol or m.text)
+
+
+def rewritten(m: mn.Mention, b: st.Binding, raws: list[list[Any]], path: str) -> bool:
+    """Whether a mention that an edit brought says in another way what a binding was made from: `load(path)`, `Store.load` or
+    `src/store.py#load` for `Store.load()`. Not whether it is about another part of that code, or of another class. By the names only,
+    as the code may be gone."""
+    was = [x for raw, _line in raws for x in mn.mentions(f"`{raw}`")]
+    if m.kind == mn.PATH and not is_path_of(m, path):
+        return False
+    if m.kind == mn.PATH and not m.symbol:
+        return any(x.kind == mn.PATH and not x.symbol for x in was)
+    *whose, name = names_in(m)
+    same = [n for n in [*(q.split(".") for q in b.qualnames), *map(names_in, was)] if n[-1] == name]
+    owners = {n[-2] for n in same if len(n) > 1}
+    return bool(same) and not (owners and whose and whose[-1][:1].isupper() and whose[-1] not in owners)
+
+
+def is_path_of(m: mn.Mention, path: str) -> bool:
+    t = m.text.removeprefix("./")
+    if t.startswith("@"):  # a tsconfig alias (@/components/Card, @components/Card) names a path below a root
+        t = t[1:].lstrip("/")
+    stem, t_stem = langs.strip_ext(path), langs.strip_ext(t)
+    return bool(t) and (path == t or path.endswith("/" + t) or stem == t_stem or stem.endswith("/" + t_stem))

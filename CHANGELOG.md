@@ -30,6 +30,14 @@ What changed for people who use asbuilt. How to upgrade is in
   the file that it was about to write. The other way round it says that both run on your machine, because the others need the one in
   `settings.json`.
 
+**A syntax error no longer costs a note what it was bound to**
+
+- While a file doesn't parse, what a note names in it stays bound as it was last checked. An `ack` with a reason, an edit of the note or
+  `asbuilt stamp` could drop it (`walk()` in `walk.py`), bind the name to another file that has one, or record the broken file as checked.
+  A change to that code could then pass. `ack` now says that it doesn't cover such a file, and once the file parses again the gate and
+  `verify` ask if the code changed. If the code can't be found in a broken Python file at all, the gate stops the commit, as before. An
+  `ack` settles that only if the name is gone from the file and one other file has the same code.
+
 ## 0.6.1
 
 **`signatures`: what an exported namespace exports is listed by itself**
