@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from asbuilt import arrivals, audit as au, checker as ck, cli, config, drift_io, githook, gitx, install, moves, staged, stamp as stp, stamps as st, workspace, writer
+from asbuilt import arrivals, audit as au, checker as ck, cli, config, drift_io, githook, gitx, hooks, install, moves, staged, stamp as stp, stamps as st, workspace, writer
 from asbuilt.coverage import coverage
 from asbuilt.hooks import pre_commit, read_gate, stop_heads_up
 from asbuilt.workspace import RecordStore, SnapshotSession, Workspace
@@ -839,7 +839,7 @@ def test_records_under_a_second_spelling_are_settled_by_an_ack(two_names, first,
     _commit(r, blocked=True)
     assert f"asbuilt ack A.md {shlex.quote(ONE)} -m" in capsys.readouterr().out  # once, by the name that an ack finds
     cli.main(args)
-    assert f"dropped the records under another spelling of the name: {ONE}\n" in capsys.readouterr().out
+    assert f"joined the records under another spelling of the name: {ONE}\n" in capsys.readouterr().out
     assert _named(r) == ([ONE], [ONE]) and not gitx.unstaged_files(r)
     if ONE not in args:
         assert _state(r, ONE).state == ck.CHANGED  # nobody has answered for it yet
@@ -854,7 +854,223 @@ def test_records_under_a_second_spelling_are_settled_by_the_gate_and_by_compact(
     _git(r, "checkout", "--", ".")
     _sub(r, "src/pkg/a.py", "return x", "return x ")  # nothing to ask or to stamp
     _commit(r)
-    assert _named(r) == ([ONE], [ONE]) and not gitx.changed_files(r) and _verify() == 0
+    assert _bound(r) and not gitx.changed_files(r) and _verify() == 0  # two that say the same are one
+
+
+LATER = "2099-01-01T00:00:00Z"
+
+
+def _second(r, then, stamped=LATER):
+    """The records that `then` makes of the note, under its second spelling and beside those that it had, as `ack` on a Mac left them."""
+    lock, path = r / "drift.lock", r / STAMPS
+    had = lock.read_text(), path.read_text()
+    then()
+    made, stamp = [b for b in lock.read_text().split("[[")[1:] if ONE in b], replace(st.load(r / V).latest(ONE), note=TWO, stamped=stamped)
+    lock.write_text("[[".join([had[0].rstrip("\n") + "\n\n", *(b.replace(ONE, TWO) for b in made)]))
+    path.write_text(had[1])
+    st.put(r / V, stamp)
+    _git(r, "add", "drift.lock", STAMPS)
+    assert _named(r) == ([TWO, ONE],) * 2
+
+
+def _bound(r):
+    """What the note is bound to, by drift.lock and by its one stamp, which agree."""
+    s, = st.load(r / V, as_written=True).for_note(ONE)
+    assert _named(r) == ([ONE], [ONE]) and {t: b.sig for t, b in s.bindings.items()} == {t: sig for (d, t), sig in drift_io.lock(r).items() if d == f"{V}/{ONE}"}
+    return s
+
+
+@pytest.mark.parametrize("settle", ["gate", "ack", "compact", "rebind"])
+def test_an_ack_under_a_second_spelling_that_is_the_newer_one_counts(repo, settle, capsys):
+    """It was dropped, because git's spelling had records too, and with it what somebody had answered."""
+    _note(repo, "Uses `foo()`.", ONE)
+    _commit(repo)
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _git(repo, "add", "-A")
+    assert cli.main(["ack", "A.md", "-m", "still so"]) == 0
+    _second(repo, lambda: cli.main(["ack", ONE, "-m", "I read it"]))
+    capsys.readouterr()
+    if settle != "gate":
+        assert cli.main([settle]) == 0
+        assert settle == "compact" or f"joined the records under another spelling of the name: {ONE}\n" in capsys.readouterr().out
+        _git(repo, "add", "-A")
+    _commit(repo)
+    assert _verify() == 0 and _state(repo, ONE).state == ck.FRESH
+    assert stp.compact(repo, V) == ((3 if settle == "compact" else 4), 3)  # the others leave both stamps, as a merge does
+    s = _bound(repo)
+    assert (s.reason, s.stamped, s.acks) == ("I read it", LATER, 1)
+    _sub(repo, "src/pkg/a.py", "return x + 1", "return x + 2")
+    _commit(repo, blocked=True)
+
+
+def test_an_older_ack_under_a_second_spelling_undoes_nothing(repo):
+    _note(repo, "Uses `foo()`.", ONE)
+    _commit(repo)
+    _second(repo, lambda: None, "2001-01-01T00:00:00Z")
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _git(repo, "add", "-A")
+    stp.stamp(repo, V, ONE, by="t", verdict=st.ACK, reason="I read it")
+    assert cli.main(["ack", "A.md", "-m", "still so"]) == 0
+    _commit(repo)
+    assert stp.compact(repo, V)[1] == 3 and _bound(repo).reason == "I read it" and _verify() == 0
+
+
+def test_code_that_a_note_names_only_by_its_second_spelling_is_still_asked_about(repo, capsys):
+    """The newer records were dropped with the binding to `bar`, and the commit that changed `bar` went through."""
+    _note(repo, "Uses `foo()`.", ONE)
+    _commit(repo)
+    _note(repo, "Uses `foo()` and `bar()`.", ONE)
+    _second(repo, lambda: stp.stamp(repo, V, ONE, by="t"))
+    _git(repo, "commit", "-qam", "past the gate")
+    _sub(repo, "src/pkg/a.py", "return y", "return y + 1")
+    _commit(repo, blocked=True)
+    assert f"asbuilt ack B.md {shlex.quote(ONE)} -m" in capsys.readouterr().out
+    assert cli.main(["ack", ONE, "B.md", "-m", "still so"]) == 0
+    _commit(repo)
+    assert _bound(repo).bindings.keys() == {"src/pkg/a.py#foo", "src/pkg/a.py#bar"}
+
+
+def test_a_note_bound_as_found_does_not_answer_for_the_one_that_somebody_read(repo):
+    """`stamp --all` took a note that was acked under its second spelling for one that was never stamped. That stamp is the newer one, and
+    it was made after the code had changed."""
+    _note(repo, "Uses `foo()`.", ONE)
+    _commit(repo)
+    read = st.load(repo / V).latest(ONE)
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    stp.stamp(repo, V, ONE, by="t", verdict=st.ACK, reason="x")
+    found, lock = replace(st.load(repo / V).latest(ONE), reason=st.FOUND, stamped=LATER), (repo / "drift.lock").read_text()
+    sig = lambda s: s.bindings["src/pkg/a.py#foo"].sig
+
+    def joined(*stamps):
+        st.forget(repo / V, ONE)
+        path = repo / STAMPS
+        path.write_text(path.read_text() + "".join(s.to_json() + "\n" for s in stamps))
+        head, *bindings = lock.split("[[")
+        (repo / "drift.lock").write_text("[[".join([head, *(b for b in bindings if ONE not in b), *(gitx.lock_block(f"{V}/{s.note}", "src/pkg/a.py#foo", sig(s)).join(
+            ("bindings]]\n", "\n\n")) for s in stamps)]))
+        assert _named(repo) == ([TWO, ONE],) * 2
+        RecordStore.at(repo, V).one_name()
+        return st.load(repo / V, as_written=True).for_note(ONE)
+    for a, b in ((ONE, TWO), (TWO, ONE)):
+        assert joined(replace(found, note=a), replace(read, note=b)) == [read] == [_bound(repo)] and _state(repo, ONE).state == ck.CHANGED
+    other = replace(read, note=TWO, note_hash="of an earlier text")
+    assert joined(found, other) == [replace(other, note=ONE), found] and _state(repo, ONE).state == ck.FRESH  # nobody has read this one
+    assert joined(found, replace(found, note=TWO, stamped="2098-01-01T00:00:00Z"))[1] == found
+
+
+@pytest.mark.parametrize("lock, stamps", [(ONE, TWO), (TWO, ONE)], ids=["the stamp is the second", "the binding is the second"])
+def test_records_of_which_each_has_another_spelling_are_put_together(two_names, lock, stamps):
+    """Whichever of the two was under the second one was dropped, and there was no other."""
+    r = two_names()
+    p = r / "drift.lock"
+    head, *bindings = p.read_text().split("[[")
+    p.write_text("[[".join([head, *(b for b in bindings if b.isascii() or lock in b)]))
+    st.forget(r / V, ONE if stamps == TWO else TWO)
+    assert _named(r) == ([lock], [stamps])
+    _git(r, "commit", "-qam", "half and half")
+    before = st.load(r / V, as_written=True).latest(stamps)
+    assert stp.compact(r, V) == (3, 3) and _bound(r) == replace(before, note=ONE)
+    _git(r, "checkout", "--", ".")
+    _sub(r, "src/pkg/a.py", "return x", "return x + 1")
+    _commit(r, blocked=True)
+    assert cli.main(["ack", ONE, "A.md", "-m", "still so"]) == 0
+    _commit(r)
+    assert _bound(r).acks == 1 and _verify() == 0
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_code_that_arrives_binds_a_note_that_waited_under_a_second_spelling(two_names, first, capsys):
+    """What waited was looked up by the old name, and by then the records had the other."""
+    r = two_names(first)
+    _note(r, "Uses `foo()`, and `later()` and `more()` once they are there.", ONE)
+    stp.stamp(r, V, ONE, by="t")
+    waits = st.load(r / V).latest(ONE)
+    st.put(r / V, replace(waits, note=TWO, unresolved=["more()"] if first else waits.unresolved))
+    if not first:
+        st.forget(r / V, ONE)
+        drift_io.unlink(r, f"{V}/{ONE}", "src/pkg/a.py#foo")
+    _git(r, "commit", "-qam", "it waits")
+    assert waits.unresolved == ["later()", "more()"] and _named(r) == ([TWO, ONE] if first else [TWO],) * 2
+    (r / "src/pkg/b.py").write_text("def later():\n    return 1\n\n\ndef more():\n    return 2\n")
+    _commit(r)
+    assert f"now on they are checked. Read whether they describe it as it was built: {ONE} (`later()`, `more()`)" in capsys.readouterr().out
+    assert _bound(r).bindings.keys() == {"src/pkg/a.py#foo", "src/pkg/b.py#later", "src/pkg/b.py#more"}
+
+
+def test_a_note_that_is_known_under_a_second_spelling_is_not_stamped_as_if_nobody_had(two_names, capsys):
+    r = two_names(first=False)
+    was = st.load(r / V, as_written=True).latest(TWO)
+    assert stp.unstamped(r, V) == [] and cli.main(["stamp", "--all"]) == 0 and capsys.readouterr().out == "every committed note has a stamp\n"
+    _note(r, "Uses `bar()`.", "New.md")
+    _git(r, "add", "-A")
+    _git(r, "commit", "-qm", "past the gate")
+    assert stp.unstamped(r, V) == ["New.md"] and cli.main(["stamp", "--all"]) == 0
+    assert _bound(r) == replace(was, note=ONE) and st.load(r / V).latest("New.md").reason == st.FOUND
+    assert not gitx.unstaged_files(r)
+
+
+def test_rebind_goes_by_one_spelling(two_names, capsys):
+    r = two_names(first=False)
+    was = st.load(r / V, as_written=True).latest(TWO)
+    for by, bound, reason in (("nothing to bind", was, was.reason), ("an old rule", replace(was, unresolved=["old()"], reason="mine"), "rebind")):
+        st.put(r / V, bound)
+        _git(r, "commit", "-qam", by, "--allow-empty")
+        assert cli.main(["rebind", "--reason", "rebind"]) == 0
+        out = capsys.readouterr().out
+        assert f"joined the records under another spelling of the name: {ONE}\nThen: git add drift.lock " in out
+        assert _bound(r).reason == reason  # that of a stamp which is committed gives way, under whichever name that is
+        _git(r, "checkout", "--", ".")
+
+
+@pytest.mark.parametrize("asked", [["A.md", "-m", "still so", ONE, "-m", "still so"], []])
+def test_an_ack_that_fails_halfway_leaves_the_records_as_they_were(two_names, asked, monkeypatch, capsys):
+    """What it had written by then stayed, unstaged and without a word, and the next commit was blocked because of that."""
+    r = two_names()
+    _sub(r, "src/pkg/a.py", "return x", "return x + 1" if asked else "return x  # c")  # not staged, so there is no copy
+    before = [(r / p).read_bytes() for p in ("drift.lock", STAMPS)]
+    really, seen = drift_io.link, []
+
+    def link(repo, doc, target, **kw):
+        seen.append(_named(r))
+        if ONE in doc:
+            raise drift_io.DriftStopped("drift link timed out")
+        return really(repo, doc, target, **kw)
+    monkeypatch.setattr(drift_io, "link", link)
+    assert cli.main(["ack", *asked]) == 2
+    said = capsys.readouterr()
+    assert said.out == "" and "drift link timed out" in said.err
+    assert seen[0] == ([ONE], [ONE]) and len(seen) > 1  # they were joined, and A.md was acked
+    assert [(r / p).read_bytes() for p in ("drift.lock", STAMPS)] == before and gitx.unstaged_files(r) == ["src/pkg/a.py"]
+    monkeypatch.undo()
+    monkeypatch.chdir(r)
+    assert cli.main(["ack", *asked]) == 0
+    _commit(r)
+    assert _bound(r) and _verify() == 0
+
+
+def test_a_vault_whose_own_folder_has_an_accent(repo, tmp_path, monkeypatch, capsys):
+    """Typed from the root as the shell completes it, no note was found, and the hook for a note that is read said nothing about any."""
+    folder = f"docs/{TWO.removesuffix('.md')}"  # on Linux git has it in that form as well
+    (repo / V).rename(repo / folder)
+    (repo / ".asbuilt/config.json").write_text(json.dumps({"vault": folder}))
+    (repo / folder / TWO).write_text("# R\n\nUses `foo()`.\n")
+    (repo / "drift.lock").unlink()
+    (repo / folder / ".asbuilt/stamps.jsonl").unlink()
+    _commit(repo)
+    vault = config.vault_path(repo, folder)
+    in_git, = (p.rsplit("/", 1)[1] for p in gitx.paths(repo, "ls-files", "--", folder) if "sum" in p.rsplit("/", 1)[1])
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))
+    link = tmp_path / "link"
+    link.symlink_to(repo / folder)
+    for base in (folder, repo / folder, link):
+        assert stp.find_note(repo, vault, f"{base}/{TWO}") == hooks.in_vault(str(repo / base / TWO), repo, vault) == in_git
+        assert stp.find_note(repo, vault, f"{base}/A") == hooks.in_vault(str(repo / base / "A.md"), repo, vault) == "A.md"
+    assert hooks.in_vault(str(repo / "src/pkg/a.py"), repo, vault) is hooks.in_vault(str(repo / "README.md"), repo, vault) is None
+    _sub(repo, "src/pkg/a.py", "return x", "return x + 1")
+    _commit(repo, blocked=True)
+    assert cli.main(["ack", f"{folder}/{TWO}", f"{folder}/A.md", "-m", "still so"]) == 0
+    _commit(repo)
+    assert _verify() == 0
 
 
 @pytest.mark.parametrize("name", ["Gone.md", ONE])

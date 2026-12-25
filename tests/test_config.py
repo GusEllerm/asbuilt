@@ -11,6 +11,19 @@ from _helpers import V, _git, _sub
 
 
 @pytest.mark.unit
+@pytest.mark.unit
+def test_a_folder_is_the_same_however_it_is_reached(tmp_path):
+    vault = tmp_path / "docs/v"
+    (vault / "sub").mkdir(parents=True)
+    (tmp_path / "docs/v2").mkdir()
+    (tmp_path / "link").symlink_to(vault)
+    for folder in (vault, tmp_path / "link", tmp_path / "docs/../docs/v"):
+        assert config.inside(folder, vault / "sub/a.md") == config.inside(folder, tmp_path / "link/sub/a.md") == "sub/a.md"
+        assert config.inside(folder, vault / "new/b.md") == "new/b.md"  # that isn't there yet
+        assert config.inside(folder, tmp_path / "docs/v2/a.md") is config.inside(folder, vault) is None
+    assert config.inside(tmp_path / "none", tmp_path / "none/a.md") is None
+
+
 @pytest.mark.parametrize("note, glob", [("Re\u0301sume\u0301/1.md", "R\u00e9sum\u00e9/*"), ("R\u00e9sum\u00e9/1.md", "Re\u0301sume\u0301/*"),
                                         ("R\u00e9sum\u00e9/1.md", "R?sum?/*"), ("Re\u0301sume\u0301/1.md", "R[\u00e9]sum?/*")])
 def test_a_pattern_finds_a_name_in_either_unicode_form(note, glob):

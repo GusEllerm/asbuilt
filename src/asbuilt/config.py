@@ -217,6 +217,14 @@ def _on_disk(root: str, parts: tuple[str, ...]) -> str:
     return Path(*out).as_posix()
 
 
+def inside(folder: Path, path: Path) -> str | None:
+    """The rest of the path from this folder on, None if it doesn't go through it. That is decided by which folder it is, and not by how it is
+    written: the settings have `Café` as git does, and a path that was completed or listed on a Mac can have it in the disk's two characters."""
+    if not folder.is_dir():
+        return None
+    return next((path.relative_to(d).as_posix() for d in path.parents if d.is_dir() and os.path.samefile(d, folder)), None)
+
+
 def ignored(repo: str | Path, path: str, cfg: Config | None = None) -> bool:
     """Whether a repo-relative path is out of asbuilt's scope by `ignore_paths` (globs, e.g. "content/**"):
     it never resolves as a code mention, never binds, and a commit touching only such paths passes the gate

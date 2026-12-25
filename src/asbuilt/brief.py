@@ -18,6 +18,7 @@ import re
 import shlex
 import subprocess
 import threading
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import Future
 from pathlib import Path
@@ -260,16 +261,15 @@ class Brief:
         """What the check says of the vault, or why it couldn't run; and drift.lock as the check has read it, empty if it can't be read.
         It runs beside the rest, so it has a store of its own."""
         records = RecordStore(ws)
-        said: au.VaultAudit | str
+        try:
+            lock = records.lock
+        except drift_io.DriftError as e:
+            return str(e), {}
         try:
             audit = au.audit_vault(records, include_unchecked=True, include_ack_counts=True)
-            said = audit.failed or audit
+            return audit.failed or audit, lock
         except (au.CannotVerify, drift_io.DriftError, st.Unreadable) as e:
-            said = str(e)
-        try:
-            return said, records.lock
-        except drift_io.DriftError:
-            return said, {}
+            return str(e), lock
 
     def trust(self, audit: au.VaultAudit | str) -> None:
         if isinstance(audit, str):
@@ -369,10 +369,11 @@ class Brief:
     def matching(self, limit: int = 6) -> list[Note]:
         """Notes about the task: bound to a path it names, or using its words in the title, summary or headings."""
         score = vt.scores(" ".join(self.about), self.notes.values())
-        for a in self.about:
-            path = a.removeprefix(f"{self.repo.resolve()}/").removeprefix("./").rstrip("/")
+        one: Callable[[str], str] = lambda text: unicodedata.normalize("NFC", text)  # a Mac's shell completes a code file's name in the other form
+        for a in map(one, self.about):
+            path = a.removeprefix(one(f"{self.repo.resolve()}/")).removeprefix("./").rstrip("/")
             symbols = re.findall(r"[\w.]+", a)
-            for doc, target in self.bindings:
+            for doc, target in ((doc, one(target)) for doc, target in self.bindings):
                 file, _, sym = target.partition("#")
                 if path in (file, target) or file.startswith(path + "/") or sym and sym in symbols:
                     score[doc] = score.get(doc, 0) + 5

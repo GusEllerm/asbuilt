@@ -95,7 +95,9 @@ def cmd_rebind(args: argparse.Namespace) -> int:
         print(f"Nothing checks these any more{why}:\n  " + "\n  ".join(those))
     if r.failed:
         print("drift could not bind these:\n  " + "\n  ".join(r.failed))
-    if r.done:
+    if r.joined:
+        print(f"joined the records under another spelling of the name: {', '.join(r.joined)}")
+    if r.done or r.joined:
         print(f"Then: git add drift.lock {st.stamps_rel(args.repo, args.vault)} && git commit")
     return 0
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 import re
 import subprocess
 import unicodedata
@@ -37,16 +38,19 @@ def tracked(repo: str | Path, path: str) -> bool:
 def spelled(repo: str | Path, folder: str, names: Iterable[str]) -> dict[str, str]:
     """Paths in this folder that were found on the disk or typed, each with the way git writes it, which is how the records have it. On a
     Mac a file can be called `é` in two characters where git has one, and Tab completes a path with the two: `ack` then wrote records under
-    a second name, and the commit was still blocked. Git is asked only if there is such a name."""
+    a second name, and the commit was still blocked. The folder can be written either way too, so it is taken off by its depth. Git is asked
+    only if there is such a name."""
     out = {n: n for n in names}
     if odd := [n for n in out if not n.isascii()]:
+        folder = posixpath.normpath(folder)
         try:
             has = paths(repo, "ls-files", "--cached", "--others", "--exclude-standard", "--", f":(literal){folder}")
         except GitError:  # no repository
             return out
-        composed = {unicodedata.normalize("NFC", p): p.removeprefix(f"{folder}/") for p in has}
-        exact = set(has)
-        out |= {n: composed.get(unicodedata.normalize("NFC", f"{folder}/{n}"), n) for n in odd if f"{folder}/{n}" not in exact}
+        depth = 0 if folder == "." else folder.count("/") + 1
+        there = {p.split("/", depth)[-1] for p in has}
+        composed = {unicodedata.normalize("NFC", p): p for p in there}
+        out |= {n: composed.get(unicodedata.normalize("NFC", n), n) for n in odd if n not in there}
     return out
 
 

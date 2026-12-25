@@ -240,7 +240,7 @@ def test_rebind_replaces_whole_file_anchors_and_drops_orphans(ts_repo):
     cfg.write_text('{"vault": "vault", "path_anchors": "default-export"}\n')  # a rule under which it doesn't
     _git(ts_repo, "add", "-A"); _git(ts_repo, "commit", "-qm", "old-style stamps")
     r = au.rebind(ts_repo, V, reason="rebind")
-    assert r[:-2] == (["Modules/util.md"], [], [], 0, {}, [], {})
+    assert r[:-3] == (["Modules/util.md"], [], [], 0, {}, [], {})
     assert [x for xs in r.lost.values() for x in xs] == ["Modules/util.md: `src/lib/util.ts` (line 4)"]
     lock = drift_io.lock(ts_repo)
     assert ("vault/Modules/util.md", "src/lib/util.ts") not in lock  # orphan unlinked
@@ -248,7 +248,7 @@ def test_rebind_replaces_whole_file_anchors_and_drops_orphans(ts_repo):
     latest = st.load(ts_repo / V).latest("Modules/util.md")
     assert latest.verdict == st.ACK and latest.reason == "rebind" and "src/lib/util.ts" not in latest.bindings
     (ts_repo / "vault/Modules/util.md").write_text("# src/lib/util.ts\n\nNow only `mul`.\n")  # edited: left for its commit
-    assert au.rebind(ts_repo, V, reason="rebind") == ([], ["Modules/util.md"], [], 0, {}, [], {}, {}, [])
+    assert au.rebind(ts_repo, V, reason="rebind") == ([], ["Modules/util.md"], [], 0, {}, [], {}, {}, [], [])
 
 
 def test_a_move_is_benign_unless_the_note_names_the_old_file(ts_repo):

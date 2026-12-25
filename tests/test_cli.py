@@ -26,6 +26,8 @@ def test_a_note_can_be_named_from_the_vault_the_root_or_here(mini_repo, monkeypa
     assert {stp.find_note(mini_repo, "vault", n) for n in names} == {"Modules/a.md"}
     monkeypatch.chdir(mini_repo / "vault/Modules")
     assert stp.find_note(mini_repo, "vault", "a.md") == "Modules/a.md"
+    (mini_repo / "mods").symlink_to(mini_repo / "vault/Modules")  # a link from outside to a folder in it
+    assert stp.find_note(mini_repo, "vault", "../../mods/a.md") == stp.find_note(mini_repo, "vault", str(mini_repo / "mods/a")) == "Modules/a.md"
     for bad in ("Modules/none.md", "src/pkg/a.py", "../outside.md"):
         with pytest.raises(stp.StampError):
             stp.find_note(mini_repo, "vault", bad)

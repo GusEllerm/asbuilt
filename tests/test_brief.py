@@ -576,6 +576,27 @@ def test_a_note_with_an_accent_in_its_name(repo, capsys):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("typed, bound", [(TWO, ONE), (ONE, TWO)])
+def test_a_code_file_with_an_accent_finds_the_notes_about_it(tmp_path, typed, bound):
+    _write(tmp_path, "N.md", "# T\n")
+    _write(tmp_path, "Other.md", "# T\n")
+    for about in (f"src/{typed}.py", f"./src/{typed}.py", f"{tmp_path.resolve()}/src/{typed}.py", f"src/{typed}.py#foo", f"src/{typed}", "foo()"):
+        b = br.Brief(tmp_path, V, [about])
+        b.bind({(f"{V}/N.md", f"src/{bound}{'/a' if about.endswith(typed) else ''}.py#foo"): "sig", (f"{V}/Other.md", "src/b.py#bar"): "sig"})
+        assert [n.rel for n in b.matching()] == ["N.md"], about
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_a_brief_reads_drift_lock_once_also_if_it_is_damaged(repo, monkeypatch, damaged):
+    if damaged:
+        (repo / "drift.lock").write_text("<<<<<<< ours\n")
+    really, read = drift_io.parse_lock, []
+    monkeypatch.setattr(drift_io, "parse_lock", lambda text: (read.append(text), really(text))[1])
+    trust = _part(br.brief(repo, V), "Which notes to trust")
+    assert len(read) == 1 and ("Not checked: drift.lock can't be read" in trust) is damaged
+
+
+@pytest.mark.unit
 def test_which_of_the_audits_findings_a_brief_repeats(tmp_path):
     for name in "ABC":
         _write(tmp_path, f"{name}.md", "# T\n")

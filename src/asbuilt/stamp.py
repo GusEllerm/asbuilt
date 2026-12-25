@@ -45,10 +45,9 @@ def find_note(repo: str | Path, vault_rel: str, arg: str) -> str:
     for base in (vault, root, Path.cwd()):
         for name in (arg, arg + ".md"):
             p = Path(os.path.normpath(base / name))  # not resolve(): a note may be a link to another file
-            if not p.is_relative_to(vault):  # the repository reached through a link (/var on macOS)
-                p = p.parent.resolve() / p.name
-            if p.suffix == ".md" and p.is_file() and p.is_relative_to(vault):
-                note = p.relative_to(vault).as_posix()
+            if p.suffix != ".md" or not p.is_file():
+                continue
+            if note := config.inside(vault, p) or config.inside(vault, p.parent.resolve() / p.name):  # or through a link to a folder in it
                 return gitx.spelled(repo, vault_rel, [note])[note]
     raise StampError(f"no note called {arg!r} in {vault_rel}/")
 
@@ -279,7 +278,7 @@ def unstamped(repo: str | Path, vault_rel: str, records: RecordStore | None = No
         return []
     records = records or RecordStore.at(repo, vault_rel)
     ws, prefix = records.ws, f"{vault_rel}/"
-    known = {*records.stamps.notes(), *records.bound_notes()}
+    known = {*gitx.spelled(repo, vault_rel, {*records.stamps.notes(), *records.bound_notes()}).values()}
     editing = set(gitx.changed_files(repo))
     notes = [p[len(prefix):] for p in gitx.paths(repo, "ls-files", "--", prefix) if p.endswith(".md") and p not in editing]
     return sorted(n for n in notes if n not in known and not config.in_hidden(n) and (ws.vault / n).is_file()
@@ -302,5 +301,6 @@ def stamp_all(repo: str | Path, vault_rel: str, *, by: str = "human") -> list[St
         if not notes:
             return []
         whole(repo)
+        records.one_name()
         idx, code = sy.index_worktree(repo), CodeView(records.ws)
         return [stamp(repo, vault_rel, n, by=by, reason=st.FOUND, idx=idx, records=records, code=code) for n in notes]

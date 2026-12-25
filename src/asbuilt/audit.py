@@ -235,6 +235,7 @@ class Rebound(NamedTuple):
     left: dict[str, int]  # note → words that are names of code written after it, so they stay unbound
     lost: dict[str, list[str]]  # what nothing checks any more: why → the mentions, note by note
     failed: list[str]  # what drift could not bind
+    joined: list[str]  # had records under another spelling of the name
 
 
 def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") -> Rebound:
@@ -252,13 +253,14 @@ def rebind(repo: str | Path, vault_rel: str, *, reason: str, by: str = "human") 
 
 def _rebind(records: RecordStore, reason: str, by: str) -> Rebound:
     ws = records.ws
+    names = records.one_name()
     code, index = CodeView(ws), indexed(records)
     audit = audit_vault(records, code=code, index=index)
     if audit.failed:
         raise stp.StampError("drift could not check the notes, so nothing says which of them are up to date")
     cant_read = {r.note for r in audit.reports if ck.unparsed_files(r)}
-    out = Rebound([], [], [], 0, {}, [], {}, {}, [])
-    committed = st.committed(ws.files_root, ws.vault_rel)
+    out = Rebound([], [], [], 0, {}, [], {}, {}, [], sorted({*names.values()}))
+    committed = {(names.get(note, note), *rest) for note, *rest in st.committed(ws.files_root, ws.vault_rel)}
     for note in records.stamps.notes():
         p = ws.vault / note
         if not p.exists():
