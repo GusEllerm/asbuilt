@@ -111,8 +111,8 @@ whole.
 - [CI](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#ci), for commits that skip the hook
 - [Secret scanners](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#secret-scanners), which can mistake a
   fingerprint for a token
-- [Upgrading](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#upgrading), and coming from `livedocs`, its name
-  until 0.3
+- [Upgrading](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#upgrading), and moving a project from before 0.5,
+  or from `livedocs`, as asbuilt was called until 0.3
 - [Commands](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#commands) and
   [settings](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#settings)
 
