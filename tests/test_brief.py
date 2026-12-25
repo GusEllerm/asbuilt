@@ -874,8 +874,31 @@ def test_an_everyday_word_is_a_symbol_only_where_it_is_written_as_one(tmp_path):
     notes = {"Git": "# Git\n\nHow to add a file.\n", "Cart": "# Cart\n\nWheels.\n"}
     bound = [("Cart", "src/cart.py#add")]
     assert [n for n, _ in _ranked(tmp_path, ["how do I add a file"], bound, **notes)] == ["Git"]
-    for said in ("how does add() work", "how does `add` work", "add"):
+    for said in ("how does add() work", "how does `add` work", "add", "src/old.py#add"):
         assert "Cart" in [n for n, _ in _ranked(tmp_path, [said], bound)], said
+    for said in (["how do I add a file (or two)"], ["how", "do", "I", "add", "a", "file", "(or", "two)"], ["where is `it` to add a file"], ["the file in docs/add/"]):
+        assert [n for n, _ in _ranked(tmp_path, said, bound)] == ["Git"], said  # what stands beside a word makes it no symbol
+    assert [n for n, _ in _ranked(tmp_path, ["how do I use Till to add a file"], [("Cart", "src/till.py#Till")])] == ["Cart", "Git"]
+
+
+@pytest.mark.unit
+def test_folders_as_a_shell_and_a_framework_write_them(tmp_path):
+    notes = {"Shop": "# Shop\n\nIt sells.\n", "Rest": "# Rest\n\nIt waits.\n", "Tests": "# How\n\nWhere tests go.\n"}
+    bound = [("Shop", "app/(shop)/page.py"), ("Rest", "tests/a.py"), ("Rest", "my code/b.py")]
+    assert [n for n, _ in _ranked(tmp_path, ["app/(shop)"], bound, **notes)] == ["Shop"]
+    assert [n for n, _ in _ranked(tmp_path, ["what is in (app/(shop)/page.py)?"], bound)] == ["Shop"]
+    assert [n for n, _ in _ranked(tmp_path, ["app", "tests"], bound)] == ["Rest", "Shop", "Tests"]  # all of the task is folders
+    assert [n for n, _ in _ranked(tmp_path, ["my code"], bound)] == ["Rest"]  # and one with a space in it
+    assert [n for n, _ in _ranked(tmp_path, ["where do tests go"], bound)] == ["Tests"]
+
+
+@pytest.mark.unit
+def test_a_note_with_a_word_like_that_of_the_task_comes_after_those_with_the_word(tmp_path):
+    notes = {"Store": "# Store\n\nThe cache is there.\n", "Caching": "# Caching\n\nWhat is kept.\n", "CardState": "# It\n\nOne of three.\n", "Other": "# Other\n"}
+    assert [n for n, _ in _ranked(tmp_path, ["cach"], [], **notes)] == ["Caching", "Store"]
+    assert [n for n, _ in _ranked(tmp_path, ["cache", "card", "state"], [])] == ["Store", "CardState"]
+    _write(tmp_path, "Later.md", "---\nasbuilt: snapshot\n---\n# Later\n\nThe card, the card.\n")
+    assert [n for n, _ in _ranked(tmp_path, ["card state"], [])] == ["CardState", "Later"]
 
 
 @pytest.mark.unit
@@ -889,7 +912,7 @@ def test_a_dated_record_comes_after_what_is_kept_up(tmp_path):
 @pytest.mark.parametrize("text, task, shown", [
     ("# Relay\n\nIt relays.\n\n## When it stops\n\nAfter a day.\n", "day", " (§ When it stops)"),
     ("# Relay\n\nIt relays.\n", "relay", ""), ("It relays.\n", "relay", ""), ("# Something else\n\nIt relays.\n", "relays", ""),
-    ("# Relay\n\n## relay\n\nAfter a day.\n", "day", ""), ("Hello.\n\n## First\n\nAfter a day.\n", "day", " (§ First)"),
+    ("# Relay\n\n## relay\n\nAfter a day.\n", "day", ""), ("---\n# mine\n---\n# My title\n\nA day.\n", "day", ""), ("Hello.\n\n## First\n\nAfter a day.\n", "day", " (§ First)"),
     ("# R\n\n## `put()` and `get()`\n\nA day.\n", "day", " (§ `put()` and `get()`)"), ("# R\n\n## The ` key\n\nA day.\n", "day", " (§ The  key)"),
     ("# R\n\n## `" + "long " * 30 + "`\n\nA day.\n", "day", " (§ long long")])
 def test_the_line_of_a_note_says_which_section(tmp_path, text, task, shown):
@@ -905,7 +928,7 @@ def test_nothing_about_the_task(tmp_path):
     _write(tmp_path, "Relay.md", "# Relay\n")
     b = br.Brief(tmp_path, V, ["zebra"])
     b.reading()
-    assert b.parts == [br.Part("task", "Read for: zebra", ["- No note's title, summary, headings or bindings match."])]
+    assert b.parts == [br.Part("task", "Read for: zebra", ["- No note's title, summary, headings, text or bindings match."])]
 
 
 # --- the room and the time that a hook has
@@ -1003,6 +1026,21 @@ def test_a_check_that_takes_too_long_costs_the_check_and_not_the_brief(shop, han
     for title in ("This checkout", "Status, from", "Newest session log", "Newest decisions"):
         assert _part(out, title)
     assert "of its files changed in the last 15 commits" in _part(out, "Read next")  # drift.lock was read before that, so the bindings are known
+    [pid] = hangs.read_text().split()
+    with pytest.raises(ProcessLookupError):  # and drift isn't left behind: nobody else would stop it
+        os.kill(int(pid), 0)
+
+
+def test_what_a_sparse_checkout_leaves_out_is_copied_within_the_time(shop, tmp_path, monkeypatch):
+    _git(shop, "sparse-checkout", "set", "docs")
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    assert "3 notes checked" in br.brief(shop, V, audit_timeout=60)
+    out = br.brief(shop, V, audit_timeout=1e-6)  # git is stopped before it has begun
+    assert "- Not checked: this sparse checkout took too long to complete (>5e-07s); run asbuilt verify. Treat" in out and _part(out, "Status, from") and _part(out, "Read next")
+    (shop / "drift.lock").write_text("<<<<<<< ours\n")
+    assert "took too long" in br.brief(shop, V, audit_timeout=1e-6)
+    assert not [*(tmp_path / "tmp").iterdir()]
 
 
 def test_the_time_for_the_check_runs_from_its_start(shop, hangs, monkeypatch):
@@ -1058,6 +1096,9 @@ def test_a_session_where_there_is_nothing_to_brief(shop, tmp_path, monkeypatch, 
     assert _session(tmp_path / "plain", monkeypatch, capsys, source="startup") is None  # no repository
     subprocess.run(["git", "init", "-q", str(tmp_path / "other")], check=True)
     assert _session(tmp_path / "other", monkeypatch, capsys, source="startup") is None  # no vault
+    with monkeypatch.context() as theirs:  # git refuses a folder of somebody else's, and that isn't the same as no repository
+        theirs.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+        assert "failed to run (GitError: " in (told := _session(shop / "src", monkeypatch, capsys, source="startup")) and "dubious" in told
     (shop / ".asbuilt/config.json").write_text("{")
     assert "freshness check failed to run (ConfigError: " in _session(shop, monkeypatch, capsys, source="startup")
 

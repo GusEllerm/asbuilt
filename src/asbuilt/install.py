@@ -94,8 +94,8 @@ def _ours(cfg: dict[str, Any]) -> set[str]:
 
 def _own(cfg: dict[str, Any], event: str) -> bool:
     """Whether a project's own hook in these settings does what ours for this event would do again."""
-    groups = [g for g in (cfg.get("hooks") or {}).get(event, ())  # one for `resume` alone runs at another time
-              if event != "SessionStart" or re.search(r"^$|[*]|startup|clear", str(g.get("matcher") or ""))]
+    groups = [g for g in (cfg.get("hooks") or {}).get(event, ())  # one for `resume` or `clear` alone leaves the start out
+              if event != "SessionStart" or re.search(r"^$|[*]|startup", str(g.get("matcher") or ""))]
     commands = [h.get("command", "") for g in groups for h in g.get("hooks", ())]
     return event in OF_ITS_OWN and any(re.search(OF_ITS_OWN[event], c) for c in commands if not _wrote(c))
 
@@ -151,6 +151,8 @@ def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False,
             if there := [k for k in own.get(event, ()) if k or not is_shared]:  # what this machine has for itself is no hook for the others
                 w.say(f"keep the {event} hook in {w.rel(files[there[0]])}: it is this project's own, and it already runs asbuilt")
                 continue
+            if own.get(event):
+                w.say(f"CHECK the {event} hook in {w.rel(files[False])}: it does what the one in {w.rel(files[True])} does, so on this machine both run")
             hooks.setdefault(event, []).extend(entries)
         if not hooks:
             del cfg["hooks"]

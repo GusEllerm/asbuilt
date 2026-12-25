@@ -356,7 +356,7 @@ def _group(command, **more):
 
 @pytest.mark.parametrize("group, ours_too", [
     (_group(".venv/bin/asbuilt hook session-start", matcher="startup|clear"), False), (_group("uv run asbuilt brief"), False),
-    (_group("uvx asbuilt brief", matcher="startup"), False), (_group("asbuilt brief", matcher="*"), False), (_group("asbuilt brief", matcher="resume"), True),
+    (_group("uvx asbuilt brief", matcher="startup"), False), (_group("asbuilt brief", matcher="*"), False), (_group("asbuilt brief", matcher="resume"), True), (_group("asbuilt brief", matcher="clear"), True),
     (_group("echo hello", matcher="startup"), True), (_group("asbuilt verify"), True)])
 @pytest.mark.parametrize("theirs", ["settings.json", "settings.local.json"])
 def test_a_projects_own_hook_for_a_new_session_is_enough(tmp_path, group, ours_too, theirs):
@@ -376,8 +376,10 @@ def test_a_hook_of_this_machine_takes_none_away_from_the_others(tmp_path):
     before = (repo / ".claude/settings.json").read_bytes()
     own = {"hooks": {"Stop": [_group(".venv/bin/asbuilt hook stop")], "SessionStart": [_group("asbuilt brief")]}}
     (repo / ".claude/settings.local.json").write_text(json.dumps(own))
-    install.install_claude(repo)
+    w = install.Writer(repo)
+    install.install_claude(repo, w=w)
     assert (repo / ".claude/settings.json").read_bytes() == before
+    assert [l.split(":")[0] for l in w.log if l.startswith("CHECK")] == [f"CHECK the {e} hook in .claude/settings.local.json" for e in ("Stop", "SessionStart")]
 
 
 def test_the_flags_for_the_hook_of_a_new_session(project, capsys):

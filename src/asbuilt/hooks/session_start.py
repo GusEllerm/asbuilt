@@ -4,6 +4,7 @@ context, or a summary of it, and gets nothing."""
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 from . import deadline, emit, read_input, repo_root, unknown, vault_rel_for
 
@@ -26,6 +27,9 @@ def _main() -> int:
         try:
             repo = repo_root(data.get("cwd"))
         except gitx.GitError:
+            here = Path(data.get("cwd") or ".").resolve()
+            if any((p / ".git").exists() for p in (here, *here.parents)):  # git has a reason of its own, such as who owns the folder
+                raise
             return 0
         vault_rel = vault_rel_for(repo)
         if not vault_rel:

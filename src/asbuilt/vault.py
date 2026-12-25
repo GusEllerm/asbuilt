@@ -35,7 +35,7 @@ UP_NEXT = re.compile(r"\W*(what['’]s )?(next|to ?do|remaining)\b(?!\.\w)", re.
 DECISIONS = re.compile(r"decisions?( log)?", re.I)
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
-_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+_FENCE = re.compile(r"( {0,3}|\s*(?:[-*+]|\d{1,9}[.)])\s+)(`{3,}|~{3,})(.*)")  # also right behind the mark of a list item
 _ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+|^\||^#{2,6}\s")
 _ROW_DATE = re.compile(r"[\W_]*(?:[A-Za-z]{0,6}[-.]?\d{1,4}[a-z]?[\W_]+)?(\d{4}-\d{2}-\d{2})\b")  # what a row opens with: `D4 (2026-11-03): …`
 _CELL_DATE = re.compile(r"(?:^|— )[*_~]*(\d{4}-\d{2}-\d{2})\b")
@@ -469,20 +469,27 @@ def _chunks(note: Note) -> Iterator[tuple[str, int, str]]:
     lines = note.text.split("\n")
     end = frontmatter_end(lines)
     name = note.rel.removesuffix(".md")
-    heading, start, fence = "", 1, ""
+    heading, start, fence, in_item = "", 1, "", False
     text = [name, described(lines[:end]), _tags(lines[:end])]
     for i, l in enumerate(lines[end:], end + 1):
-        if m := _FENCE.match(l):
-            if fence:
-                fence = "" if m[1].startswith(fence) and not m[2].strip() else fence
-            elif m[1][0] == "~" or "`" not in m[2]:  # else it is code in a line of text
-                fence = m[1]
+        m = _FENCE.match(l.lstrip() if in_item else l)  # what is in an item is indented, by as much as its mark is wide
+        if m and fence:
+            if m[2].startswith(fence) and not m[1].strip() and not m[3].strip():
+                fence, in_item = "", False
+        elif m and (m[2][0] == "~" or "`" not in m[3]):  # else it is code in a line of text
+            fence, in_item = m[2], bool(m[1].strip())
         elif not fence and (m := _HEADING.match(l)):
             yield heading, start, "\n".join(text)
             heading, start, text = m[2], i, [name, m[2]]
             continue
         text.append(l)
     yield heading, start, "\n".join(text)
+
+
+def title_line(note: Note) -> int:
+    """The line of a note's own title, if it opens with one; else 0."""
+    line = next((line for _, line, _ in list(_chunks(note))[1:2]), 0)
+    return line if line and note.text.split("\n")[line - 1].startswith("# ") else 0
 
 
 def _stem(word: str) -> str:

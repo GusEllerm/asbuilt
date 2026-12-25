@@ -56,13 +56,13 @@ def reports(records: RecordStore, notes: list[str], *, compare_edited: bool, cod
     return _reports(records, notes, set() if compare_edited else set(notes), code or CodeView(records.ws), index or indexed(records))
 
 
-def _reports(records: RecordStore, notes: list[str], editing: set[str], code: CodeView, index: Index) -> list[Report]:
+def _reports(records: RecordStore, notes: list[str], editing: set[str], code: CodeView, index: Index, until: float | None = None) -> list[Report]:
     """`editing`: those with an edit that a commit is still going to stamp, so that there is nothing to compare it with."""
     ws = records.ws
     if not notes:
         return []
     try:
-        dj = drift_io.check_json(ws.files_root, git_repo=ws.git_root)
+        dj = drift_io.check_json(ws.files_root, git_repo=ws.git_root, until=until)
     except drift_io.DriftError as e:
         return [Report(n, ck.UNKNOWN, [f"{ck.CHECKER_ERROR}: {e}"]) for n in notes]
     return [ck.check(ws.files_root, ws.vault_rel, n, drift_json=dj, records=records, idx=index, compare_edited=n not in editing, code=code)
@@ -125,15 +125,15 @@ class VaultAudit:
 
 
 def audit_vault(records: RecordStore, *, include_arrivals: bool = False, include_unchecked: bool = False, include_ack_counts: bool = False,
-                code: CodeView | None = None, index: Index | None = None) -> VaultAudit:
+                code: CodeView | None = None, index: Index | None = None, until: float | None = None) -> VaultAudit:
     """Every stamped note against the code as it is checked out, or as it is in the copy that the records are of. Catches commits
     made with --no-verify, merges and rebases, which pre-commit never sees. Writes nothing. `code`, `index`: from whoever stamps
-    notes of the same tree afterwards."""
+    notes of the same tree afterwards. `until`: as in `drift_io.check_json`."""
     ws = records.ws
     if not ws.is_copy and gitx.sparse(ws.git_root):  # code that isn't checked out isn't gone
         with staged.complete(ws.git_root, ws.vault_rel) as root:
             return audit_vault(RecordStore.at(root, ws.vault_rel, ws.git_root), include_arrivals=include_arrivals,
-                               include_unchecked=include_unchecked, include_ack_counts=include_ack_counts)
+                               include_unchecked=include_unchecked, include_ack_counts=include_ack_counts, until=until)
     if not ws.vault.is_dir():
         raise CannotVerify(f"there is no vault at {ws.vault_rel}")
     if why := records_missing(records.lock if (ws.files_root / "drift.lock").exists() else None, records.stamps, ws.vault_rel):
@@ -145,7 +145,7 @@ def audit_vault(records: RecordStore, *, include_arrivals: bool = False, include
     except gitx.GitError:
         changed = set()
     editing = {n for n in notes if ws.doc(n) in changed}  # the commit that contains the edit stamps it
-    rs = _reports(records, notes, editing, code, index)
+    rs = _reports(records, notes, editing, code, index, until)
     kinds = {r.note: ck.classify_report(r, editing=r.note in editing) for r in rs}
     if check_failed(rs):
         return VaultAudit(rs, kinds)

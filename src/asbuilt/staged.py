@@ -46,13 +46,13 @@ def left_out(repo: Path, vault_rel: str) -> list[str]:
 
 
 @contextlib.contextmanager
-def tree(repo: Path, vault_rel: str) -> Iterator[Path]:
-    """A copy of the index, removed afterwards."""
+def tree(repo: Path, vault_rel: str, timeout: float | None = None) -> Iterator[Path]:
+    """A copy of the index, removed afterwards. If git takes longer than `timeout` seconds to make it: `subprocess.TimeoutExpired`."""
     tmp = Path(tempfile.mkdtemp(prefix=config.COPY))
     try:
         # A sparse checkout leaves files out here, not in the commit.
         whole = ["--ignore-skip-worktree-bits"] if gitx.sparse(repo) else []
-        subprocess.run(["git", "-C", str(repo), "checkout-index", "-a", *whole, "--prefix", str(tmp) + "/"], check=True)
+        subprocess.run(["git", "-C", str(repo), "checkout-index", "-a", *whole, "--prefix", str(tmp) + "/"], check=True, timeout=timeout)
         # drift roots itself at the nearest .git or existing drift.lock; a snapshot has neither, and
         # without a lock at the root drift writes one next to the note. Seed an empty lock so every
         # binding made here lands at the snapshot root, where it is copied back from.
@@ -71,12 +71,12 @@ def tree(repo: Path, vault_rel: str) -> Iterator[Path]:
 
 
 @contextlib.contextmanager
-def complete(repo: Path, vault_rel: str) -> Iterator[Path]:
-    """The files as they are here, with the ones that a sparse checkout leaves out: that code isn't gone."""
+def complete(repo: Path, vault_rel: str, timeout: float | None = None) -> Iterator[Path]:
+    """The files as they are here, with the ones that a sparse checkout leaves out: that code isn't gone. `timeout`: as in `tree`."""
     if not gitx.sparse(repo):
         yield repo
         return
-    with tree(repo, vault_rel) as root:
+    with tree(repo, vault_rel, timeout) as root:
         for p in {*gitx.unstaged_files(repo), *gitx.paths(repo, "ls-files", "--others", "--exclude-standard")}:
             if (repo / p).is_file():
                 (root / p).parent.mkdir(parents=True, exist_ok=True)

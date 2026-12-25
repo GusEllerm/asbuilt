@@ -230,6 +230,7 @@ def test_what_stands_above_the_first_heading_has_the_name_the_summary_and_the_ta
     note = "---\nsummary: >\n  Where the ledger\n  is kept.\ntags:\n  - billing\n  - monthly\nowner: treasury\n---\nInvoices go out on Fridays.\n\n# Till\n\nCash.\n"
     for task in ("ledger", "billing", "monthly", "fridays"):
         assert _ranked(task, Counter=note) == [("Counter.md", "", 1)], task
+    assert _ranked("counter", Counter="Cash.\n") == [("Counter.md", "", 1)]
     assert _ranked("counter", Counter=note) == [("Counter.md", "Till", 12)]  # each section has the note's name, and this is the shortest
     assert _ranked("treasury", Counter=note) == []  # the rest of the frontmatter says nothing of the subject
     assert _ranked("billing", Counter="---\ntags: [billing, x]\n---\n# Till\n") == [("Counter.md", "", 1)]
@@ -238,6 +239,7 @@ def test_what_stands_above_the_first_heading_has_the_name_the_summary_and_the_ta
 @pytest.mark.unit
 @pytest.mark.parametrize("opens, closes, inside", [
     ("```sh", "```", "# deploy the site"), ("~~~", "~~~", "# deploy the site"), ("~~~ sh `x`", "~~~~", "```\n# deploy the site"),
+    ("- ```sh", "  ```", "  # deploy the site"), ("  1. ~~~", "     ~~~", "# deploy the site"), ("* ```", "```", "- ```\n# deploy the site"),
     ("````md", "````", "```\n# deploy the site\n```"), ("```", "```  ", "~~~\n# deploy the site\n``` sh"), ("   ```", "  ```", "# deploy the site")])
 def test_a_comment_in_a_code_block_is_no_heading_and_is_found(opens, closes, inside):
     note = f"# Site\n\n## Running it\n\n{opens}\n{inside}\n{closes}\n\n## After that\n\nWait.\n"
@@ -250,6 +252,13 @@ def test_code_in_a_line_and_a_block_that_never_ends():
     assert _ranked("wait", N="# N\n\n```x``` is code in a line.\n\n## After\n\nWait.\n") == [("N.md", "After", 5)]
     assert _ranked("wait", N="# N\n\n    ```\n\n## After\n\nWait.\n") == [("N.md", "After", 5)]  # four spaces make it code already
     assert _ranked("wait", N="# N\n\n```\n\n## After\n\nWait.\n") == [("N.md", "N", 1)]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("text, line", [
+    ("# N\n", 1), ("---\n# a comment\nsummary: x\n---\n\nHello.\n\n# N\n", 8), ("~~~\n# x\n~~~\n# N\n", 4), ("## N\n\n# M\n", 0), ("Hello.\n", 0), ("", 0)])
+def test_where_the_title_of_a_note_is(text, line):
+    assert vt.title_line(vt.Note("N.md", text)) == line
 
 
 @pytest.mark.unit

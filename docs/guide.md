@@ -205,7 +205,7 @@ order, each with the section that says most about it:
 
 - **by words,** anywhere in a note. A word counts for more the fewer sections have it.
 - **by code,** if a note is bound to what you name. A file or a folder counts for more than any words do. A function or a class
-  counts for more the fewer notes are bound to it. If its name is an everyday word, write it as code: `add()`.
+  counts for more the fewer notes are bound to it. If its name is one word in small letters, write it as code: `add()`.
 
 [Dated records](#dated-records) come after all other notes.
 
@@ -237,7 +237,8 @@ Claude Code takes at most 10,000 characters from a hook, so this brief has at mo
 what to read next, the newest decisions, the commits, the last session, the status. How this checkout stands and which notes to
 trust go last. The brief then ends with a line that says so, and `asbuilt brief` prints all of it.
 
-If the check of the notes takes longer than 8 seconds, the brief comes without it, and says to run `asbuilt verify`.
+If the check of the notes takes longer than 8 seconds, the brief comes without it, and says to run `asbuilt verify`. In a sparse
+checkout, where the check needs a complete copy first, that copy gets 4 of the 8.
 
 ## CI
 

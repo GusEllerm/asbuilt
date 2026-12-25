@@ -14,6 +14,7 @@ The hook for a new session (`hooks.session_start`) has room for 10,000 character
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import functools
 import math
@@ -24,7 +25,7 @@ import threading
 import time
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping
-from concurrent.futures import Future
+from concurrent.futures import Future, wait
 from pathlib import Path
 from typing import NamedTuple
 
@@ -315,17 +316,17 @@ class Brief:
         out += [f"- {w.title}: {w.total}." + (f" Latest: {w.latest[0]} — {cut(w.latest[1], 200)}" if w.latest else "") for w in waiting[:2]]
         self.say("decisions", f"Newest decisions, from {self.path(log)}" + (f" (~{log.tokens:,} tokens: search it, don't read it through)" if log.tokens > 8000 else ""), out)
 
-    def audit(self, ws: Workspace) -> tuple[au.VaultAudit | str, Mapping[tuple[str, str], str]]:
+    def audit(self, ws: Workspace, until: float | None = None, late: str = "") -> tuple[au.VaultAudit | str, Mapping[tuple[str, str], str]]:
         """What the check says of the vault, or why it couldn't run; and drift.lock as the check has read it, empty if it can't be read.
-        It runs beside the rest, so it has a store of its own."""
+        It runs beside the rest, so it has a store of its own. `late`: why, if drift had to be stopped at the time `until`."""
         records = RecordStore(ws)
         try:
             lock = self.lock = records.lock
         except drift_io.DriftError as e:
             return str(e), {}
         try:
-            audit = au.audit_vault(records, include_unchecked=True, include_ack_counts=True)
-            return audit.failed or audit, lock
+            audit = au.audit_vault(records, include_unchecked=True, include_ack_counts=True, until=until)
+            return (late if until is not None and time.monotonic() >= until else audit.failed) if audit.failed else audit, lock
         except (au.CannotVerify, drift_io.DriftError, st.Unreadable) as e:
             return str(e), lock
 
@@ -384,8 +385,7 @@ class Brief:
 
     def _section(self, hit: SectionHit) -> str:
         """The section to read, where that says more than the name of the note: not if it is the note's own title."""
-        first = next(iter(vt.sections(hit.note.text)), None)
-        if not hit.heading or hit.heading.lower() == hit.note.title.lower() or first and first.level == 1 and first.start == hit.line:
+        if hit.heading.lower() in ("", hit.note.title.lower()) or hit.line == vt.title_line(hit.note):
             return ""
         name = cut(hit.heading, 100)
         return f" (§ {name if name.count('`') % 2 == 0 else name.replace('`', '')})"  # half a pair of them would run on into what follows
@@ -415,7 +415,7 @@ class Brief:
     def reading(self) -> None:
         if self.about:
             self.say("task", f"Read for: {' '.join(self.about)}",
-                     [self._line(h.note, section=self._section(h)) for h in self.matched()] or ["- No note's title, summary, headings or bindings match."])
+                     [self._line(h.note, section=self._section(h)) for h in self.matched()] or ["- No note's title, summary, headings, text or bindings match."])
             return
         def offered(n: Note) -> bool:
             return n is not self.home and not vt.is_decision_log(n.rel, self.vault.memory) and not vt.is_folder_note(n, self.vault.memory)
@@ -442,8 +442,9 @@ class Brief:
         fewer notes are bound to one of that name, and a path that the task names for more than any words do."""
         task = " ".join(self.about)
         hits = {h.note.rel: h for h in vt.rank_sections(task, self.notes.values())}
-        if not hits:  # no note has these words: `expire` may still be the start of one in a title or heading, and `cardState` two of them
-            hits = {rel: SectionHit(self.notes[rel], "", 1, points) for rel, points in vt.scores(task, self.notes.values()).items()}
+        # Titles and headings may have more than the words themselves: `expire` is the start of one, and `cardState` is two. Those come after.
+        alike = vt.scores(task, self.notes.values())
+        hits = {rel: SectionHit(self.notes[rel], "", 1, 0.0) for rel in alike} | hits
         by_file, by_symbol = self._bound_to_the_task()
         a_file = max([1.0, *(h.score for h in hits.values())]) + 2.0
         more = {rel: a_file * len(files) for rel, files in by_file.items()}
@@ -454,41 +455,62 @@ class Brief:
         for rel, points in more.items():
             hit = hits.get(rel) or SectionHit(self.notes[rel], "", 1, 0.0)
             hits[rel] = hit._replace(score=hit.score + points)
-        return sorted(hits.values(), key=lambda h: (self._dated(h.note), -h.score, h.note.rel))[:limit]
+        return sorted(hits.values(), key=lambda h: (self._dated(h.note), -h.score, -alike.get(h.note.rel, 0), h.note.rel))[:limit]
 
     def _bound_to_the_task(self) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
         """The files that the task names by a path, for each note that is bound to them; and the notes that are bound to a symbol, for each
-        symbol whose name is in the task."""
+        symbol that the task names. A word counts as one if it is written like one, or is all of the task: `state` and `run` are names of
+        functions in most projects, and in a sentence they are words."""
         one: Callable[[str], str] = lambda text: unicodedata.normalize("NFC", text)  # a Mac's shell completes a code file's name in the other form
         bound = [(doc, *one(target).partition("#")[::2]) for doc, target in self.bindings if doc in self.notes]
+
+        def at(said: str) -> list[tuple[str, str]]:
+            for path in (said, said.strip("`'\"(),;:?!")):  # `app/(shop)` is a folder, and in "(see src/a.py)" there is a file
+                path = path.removeprefix(one(f"{self.repo.resolve()}/")).removeprefix("./")
+                file, _, symbol = path.rstrip("/.").partition("#")
+                if there := [(doc, f) for doc, f, s in bound if file and (f == file and symbol in ("", s) or not symbol and f.startswith(file + "/"))]:
+                    return there
+            return []
+        args = [*map(one, self.about)]
+        words = [w for a in args for w in a.split()]
+        found = {said: at(said) for said in dict.fromkeys((*args, *words))}  # an argument can be a path with a space in it
+        # `tests` in a sentence is a word, and a folder too in most projects. With a slash, or if all of the task is paths, it is the folder.
+        all_paths = all(found[a] or all(found[w] for w in a.split()) for a in args)
         by_file: dict[str, set[str]] = {}
-        names: set[str] = set()
-        plain_words: set[str] = set()  # they count only if the task names nothing else
-        for said in dict.fromkeys(x for a in map(one, self.about) for x in (a, *a.split())):
-            path = said.strip("`'\"(),;:?!").removeprefix(one(f"{self.repo.resolve()}/")).removeprefix("./")
-            file, _, symbol = path.rstrip("/.").partition("#")
-            # `tests` in a sentence is a word, and a folder too in most projects. By itself, or with a slash, it is the folder.
-            folder = "/" in path or self.about == [said]
-            there = [(doc, f) for doc, f, s in bound if file and (f == file and symbol in ("", s) or folder and not symbol and f.startswith(file + "/"))]
+        for said, there in found.items():
             for doc, f in there:
-                by_file.setdefault(doc, set()).add(f)
-            for name in (x.strip(".") for x in re.findall(r"[\w.]+", symbol if there else said)):  # the folders of a path are no symbols
-                (names if vt.words(name) or "(" in said or "`" in said else plain_words).add(name)  # `add` says nothing, and `add()` does
+                if all_paths or "/" in said or f == said:
+                    by_file.setdefault(doc, set()).add(f)
+        names: set[str] = set()
+        for w in words:
+            path, _, symbol = w.partition("#")
+            for name in (x.strip(".") for x in re.findall(r"[\w.]+", symbol if symbol or "/" in path else w)):  # the folders of a path are no symbols
+                if symbol or len(words) == 1 or re.search(r"[(`]", w) or re.search(r"[\d_.]", name) or name != name.lower():
+                    names.add(name)
         by_symbol: dict[str, set[str]] = {}
         for doc, _, symbol in bound:
-            if symbol and symbol in (names or plain_words):
+            if symbol in names:
                 by_symbol.setdefault(symbol, set()).add(doc)
         return by_file, by_symbol
 
     def render(self, max_chars: int | None = None, audit_timeout: float | None = None) -> str:
         """`max_chars`: no longer than that, whatever is in the vault. `audit_timeout`: how many seconds the check of the notes may take,
         beside the rest, before the brief does without it."""
-        # Of a sparse checkout the check needs a complete copy. It is made here, because the thread ends with the command and wouldn't
-        # tidy it up.
-        with staged.complete(self.repo, self.vault_rel) as root:
-            ws = self.ws if root == self.repo else self.ws.with_files_root(root)
-            begun = time.monotonic()
-            audit = _aside(lambda: self.audit(ws))  # drift takes seconds on a large vault; git and the notes don't wait for it
+        until = None if audit_timeout is None else time.monotonic() + audit_timeout
+        late = f"drift check timed out (>{audit_timeout:g}s); run asbuilt verify" if audit_timeout is not None else ""
+        audit: Future[tuple[au.VaultAudit | str, Mapping[tuple[str, str], str]]]
+        with contextlib.ExitStack() as stack:
+            try:
+                # Of a sparse checkout the check needs a complete copy. It is made here, because the thread ends with the command and
+                # wouldn't tidy it up. It gets half of the time: what is too large to copy also takes long to remove.
+                root = stack.enter_context(staged.complete(self.repo, self.vault_rel, None if audit_timeout is None else audit_timeout / 2))
+                ws = self.ws if root == self.repo else self.ws.with_files_root(root)
+                audit = _aside(lambda: self.audit(ws, until, late))  # drift takes seconds on a large vault; git and the notes don't wait for it
+            except subprocess.TimeoutExpired as e:
+                with contextlib.suppress(drift_io.DriftError):
+                    self.lock = drift_io.lock(self.repo)
+                audit = Future()
+                audit.set_result((f"this sparse checkout took too long to complete (>{e.timeout:g}s); run asbuilt verify", self.lock))
             title = next((s.title for s in vt.sections(self.home.text)), "") if self.home else ""
             title = self.repo.resolve().name if title.lower() in ("", *vt.HOMES) else title
             intro = cut(self.home.summary, 350) if self.home else ""
@@ -497,13 +519,11 @@ class Brief:
             self.status()
             self.session()
             self.decisions()
-            said: au.VaultAudit | str
-            try:
-                said, lock = audit.result(None if audit_timeout is None else max(0.0, begun + audit_timeout - time.monotonic()))
-            except TimeoutError:
-                if audit.done():  # the check's own
-                    raise
-                said, lock = f"drift check timed out (>{audit_timeout:g}s); run asbuilt verify", self.lock
+            if wait([audit], None if until is None else max(0.0, until - time.monotonic())).done:
+                said, lock = audit.result()
+            else:
+                said, lock = late, self.lock
+                wait([audit], 1.0)  # drift is being stopped, and would outlive this command
             self.bind(lock)
             self.trust(said)
         self.reading()
