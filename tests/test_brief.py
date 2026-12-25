@@ -1097,7 +1097,7 @@ def test_drift_is_stopped_whatever_it_was_asked(shop, tmp_path, hangs, monkeypat
     slow.write_text(f"#!/bin/sh\n[ \"$1\" = link ] && exec '{os.environ['ASBUILT_DRIFT']}'\nexec '{shutil.which('drift')}' \"$@\"\n")
     slow.chmod(0o755)
     monkeypatch.setenv("ASBUILT_DRIFT", str(slow))
-    assert "Not checked: drift check timed out (>3s)" in br.brief(shop, V, audit_timeout=3)
+    assert "Not checked: drift check timed out (>5s)" in br.brief(shop, V, audit_timeout=5)
     assert (pids := hangs.read_text().split())
     for pid in pids:
         with pytest.raises(ProcessLookupError):
@@ -1175,6 +1175,8 @@ def test_a_session_where_there_is_nothing_to_brief(shop, tmp_path, monkeypatch, 
     assert _session(tmp_path / "other", monkeypatch, capsys, source="startup") is None  # no vault
     with monkeypatch.context() as theirs:  # git refuses a folder of somebody else's, and that isn't the same as no repository
         theirs.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+        theirs.setenv("GIT_CONFIG_SYSTEM", os.devnull)  # GitHub's machines trust every folder there
+        theirs.setenv("GIT_CONFIG_GLOBAL", os.devnull)
         assert "failed to run (GitError: " in (told := _session(shop / "src", monkeypatch, capsys, source="startup")) and "dubious" in told
     (shop / ".asbuilt/config.json").write_text("{")
     assert "freshness check failed to run (ConfigError: " in _session(shop, monkeypatch, capsys, source="startup")

@@ -79,10 +79,15 @@ def complete(repo: Path, vault_rel: str, timeout: float | None = None) -> Iterat
         yield repo
         return
     start = time.monotonic()
+
+    def in_time() -> None:
+        if timeout is not None and time.monotonic() - start > timeout:
+            raise subprocess.TimeoutExpired("copy", timeout)
+
     with tree(repo, vault_rel, timeout) as root:
+        in_time()
         for p in {*gitx.unstaged_files(repo), *gitx.paths(repo, "ls-files", "--others", "--exclude-standard")}:
-            if timeout is not None and time.monotonic() - start > timeout:
-                raise subprocess.TimeoutExpired("copy", timeout)  # untracked data can be more files than git has
+            in_time()  # untracked data can be more files than git has
             if (repo / p).is_file():
                 (root / p).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(repo / p, root / p)
