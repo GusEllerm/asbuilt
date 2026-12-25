@@ -12,8 +12,8 @@ What changed for people who use asbuilt. How to upgrade is in
 - Beside each note is the section that says most about the task: `Relay.md (§ When it stops)`.
 - A function or class counts for more the fewer notes are bound to it. It counted the same if thirty notes were. A file or folder that the
   task names counts for more than any words, also in the middle of a sentence.
-- A word in small letters is taken for a function only if it is written as one, `add()`, or if it is all of the task. `src/shop.py#add` for a
-  function that has moved finds it too.
+- A word in small letters is taken for a function only if it is written as one, `add()`, or if the task is nothing but such names.
+  `src/shop.py#add` for a function that has moved finds it too.
 
 **A brief at the start of every Claude Code session, if you want it**
 

@@ -18,6 +18,7 @@ import contextlib
 import datetime as dt
 import functools
 import math
+import os
 import re
 import shlex
 import subprocess
@@ -46,6 +47,8 @@ TRIMMED = "(trimmed to fit hook limit; run `asbuilt brief` for the full view)"
 # What gives way first where there is little room, by the keys of `Brief.say`, each down to so many lines. If that isn't enough, whole
 # sections go, in the same order. How things are in this checkout and which notes to trust aren't in it: nothing else says those.
 _GIVES_WAY = (("read", 3), ("decisions", 2), ("since", 1), ("session", 1), ("status", 3))
+
+MARKS = "`'\"(),;:?!"  # around a word in a sentence
 
 
 class Part(NamedTuple):
@@ -318,15 +321,17 @@ class Brief:
 
     def audit(self, ws: Workspace, until: float | None = None, late: str = "") -> tuple[au.VaultAudit | str, Mapping[tuple[str, str], str]]:
         """What the check says of the vault, or why it couldn't run; and drift.lock as the check has read it, empty if it can't be read.
-        It runs beside the rest, so it has a store of its own. `late`: why, if drift had to be stopped at the time `until`."""
+        It runs beside the rest, so it has a store of its own. `late`: why, if it is past `until`: drift is stopped then, and what the
+        check says without its answers may be wrong."""
         records = RecordStore(ws)
         try:
             lock = self.lock = records.lock
         except drift_io.DriftError as e:
             return str(e), {}
         try:
-            audit = au.audit_vault(records, include_unchecked=True, include_ack_counts=True, until=until)
-            return (late if until is not None and time.monotonic() >= until else audit.failed) if audit.failed else audit, lock
+            with drift_io.until(until):
+                audit = au.audit_vault(records, include_unchecked=True, include_ack_counts=True)
+            return late if until is not None and time.monotonic() >= until else audit.failed or audit, lock
         except (au.CannotVerify, drift_io.DriftError, st.Unreadable) as e:
             return str(e), lock
 
@@ -459,33 +464,41 @@ class Brief:
 
     def _bound_to_the_task(self) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
         """The files that the task names by a path, for each note that is bound to them; and the notes that are bound to a symbol, for each
-        symbol that the task names. A word counts as one if it is written like one, or is all of the task: `state` and `run` are names of
-        functions in most projects, and in a sentence they are words."""
+        symbol that the task names. A word counts as one if it is written like one, or if the task is nothing but such names: `state` and
+        `run` are functions in most projects, and in a sentence they are words."""
         one: Callable[[str], str] = lambda text: unicodedata.normalize("NFC", text)  # a Mac's shell completes a code file's name in the other form
         bound = [(doc, *one(target).partition("#")[::2]) for doc, target in self.bindings if doc in self.notes]
 
-        def at(said: str) -> list[tuple[str, str]]:
-            for path in (said, said.strip("`'\"(),;:?!")):  # `app/(shop)` is a folder, and in "(see src/a.py)" there is a file
+        def at(said: str) -> tuple[str, list[tuple[str, str]]]:
+            """The path in a word, "" if there is none, and what is bound to it, which may be nothing."""
+            for path in (said, said.strip(MARKS)):  # `app/(shop)` is a folder, and in "(see src/a.py)" there is a file
                 path = path.removeprefix(one(f"{self.repo.resolve()}/")).removeprefix("./")
                 file, _, symbol = path.rstrip("/.").partition("#")
-                if there := [(doc, f) for doc, f, s in bound if file and (f == file and symbol in ("", s) or not symbol and f.startswith(file + "/"))]:
-                    return there
-            return []
+                there = [(doc, f) for doc, f, s in bound if file and (f == file and symbol in ("", s) or not symbol and f.startswith(file + "/"))]
+                if there or file and not path.startswith("/") and os.path.exists(self.repo / file):
+                    return file, there
+            return "", []
         args = [*map(one, self.about)]
         words = [w for a in args for w in a.split()]
         found = {said: at(said) for said in dict.fromkeys((*args, *words))}  # an argument can be a path with a space in it
         # `tests` in a sentence is a word, and a folder too in most projects. With a slash, or if all of the task is paths, it is the folder.
-        all_paths = all(found[a] or all(found[w] for w in a.split()) for a in args)
+        all_paths = all(found[a][0] or all(found[w][0] for w in a.split()) for a in args)
         by_file: dict[str, set[str]] = {}
-        for said, there in found.items():
+        for said, (path, there) in found.items():
             for doc, f in there:
-                if all_paths or "/" in said or f == said:
+                if all_paths or "/" in said or f == path:
                     by_file.setdefault(doc, set()).add(f)
+        known = {symbol for *_, symbol in bound if symbol}
+        all_names = all(w.strip(MARKS) in known for w in words)
         names: set[str] = set()
         for w in words:
             path, _, symbol = w.partition("#")
-            for name in (x.strip(".") for x in re.findall(r"[\w.]+", symbol if symbol or "/" in path else w)):  # the folders of a path are no symbols
-                if symbol or len(words) == 1 or re.search(r"[(`]", w) or re.search(r"[\d_.]", name) or name != name.lower():
+            if "/" in path and not symbol and found[w][0]:
+                continue  # the folders of a path are no symbols
+            text = symbol or w
+            for m in re.finditer(r"\w[\w.]*", text):
+                name = m[0].rstrip(".")
+                if all_names or symbol or "`" in w or re.match(r"\((?!s\))", text[m.end():]) or re.search(r"[\d_.]", name) or name != name.lower():
                     names.add(name)
         by_symbol: dict[str, set[str]] = {}
         for doc, _, symbol in bound:

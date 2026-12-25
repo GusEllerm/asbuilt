@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -876,9 +877,35 @@ def test_an_everyday_word_is_a_symbol_only_where_it_is_written_as_one(tmp_path):
     assert [n for n, _ in _ranked(tmp_path, ["how do I add a file"], bound, **notes)] == ["Git"]
     for said in ("how does add() work", "how does `add` work", "add", "src/old.py#add"):
         assert "Cart" in [n for n, _ in _ranked(tmp_path, [said], bound)], said
-    for said in (["how do I add a file (or two)"], ["how", "do", "I", "add", "a", "file", "(or", "two)"], ["where is `it` to add a file"], ["the file in docs/add/"]):
+    for said in (["how do I add a file (or two)"], ["how", "do", "I", "add", "a", "file", "(or", "two)"], ["where is `it` to add a file"], ["the file in docs/add/"],
+                 ["to store a file (add it to the list)"], ["add(s) a file"], ["f(...) in a file"]):
         assert [n for n, _ in _ranked(tmp_path, said, bound)] == ["Git"], said  # what stands beside a word makes it no symbol
-    assert [n for n, _ in _ranked(tmp_path, ["how do I use Till to add a file"], [("Cart", "src/till.py#Till")])] == ["Cart", "Git"]
+    till = [("Cart", "src/till.py#Till"), ("Git", "src/git.py#add")]
+    assert [n for n, _ in _ranked(tmp_path, ["how do I use Till to add a file"], till[:1])] == ["Cart", "Git"]
+    assert [n for n, _ in _ranked(tmp_path, ["what do Till/Store share"], till)] == ["Cart"]  # that is no path
+    (tmp_path / "src/Till").mkdir(parents=True)
+    assert _ranked(tmp_path, ["what is in src/Till"], till) == []  # and that is one, which nothing is bound to
+
+
+@pytest.mark.unit
+def test_what_stands_for_no_name_finds_no_note_that_is_bound_to_a_whole_file(tmp_path):
+    notes = {"Style": "# Style\n\nIts colours.\n", "Price": "# Price\n\nHow the price is put together.\n"}
+    bound = [("Style", "src/style.ts"), ("Price", "src/price.py#charge_card")]
+    for said in ("does charge_card(...) use the price", "does `charge_card(...)` use the price", "the price ..."):
+        assert [n for n, _ in _ranked(tmp_path, [said], bound, **notes)] == ["Price"], said
+    assert _ranked(tmp_path, ["..."], bound) == _ranked(tmp_path, ["`"], bound) == []
+
+
+@pytest.mark.unit
+def test_a_task_of_nothing_but_names(tmp_path):
+    notes = {"In": "# In\n\nFirst.\n", "Out": "# Out\n\nLast.\n", "Rest": "# Rest\n\nIt waits.\n"}
+    bound = [("In", "src/a.py#parse"), ("Out", "src/b.py#render"), ("Rest", "src/c.py")]
+    assert [n for n, _ in _ranked(tmp_path, ["parse", "render"], bound, **notes)] == ["In", "Out"]
+    assert [n for n, _ in _ranked(tmp_path, ["`parse`, render?"], bound)] == ["In", "Out"]
+    assert _ranked(tmp_path, ["parse", "waits"], bound) == [("Rest", "Rest")]
+    assert _ranked(tmp_path, ["src", "assets"], bound) == []  # there is no `assets`, so both are words
+    (tmp_path / "assets").mkdir()
+    assert [n for n, _ in _ranked(tmp_path, ["src", "assets"], bound)] == ["In", "Out", "Rest"]  # there is, with nothing bound to it
 
 
 @pytest.mark.unit
@@ -890,6 +917,8 @@ def test_folders_as_a_shell_and_a_framework_write_them(tmp_path):
     assert [n for n, _ in _ranked(tmp_path, ["app", "tests"], bound)] == ["Rest", "Shop", "Tests"]  # all of the task is folders
     assert [n for n, _ in _ranked(tmp_path, ["my code"], bound)] == ["Rest"]  # and one with a space in it
     assert [n for n, _ in _ranked(tmp_path, ["where do tests go"], bound)] == ["Tests"]
+    for said in ("setup.py", "why does `setup.py` do that", "look at setup.py.", "what is in (./setup.py)?"):  # a file at the top has no slash
+        assert [n for n, _ in _ranked(tmp_path, [said], [("Rest", "setup.py")])][0] == "Rest", said
 
 
 @pytest.mark.unit
@@ -1041,6 +1070,49 @@ def test_what_a_sparse_checkout_leaves_out_is_copied_within_the_time(shop, tmp_p
     (shop / "drift.lock").write_text("<<<<<<< ours\n")
     assert "took too long" in br.brief(shop, V, audit_timeout=1e-6)
     assert not [*(tmp_path / "tmp").iterdir()]
+
+
+def test_untracked_files_are_copied_within_the_time_too(shop, tmp_path, monkeypatch):
+    _git(shop, "sparse-checkout", "set", "docs")
+    for i in range(100):
+        _write(shop, f"data/{i}.txt", "x")
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    copy = shutil.copy
+    monkeypatch.setattr(shutil, "copy", lambda *a: (time.sleep(0.2), copy(*a))[1])  # 20 s for all of them
+    start = time.monotonic()
+    assert "this sparse checkout took too long to complete (>1.5s)" in br.brief(shop, V, audit_timeout=3)
+    assert time.monotonic() - start < 12 and not [*(tmp_path / "tmp").iterdir()]
+
+
+def test_drift_is_stopped_whatever_it_was_asked(shop, tmp_path, hangs, monkeypatch):
+    """For a note whose code has changed it is asked for fingerprints too, after its check."""
+    _sub(shop, "src/pkg/a.py", "return x", "return x + 1")
+    slow = tmp_path / "bin/slow"
+    slow.write_text(f"#!/bin/sh\n[ \"$1\" = link ] && exec '{os.environ['ASBUILT_DRIFT']}'\nexec '{shutil.which('drift')}' \"$@\"\n")
+    slow.chmod(0o755)
+    monkeypatch.setenv("ASBUILT_DRIFT", str(slow))
+    assert "Not checked: drift check timed out (>3s)" in br.brief(shop, V, audit_timeout=3)
+    assert (pids := hangs.read_text().split())
+    for pid in pids:
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(pid), 0)
+
+
+@pytest.mark.unit
+def test_drift_has_its_usual_time_or_what_is_left_if_that_is_less(tmp_path, monkeypatch):
+    given = []
+    monkeypatch.setenv("ASBUILT_DRIFT", sys.executable)
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: (given.append(kw["timeout"]), subprocess.CompletedProcess(args, 0, "{}", ""))[1])
+    drift_io.check_json(tmp_path)
+    for left in (None, 3600, 5):
+        with drift_io.until(left and time.monotonic() + left):
+            drift_io.check_json(tmp_path)
+    assert given[:3] == [drift_io.CHECK_TIMEOUT] * 3 and 0 < given[3] <= 5
+    with drift_io.until(time.monotonic()), pytest.raises(drift_io.DriftStopped, match="no time left"):
+        drift_io.check_json(tmp_path)
+    drift_io.check_json(tmp_path)
+    assert given[4:] == [drift_io.CHECK_TIMEOUT]  # it wasn't started without any time, and afterwards it has its own again
 
 
 def test_the_time_for_the_check_runs_from_its_start(shop, hangs, monkeypatch):

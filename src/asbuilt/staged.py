@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -72,12 +73,16 @@ def tree(repo: Path, vault_rel: str, timeout: float | None = None) -> Iterator[P
 
 @contextlib.contextmanager
 def complete(repo: Path, vault_rel: str, timeout: float | None = None) -> Iterator[Path]:
-    """The files as they are here, with the ones that a sparse checkout leaves out: that code isn't gone. `timeout`: as in `tree`."""
+    """The files as they are here, with the ones that a sparse checkout leaves out: that code isn't gone. `timeout`: as in `tree`,
+    for all of it."""
     if not gitx.sparse(repo):
         yield repo
         return
+    start = time.monotonic()
     with tree(repo, vault_rel, timeout) as root:
         for p in {*gitx.unstaged_files(repo), *gitx.paths(repo, "ls-files", "--others", "--exclude-standard")}:
+            if timeout is not None and time.monotonic() - start > timeout:
+                raise subprocess.TimeoutExpired("copy", timeout)  # untracked data can be more files than git has
             if (repo / p).is_file():
                 (root / p).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(repo / p, root / p)

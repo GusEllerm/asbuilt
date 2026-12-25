@@ -19,6 +19,7 @@ import threading
 import time
 import tomllib
 from collections.abc import Iterator
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -71,8 +72,25 @@ def _git_setting(repo: str) -> str:
         return ""
 
 
+_until: ContextVar[float | None] = ContextVar("until", default=None)
+
+
+@contextlib.contextmanager
+def until(when: float | None) -> Iterator[None]:
+    """No drift runs past `when` (by `time.monotonic`), if there is such a time, whatever it is asked. For this thread only."""
+    before = _until.set(when)
+    try:
+        yield
+    finally:
+        _until.reset(before)
+
+
 def _run(repo: str | Path, *args: str, git_repo: str | Path | None, timeout: float = TIMEOUT) -> subprocess.CompletedProcess[str]:
     exe = binary(git_repo or repo)
+    if (when := _until.get()) is not None:
+        timeout = min(timeout, when - time.monotonic())
+        if timeout <= 0:
+            raise DriftStopped(f"no time left for drift {args[0]}")
     try:
         p = subprocess.run([exe, *args], cwd=str(repo), capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
     except FileNotFoundError as e:
@@ -176,10 +194,8 @@ def unlink(repo: str | Path, doc: str, target: str, *, git_repo: str | Path | No
             raise DriftError((p.stdout + p.stderr).strip())
 
 
-def check_json(repo: str | Path, *, git_repo: str | Path | None = None, until: float | None = None) -> dict[str, Any]:
-    """`until`: when to stop drift, by `time.monotonic`, if that is before its usual time is over."""
-    left = CHECK_TIMEOUT if until is None else min(CHECK_TIMEOUT, max(0.0, until - time.monotonic()))
-    p = _run(repo, "check", "--format", "json", timeout=left, git_repo=git_repo)
+def check_json(repo: str | Path, *, git_repo: str | Path | None = None) -> dict[str, Any]:
+    p = _run(repo, "check", "--format", "json", timeout=CHECK_TIMEOUT, git_repo=git_repo)
     try:
         out: dict[str, Any] = json.loads(p.stdout)
     except json.JSONDecodeError as e:
