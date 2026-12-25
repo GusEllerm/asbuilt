@@ -129,6 +129,7 @@ class Module:
     reexports: list[tuple[str, str, str]] = field(default_factory=list)  # (exported name, specifier, imported name)
     default: str | None = None  # qualname of the default export
     exported: set[str] = field(default_factory=set)  # names that an `export { … }` clause exports as they are
+    as_types: set[str] = field(default_factory=set)  # exported names that `export type { … }` or `export { type … }` has
     # With `apart`, for `exported_api`:
     parts: dict[tuple[str, str, bool], Decl] = field(default_factory=dict)  # `decls`, but by name, kind and whether it says `export`
     spaces: list[Space] = field(default_factory=list)  # the namespaces, and `decls` has nothing of them
@@ -306,8 +307,8 @@ class _Walker:
             self.declaration(decl, wrapper=st, default=is_default, decorators=decos)
             if self.apart:
                 self.m.others |= _others(decl)
-                if decl.type == "import_alias" and (of := decl.named_children[-1]).type == "identifier":  # of what may be declared here
-                    self.m.aliases[_text(decl.named_children[0])] = _text(of)
+                if (alias := _import_alias(decl)) and alias[1].type == "identifier":  # of what may be declared here
+                    self.m.aliases[_text(alias[0])] = _text(alias[1])
             return
         val = st.child_by_field_name("value")
         if is_default and val is not None:
@@ -324,6 +325,7 @@ class _Walker:
             self.m.default = "default"
             return
         source = st.child_by_field_name("source")
+        types = any(c.type == "type" for c in st.children)
         for clause in (c for c in st.named_children if c.type == "export_clause"):
             for spec in clause.named_children:
                 if spec.type != "export_specifier":
@@ -331,6 +333,8 @@ class _Walker:
                 n = _text(spec.child_by_field_name("name"))
                 alias_node = spec.child_by_field_name("alias")
                 a = _text(alias_node) if alias_node is not None else n
+                if source is None and (types or any(c.type == "type" for c in spec.children)):
+                    self.m.as_types.add(a)
                 if source is not None:
                     if a != n or n == "default":  # renames only: same-name re-exports resolve to the definition
                         self.m.reexports.append((a, _string_value(source), n))
@@ -521,10 +525,16 @@ class _Walker:
                     self.add(f"{prefix}.{n}", KEY, c, sig=[c] if c.type == "method_definition" else [])
 
 
+def _import_alias(decl: Node) -> tuple[Node, Node] | None:
+    """`S` and `Other.S` of `import S = Other.S`."""
+    parts = [c for c in decl.named_children if c.type != "comment"] if decl.type == "import_alias" else []
+    return (parts[0], parts[-1]) if len(parts) > 1 else None
+
+
 def _others(decl: Node) -> dict[str, ApiSignature]:
     """What an `export` says that isn't a symbol to notes: `export import S = Other.S`, and `a` and `c` of `export const { a, b: c } = d`."""
-    if decl.type == "import_alias":
-        return {_text(decl.named_children[0]): ApiSignature("|".join(tokens([decl])), _text(decl))}
+    if alias := _import_alias(decl):
+        return {_text(alias[0]): ApiSignature("|".join(tokens([decl])), _collapse(_text(decl)))}
     out: dict[str, ApiSignature] = {}
     for d in decl.named_children:
         pattern = d.child_by_field_name("name") if d.type == "variable_declarator" else None
@@ -777,35 +787,46 @@ def _api_text(m: Module, d: Decl) -> str:
 def _surface(m: Module, ambient: bool, inside: bool = False) -> dict[str, ApiSignature]:
     """What a module exports, or a namespace (`inside`), by the name it has there. Where nothing runs (`ambient`) that is all of it, with
     the word `export` or without, unless a list says what is. (A file that is no module exports nothing: all of it is global.) A type, a
-    value and a namespace can share a name. Each is exported or not by itself, but an `export { … }` means all of them."""
+    value and a namespace can share a name. Each is exported or not by itself, but an `export { V }` or an `export default V` means all of
+    them, and an `export type { V }` the types, if there is one."""
     every = ambient and not m.listed and (inside or m.linked)
     listed: dict[str, set[str]] = {}  # local name → those that a clause exports it under (`export { helper as util }` exports `util`)
     for local in m.exported:
         listed.setdefault(local, set()).add(local)
     for alias, local in m.aliases.items():
         listed.setdefault(local, set()).add(alias)
-    if m.default and m.default not in listed:
-        listed[m.default] = {m.default}
+    inline = any("default" in d.prefix for (q, _, _), d in m.parts.items() if q == m.default)  # `export default function V`, which means only that
+    by_default: set[str] = set()  # local names of what is only the default export
 
-    def names(local: str, exported: bool) -> set[str]:
-        return listed.get(local, set()) | ({local} if every or exported else set())
+    def names(local: str, words: Collection[str]) -> dict[str, bool]:
+        """The names that something is exported under, each with whether only its types are. `words`: those before its declaration."""
+        by_name = (every or "export" in words) and "default" not in words
+        out = {n: n in m.as_types for n in listed.get(local, ())} | ({local: False} if by_name else {})
+        if local not in out and ("default" in words or local == m.default and not inline):
+            by_default.add(local)
+            out[local] = "default" in m.as_types
+        return out
 
     out: dict[str, ApiSignature] = {}
-    classes = {q: exported for q, kind, exported in m.parts if kind == CLASS and "." not in q}
-    for (q, kind, exported), d in m.parts.items():
+    classes = {q: d.prefix for (q, kind, _), d in m.parts.items() if kind == CLASS and "." not in q}
+    types = {*classes, *(q for q, kind, _ in m.parts if kind in _NO_BODY)}
+    for (q, kind, _), d in m.parts.items():
         top, _, rest = q.partition(".")
         if kind in (LOCAL, KEY) or rest and (top not in classes or rest.startswith("#") or _is_private(d)):
             continue  # an enum's members are part of the enum's own signature
-        sig = ApiSignature(_api_key(replace(d, prefix=tuple(p for p in d.prefix if p != "export"))), _api_text(m, d))
-        for name in names(top, classes[top] if rest else exported):
+        sig = ApiSignature(_api_key(replace(d, prefix=tuple(p for p in d.prefix if p not in ("export", "default")))), _api_text(m, d))
+        for name, as_type in names(top, classes[top] if rest else d.prefix).items():
+            if as_type and kind in (FUNCTION, CONSTANT) and top in types:
+                continue
             full = f"{name}.{rest}" if rest else name
             out[full] = _together(out.get(full), sig)
     for s in m.spaces:
-        for name in names(s.name.partition(".")[0], s.exported):
+        for name in names(s.name.partition(".")[0], ("export",) if s.exported else ()):
             for q, sig in _space(m, s, ambient or s.ambient).items():
                 full = f"{name}.{q}" if q else name
                 out[full] = _together(out.get(full), sig)
-    return out
+    # An `import { V }` finds no default export, so to become one is a change, however it is written.
+    return out | {n: ApiSignature(f"default|{out[n].key}", f"default {out[n].text}") for n in by_default & out.keys() - {"default"}}
 
 
 def _space(m: Module, s: Space, ambient: bool) -> dict[str, ApiSignature]:

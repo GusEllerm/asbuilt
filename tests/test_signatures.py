@@ -52,7 +52,7 @@ def test_ts_exported_surface():
 def test_ts_a_name_can_be_exported_twice():
     src = "function f() {}\nfunction g() {}\n"
     for clause, names in (("export { f, f as h }", {"f", "h"}), ("export { f as h, f }", {"f", "h"}), ("export { f as h }", {"h"}), ("export { f as h, f as i }", {"h", "i"}),
-                          ("export default f", {"f"}), ("export { f as default }", {"f"}), ("export default f\nexport { f as h }", {"h"})):
+                          ("export default f", {"f"}), ("export { f as default }", {"f"}), ("export default f\nexport { f as h }", {"f", "h"})):
         assert set(sg.api("src/a.ts", src + clause)) == names, clause
 
 
@@ -223,6 +223,8 @@ def test_ts_a_value_and_a_type_of_one_name(inside):
             assert said(src, "x: string", "x: number") == changed and said(src, "a: 1", "a: 2") == set()
             assert said(src, "export function V(x: string) {}", "") == {("V", "removed")}
     assert said("type V = 1; const V: 1 = 1; export { V }", "type V = 1", "type V = 2") == changed  # a list means both
+    two = "export interface V { a: 1 } interface V { b: 1 }"  # which the compiler reports, and lists by the word
+    assert said(two, "a: 1", "a: 2") == changed and said(two, "b: 1", "b: 2") == set()
 
 
 @pytest.mark.unit
@@ -231,6 +233,50 @@ def test_ts_where_the_word_export_is_does_not_matter():
     for form in ("{}", "export namespace A {{ {} }}", "export declare namespace A {{ {} }}"):
         assert kinds(p, form.format("export function f(): void"), form.format("function f(): void; export { f }")) == set(), form
     assert kinds(p, "export declare namespace A { export function f(): void }", "export declare namespace A { export function f(): void; export {} }") == set()
+
+
+@pytest.mark.unit
+def test_ts_how_a_default_export_is_written_does_not_matter_and_that_it_is_one_does():
+    p = "src/a.ts"
+    for what in ("function V(a: string): void {}", "class V { p(): void {} }", "async function* V() {}", "abstract class V {}"):
+        ways = [f"export default {what}", f"{what}\nexport default V", f"{what}\nexport {{ V as default }}"]
+        for a in ways:
+            assert [kinds(p, a, b) for b in ways] == [set()] * 3, a
+            assert kinds(p, a, f"export {what}") == kinds(p, f"export {what}", a) == {("V", "signature")}  # `import { V }` finds it in one of the two
+            assert kinds(p, f"{a}\nexport {{ V as W }}", f"{ways[0]}\nexport {{ V as W }}") == kinds(p, f"{a}\nexport {{ V }}", f"export {what}") == set()
+    c, = sg.compare(p, "export function f() {}", "export default function f() {}")
+    assert (c.was, c.now) == ("function f()", "default function f()")
+    assert sg.api(p, "export default (a: string) => a")["default"].text.count("default") == 1
+    assert kinds(p, "namespace N { export const x = 1 }\nexport default N", "export namespace N { export const x = 1 }") == {("N", "signature")}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("src, names", [
+    ("export default function V() {}\ntype V = 1", "function V()"), ("interface V { a: 1 }\nexport default function V() {}", "function V()"),
+    ("export default class V { p() {} }\nnamespace V { export type T = 1 }", "class V"), ("export default function V() {}\nnamespace V { export const x = 1 }", "function V()"),
+    ("export default class V {}\ninterface V { q: 1 }", "class V"),
+    ("function V() {}\ntype V = 1\nexport default V", "function V(); type V = 1"), ("export default function V() {}\ntype V = 1\nexport { V }", "function V(); type V = 1"),
+    ("export default function V() {}\nexport interface V { a: 1 }", "function V(); interface V { a: 1 }"),
+])
+def test_ts_what_is_exported_where_it_is_declared_takes_nothing_of_its_name_along(src, names):
+    """`export default V` means all that is V, and `export default function V` only the function."""
+    api = sg.api("src/a.ts", src)
+    assert set(api) == ({"V", "V.p"} if "p()" in src else {"V"}) and api["V"].text.removeprefix("default ") == names
+
+
+@pytest.mark.unit
+def test_ts_a_type_that_is_exported_takes_no_value_along():
+    p = "src/a.ts"
+    both = "const V: A = make(); type V = 1\n"
+    for clause, name in (("export type { V }", "V"), ("export { type V }", "V"), ("export { type V as W }", "W"), ("export type { V as default }", "V")):
+        assert sg.api(p, both + clause)[name].text.removeprefix("default ") == "type V = 1", clause
+        assert kinds(p, both + clause, both.replace(": A", ": B") + clause) == set(), clause
+        assert kinds(p, both + clause, both.replace("= 1", "= 2") + clause) == {(name, "signature")}, clause
+    assert sg.api(p, f"{both}export {{ V, type V as W }}")["V"].text == "const V: A; type V = 1"
+    assert sg.api(p, f"{both}export {{ V }}; export type {{ V as default }}")["V"].text == "const V: A; type V = 1"
+    assert set(sg.api(p, "class V { p() {} }\nenum E { A }\nexport type { V, E }")) == {"V", "V.p", "E"}  # which are types too
+    assert set(sg.api(p, "function V() {}\nexport type { V }")) == {"V"}  # for a `typeof V`: there is no other V
+    assert sg.api(p, f"{both}export {{ V as W }}; export type {{ W }} from './b'")["W"].text == "const V: A; type V = 1"  # that isn't about what is here
 
 
 @pytest.mark.unit
@@ -281,6 +327,12 @@ def test_an_export_that_is_no_symbol_to_notes_is_listed_in_a_namespace():
                           ("{ peek, ", "{ ", {("A.peek", "removed")}),
                           ("{ a, ", "{ ", {("A.a", "removed")}), ("make(1)", "make(2)", set()), ("c = 1", "c = 2", set())):
         assert kinds(p, src, src.replace(a, b)) == changed, a
+    for b in ("import/* the */ S /* one */ = /* of */ Other.S /* there */;", "import S =\n    Other.S;"):
+        now = src.replace("import S = Other.S;", b)
+        assert set(sg.api(p, now)) == set(api) and "\n" not in sg.api(p, now)["A.S"].text and kinds(p, src, now) == set(), b
+        assert kinds(p, now, now.replace("Other", "Another")) == {("A.S", "signature")}
+    inner = "export namespace A { namespace B { export function f() {} } export import/* q */Q /* is */ = B /* ref */ }"
+    assert set(sg.api(p, inner)) == {"A", "A.Q", "A.Q.f"}
     both = "export namespace A { export const { V } = make(); export interface V { a: 1 } }"
     assert kinds(p, both, both.replace("a: 1", "a: 2")) == kinds(p, both, both.replace("{ V }", "{ V }: W")) == {("A.V", "signature")}
 

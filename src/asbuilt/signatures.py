@@ -7,11 +7,13 @@ parent (`--rev`). Python and TypeScript/JavaScript/Astro, using the same parsers
 Exported:
   Python  names in `__all__` when the module defines it, else names without a leading underscore; public
           methods (and dunders such as `__init__`) and attributes of exported classes.
-  TS/JS   declarations marked `export`, names in an `export { … }` clause, the default export; members of
-          exported classes that are not `#private` or `private`, members of exported interfaces via the
-          interface; what an exported namespace exports, as `Geo.area`. "Exported anywhere": re-export reachability from an entry point is not computed.
+  TS/JS   declarations marked `export`, names in an `export { … }` clause, the default export under its
+          own name; members of exported classes that are not `#private` or `private`, members of exported
+          interfaces via the interface; what an exported namespace exports, as `Geo.area`. "Exported
+          anywhere": re-export reachability from an entry point is not computed.
 Signature:
   functions/methods  name, parameters with their defaults, return type, type parameters, async/generator
+  a default export   that it is one: `import { f }` doesn't find it
   classes            name, type parameters, heritage (Python: bases and keywords)
   fields/attributes  name, modifiers and type (TS); the whole assignment (Python: a dataclass default is API)
   interfaces/types/enums  everything (they have no body)
