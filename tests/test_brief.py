@@ -865,6 +865,8 @@ def test_two_files_of_a_task_count_for_more_than_one(tmp_path):
     bound = [("One", "src/a.py"), ("Two", "src/a.py"), ("Two", "src/b.py")]
     assert [n for n, _ in _ranked(tmp_path, ["billing in src/a.py and src/b.py"], bound, **notes)] == ["Two", "One"]
     assert [n for n, _ in _ranked(tmp_path, ["billing in src/a.py"], bound)] == ["One", "Two"]
+    assert _ranked(tmp_path, ["src/a.py#pay"], bound) == []  # neither is bound to that
+    assert _ranked(tmp_path, ["src/a.py#pay"], [*bound, ("Two", "src/a.py#pay")]) == [("Two", "")]
 
 
 @pytest.mark.unit
@@ -1000,7 +1002,7 @@ def test_a_check_that_takes_too_long_costs_the_check_and_not_the_brief(shop, han
         "- Not checked: drift check timed out (>1.5s); run asbuilt verify. Treat what notes say about code as unverified."]
     for title in ("This checkout", "Status, from", "Newest session log", "Newest decisions"):
         assert _part(out, title)
-    assert "vault/A.md" in _part(out, "Read next")  # drift.lock was read before that, so what the notes are bound to is known
+    assert "of its files changed in the last 15 commits" in _part(out, "Read next")  # drift.lock was read before that, so the bindings are known
 
 
 def test_the_time_for_the_check_runs_from_its_start(shop, hangs, monkeypatch):
@@ -1060,12 +1062,13 @@ def test_a_session_where_there_is_nothing_to_brief(shop, tmp_path, monkeypatch, 
     assert "freshness check failed to run (ConfigError: " in _session(shop, monkeypatch, capsys, source="startup")
 
 
-def test_a_session_does_not_wait_for_a_drift_that_hangs(shop, hangs, monkeypatch, capsys):
-    monkeypatch.setattr(session_start, "AUDIT_TIMEOUT_S", 1.0)
-    monkeypatch.setattr(session_start, "MAX_CHARS", 1_000)
-    start = time.monotonic()
-    told = _session(shop, monkeypatch, capsys, source="startup")
-    assert time.monotonic() - start < 14 and len(told) <= 1_000 and told.endswith(br.TRIMMED)
+def test_a_session_does_not_wait_for_a_drift_that_hangs(shop, hangs):
+    """In a process of its own: what the deadline of a hook ends would be the test run, and with 0."""
+    code = "from asbuilt.hooks import session_start as s; s.AUDIT_TIMEOUT_S, s.MAX_CHARS = 1.0, 1_000; raise SystemExit(s.main())"
+    p = subprocess.run([sys.executable, "-c", code], input=json.dumps({"cwd": str(shop), "source": "startup"}), capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0 and p.stderr == "" and hangs.exists()
+    told = json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"]
+    assert len(told) <= 1_000 and told.endswith(br.TRIMMED)
     assert "drift check timed out (>1s); run asbuilt verify" in told and "On `main`" in told
 
 

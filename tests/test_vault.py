@@ -218,6 +218,7 @@ def _ranked(task, **notes):
 def test_a_note_is_found_by_its_best_section():
     long = "# Relay\n\nIt passes messages on.\n\n## Limits\n\nA card waits for a day.\n\n### Of a card\n\nA card is 4 kB, and a big card is refused.\n"
     assert _ranked("how big can a card be", Relay=long, Other="# Other\n\nNothing here.\n") == [("Relay.md", "Of a card", 9)]
+    assert _ranked("a big card", Relay=long + "\n## Later\n\nWhat a card may be one day.\n") == [("Relay.md", "Of a card", 9)]
     assert _ranked("messages", Relay=long) == [("Relay.md", "Relay", 1)]
     assert _ranked("limits", Relay=long) == [("Relay.md", "Limits", 5)]  # a section has only what is right below its heading
     assert _ranked("", Relay=long) == _ranked("how is the", Relay=long) == _ranked("zebra", Relay=long) == []
@@ -227,8 +228,9 @@ def test_a_note_is_found_by_its_best_section():
 @pytest.mark.unit
 def test_what_stands_above_the_first_heading_has_the_name_the_summary_and_the_tags():
     note = "---\nsummary: >\n  Where the ledger\n  is kept.\ntags:\n  - billing\n  - monthly\nowner: treasury\n---\nInvoices go out on Fridays.\n\n# Till\n\nCash.\n"
-    for task in ("ledger", "billing", "monthly", "fridays", "counter"):
-        assert _ranked(task, Counter=note) == [("Counter.md", "Till", 12)] if task == "counter" else [("Counter.md", "", 1)], task
+    for task in ("ledger", "billing", "monthly", "fridays"):
+        assert _ranked(task, Counter=note) == [("Counter.md", "", 1)], task
+    assert _ranked("counter", Counter=note) == [("Counter.md", "Till", 12)]  # each section has the note's name, and this is the shortest
     assert _ranked("treasury", Counter=note) == []  # the rest of the frontmatter says nothing of the subject
     assert _ranked("billing", Counter="---\ntags: [billing, x]\n---\n# Till\n") == [("Counter.md", "", 1)]
 
@@ -267,7 +269,7 @@ def test_an_accent_is_the_same_in_either_form(task):
 @pytest.mark.unit
 def test_a_rare_word_says_more_and_a_long_section_less():
     notes = {f"N{i}": f"# N{i}\n\nThe card is kept.\n" for i in range(5)}
-    assert _ranked("card relay", **notes, Z="# Z\n\nA relay is there.\n")[0][0] == "Z.md"
+    assert _ranked("card relay", **notes, N9="# N9\n\nThe relay is kept.\n")[0][0] == "N9.md"
     filler = " ".join(f"word{i}" for i in range(300))
     assert [n for n, *_ in _ranked("relay", A=f"# A\n\nA relay. {filler}\n", B="# B\n\nA relay.\n")] == ["B.md", "A.md"]
     assert [n for n, *_ in _ranked("relay", B="# B\n\nA relay.\n", A="# A\n\nA relay.\n")] == ["A.md", "B.md"]  # equal, so by name
