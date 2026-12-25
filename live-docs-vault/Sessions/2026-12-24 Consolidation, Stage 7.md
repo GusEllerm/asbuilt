@@ -15,7 +15,7 @@ Follows [[2026-12-24 Consolidation, Stage 6]].
 
 ## Goal
 
-The user passed on the architect's brief for stage 7 (D45): take out everything that reads what livedocs and the versions before 0.5 wrote, in one step, and refuse such things wherever they are found, so that nothing passes unchecked for it. With it two leftovers of stage 6 (cut-off stamps, notes that aren't UTF-8), markers around the section in `AGENTS.md`, and strict mypy for the last five modules. On a branch of its own, `consolidation/stage-7-legacy-cutover`, up to a pull request that waits for the Gate D review. No new version.
+The user passed on the architect's brief for stage 7 (D45): take out everything that reads what livedocs and the versions before 0.5 wrote, in one step, and refuse such things wherever they are found, so that nothing passes unchecked for it. With it two leftovers of stage 6 (cut-off stamps, notes that aren't UTF-8), markers around the section in `AGENTS.md`, and strict mypy for the last five modules. On a branch of its own, `consolidation/stage-7-legacy-cutover`, up to a pull request that waits for the Gate D review. No new version. It was merged the same day, after that review (D47).
 
 ## What was done
 
@@ -78,7 +78,7 @@ Looking for more of the same kind found two:
 
 ## Open threads / next steps
 
-- **The pull request waits for the architect to check the fixes.** Nothing is merged.
+- **Stage 8 waits for the architect's brief.** Nothing of it is started. Gate D of the blueprint is passed.
 - **For stage 8:** `docs/guide.md` still describes the way from livedocs as if this version read old projects, and says nothing of `memory` or the markers. README mentions livedocs once. The version is still 0.5.1.
 - **For stage 8, before the release:** which adopters still have old stamps. Each of them needs 0.5.1's `compact` and `rebind` before 0.6.0, and its CI must not get 0.6.0 first.
 - Left from stage 6: `brief` reads `drift.lock` twice, a file name in decomposed Unicode counts as not bound there, and `memory` changed by hand can put the home note among the session logs.
