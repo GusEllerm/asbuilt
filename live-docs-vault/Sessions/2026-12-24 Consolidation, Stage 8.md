@@ -2,7 +2,7 @@
 type: session
 status: active
 authority: log
-summary: "Stage 8 of the 0.6.0 consolidation (D48): the guide, README and changelog describe 0.6.0, the version is 0.6.0, and the built wheel passed smoke tests with the real livedocs 0.2.2 and asbuilt 0.5.1. Four small fixes in src/ followed from the first Gate E review (D49). Waiting for the final one: v0.6.0 is not tagged or published. What the tests found in the way up from old projects."
+summary: "Stage 8 of the 0.6.0 consolidation (D48): the guide, README and changelog describe 0.6.0, the version is 0.6.0, and the built wheel passed smoke tests with the real livedocs 0.2.2 and asbuilt 0.5.1. Four small fixes in src/ followed from the first Gate E review (D49). Merged and released as 0.6.0 on 2026-12-25 (D51). What the tests found in the way up from old projects."
 created: 2026-12-24
 updated: 2026-12-25
 reviewed: 2026-12-25
@@ -17,7 +17,7 @@ Follows [[2026-12-24 Consolidation, Stage 7]].
 
 The user passed on the architect's brief for stage 8 (D48): bring the guide, README and changelog up to 0.6.0, set the version, and try the built wheel from the outside. No change in `src/` unless a smoke test finds something that blocks the release. It ends with a pull request that waits for the Gate E review: no merge, no tag, nothing on PyPI, and no adopter touched.
 
-**State at the end: built, reviewed once, and waiting for the final word of Gate E. `v0.6.0` is not tagged and not published.** Pushing a tag `v*` publishes to PyPI.
+**State at the end: merged and released on 2026-12-25 (D51), after Gate E was passed (D50).** Pushing a tag `v*` publishes to PyPI.
 
 ## What was done
 
@@ -63,10 +63,22 @@ The stage 7 log and pull request #8 said that `brief --json` prints the same as 
   - the launcher that the real `uvx 'asbuilt==0.5.1' init` records, and what replaces it; every command without settings, with them deleted, and in a sparse checkout; and `ack` with `drift.lock` ignored by git.
 - **Links:** 47 with an `#anchor` in README, guide and changelog, all to a real heading. The script finds a wrong one when there is one.
 
+## The release (D51)
+
+- **Merged** as `f7c550c`, with the same files as `0386436`, which passed Gate E. CI on `main` was waited for before the tag.
+- **`v0.6.0` is on that merge,** so nothing of the hardening branch is in it. The files on PyPI have the same SHA-256 as those built here from the merge.
+- **A fresh install from PyPI** says `asbuilt 0.6.0`. In a new repository `init`, a note, a blocked commit, `ack` and `verify` did what the guide says.
+
+**The adopters, tried before the release** on clones of what is on this machine. Nothing was written in the projects.
+
+- Seven projects, on the branch that each has checked out: `verify` with 0.6.0 ends as it does with 0.5.1. One of them has ten notes that are out of date with either version.
+- **Two have a default branch that is older,** still with the folders of livedocs. 0.6.0 ends with 2 there and says what to run. Merging the newer branch brings the new folders along, and 0.5.1's `init`, `compact` and `rebind` worked on the clones too.
+- Two pin 0.5.0, one of them with `<0.6`. A pin in CI and the tool on the machine should change together. The others use the global tool.
+- Older feature branches of two projects have the folders of livedocs as well. They need the newer default branch merged into them first.
+
 ## Open threads / next steps
 
-- **The final word of Gate E,** then the merge, the tag and the release. Each waits for the user.
-- **Before the release:** which adopters still have old stamps. Each needs the bridge before its machines and its CI get 0.6.0.
+- **When the adopters and the global tool get 0.6.0:** the user has left both for now (D51).
 - What is left from earlier stages goes on the branch `post-0.6/hardening` (D49), which has a log of its own.
 
 ## Notes for the next agent
