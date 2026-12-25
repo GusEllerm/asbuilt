@@ -26,7 +26,7 @@ import hashlib
 import posixpath
 import re
 import threading
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
@@ -128,14 +128,18 @@ class Module:
     aliases: dict[str, str] = field(default_factory=dict)  # exported name → local qualname (`export { a as b }`)
     reexports: list[tuple[str, str, str]] = field(default_factory=list)  # (exported name, specifier, imported name)
     default: str | None = None  # qualname of the default export
-    exported: set[str] = field(default_factory=set)  # local names an `export { … }` clause exports
-    spaces: list[Space] = field(default_factory=list)  # with `apart`: the namespaces, and `decls` has nothing of them
-    nameless: list[Node] = field(default_factory=list)  # with `apart`: exports that have no entry in `decls`
+    exported: set[str] = field(default_factory=set)  # names that an `export { … }` clause exports as they are
+    # With `apart`, for `exported_api`:
+    parts: dict[tuple[str, str, bool], Decl] = field(default_factory=dict)  # `decls`, but by name, kind and whether it says `export`
+    spaces: list[Space] = field(default_factory=list)  # the namespaces, and `decls` has nothing of them
+    others: dict[str, ApiSignature] = field(default_factory=dict)  # exports that `decls` has no entry for
+    linked: bool = False  # there is an `import` or an `export` in it, or it is no module
+    listed: bool = False  # an `export` that declares nothing says what is exported, if only `export {}`
 
 
 def module(path: str, source: str | None, *, apart: bool = False) -> Module | None:
-    """`apart`: with the namespaces by themselves (`Module.spaces`). What notes bind goes by the other form, where a namespace is one
-    symbol and each thing declared in it another."""
+    """`apart`: with each declaration by itself, for `exported_api`. What notes bind goes by the other form, where everything of one name
+    is one symbol, and so is a namespace beside each thing in it."""
     if source is None:
         return None
     return _module(_grammar(path), path.endswith(ASTRO_EXTS), source, apart)
@@ -158,9 +162,9 @@ def _module(grammar: str, astro: bool, source: str, apart: bool) -> Module:
         root = tree.root_node
         props = m.decls.get("Props")
         nlines = source.count("\n") + 1
-        m.decls["default"] = Decl("default", COMPONENT, [root], (0, len(data)), tline + 1, nlines,
-                                  sig_nodes=list(props.nodes) if props else [],
-                                  extra=tuple(normalise_template(template).split(" ")))
+        m.decls["default"] = m.parts["default", COMPONENT, False] = Decl(
+            "default", COMPONENT, [root], (0, len(data)), tline + 1, nlines, sig_nodes=list(props.nodes) if props else [],
+            extra=tuple(normalise_template(template).split(" ")))
         m.default = "default"
     return m
 
@@ -233,15 +237,27 @@ def _unwrap(n: Node | None) -> Node | None:
     return n
 
 
-def _name(n: Node) -> str | None:
+def _name(n: Node, any_letter: bool = False) -> str | None:
+    """`any_letter`: `größe` too, which a mention in a note can't be yet."""
     nm = n.child_by_field_name("name")
     if nm is None:
         return None
-    if nm.type == "string":
-        s = _string_value(nm)
-        return s if _IDENT.match(s) else None
-    s = _text(nm)
-    return s if _IDENT.match(s.lstrip("#")) else None
+    s = _string_value(nm) if nm.type == "string" else _text(nm).lstrip("#")
+    if not (_IDENT.match(s) or any_letter and s.replace("$", "_").isidentifier()):
+        return None
+    return s if nm.type == "string" else _text(nm)
+
+
+def _merge[K](into: dict[K, Decl], key: K, d: Decl) -> None:
+    """Overload signatures, declaration merging and get/set pairs are one."""
+    if (was := into.get(key)) is None:
+        into[key] = d
+        return
+    was.nodes += d.nodes
+    was.span = (min(was.span[0], d.span[0]), max(was.span[1], d.span[1]))
+    was.end_lineno = max(was.end_lineno, d.end_lineno)
+    was.decorators += d.decorators
+    was.sig_nodes += d.sig_nodes
 
 
 class _Walker:
@@ -249,26 +265,25 @@ class _Walker:
         self.m, self.apart = m, apart
 
     def add(self, qualname: str, kind: str, node: Node, *, show: Node | None = None, prefix: Sequence[str] = (),
-            decorators: Sequence[Node] = (), sig: Sequence[Node] = (), shell: bool = False) -> Decl:
+            decorators: Sequence[Node] = (), sig: Sequence[Node] = (), shell: bool = False) -> None:
         show = show if show is not None else node
-        d = self.m.decls.get(qualname)
-        if d is not None:  # overload signatures, declaration merging, get/set pairs
-            d.nodes.append(node)
-            d.span = (min(d.span[0], show.start_byte), max(d.span[1], show.end_byte))
-            d.end_lineno = max(d.end_lineno, show.end_point[0] + 1)
-            d.decorators.extend(decorators)
-            d.sig_nodes.extend(sig)
-            return d
-        d = Decl(qualname, kind, [node], (show.start_byte, show.end_byte), show.start_point[0] + 1,
-                 show.end_point[0] + 1, tuple(prefix), list(decorators), list(sig), shell)
-        self.m.decls[qualname] = d
-        return d
+        new: Callable[[], Decl] = lambda: Decl(qualname, kind, [node], (show.start_byte, show.end_byte), show.start_point[0] + 1,
+                           show.end_point[0] + 1, tuple(prefix), list(decorators), list(sig), shell)
+        _merge(self.m.decls, qualname, new())
+        if self.apart:
+            _merge(self.m.parts, (qualname, kind, "export" in prefix), new())
+
+    def name(self, n: Node) -> str | None:
+        return _name(n, any_letter=self.apart)
 
     # statements ------------------------------------------------------------
 
     def program(self, root: Node) -> None:
         for st in root.named_children:
             self.statement(st)
+            self.m.linked |= st.type in ("import_statement", "export_statement")
+            self.m.listed |= (st.type == "export_statement" and st.child_by_field_name("declaration") is None
+                              and not any(c.type == "as" for c in st.children))  # `export as namespace X` is for who has no modules
 
     def statement(self, st: Node) -> None:
         t = st.type
@@ -290,14 +305,15 @@ class _Walker:
         if decl is not None:
             self.declaration(decl, wrapper=st, default=is_default, decorators=decos)
             if self.apart:
-                self.m.nameless += _nameless(decl)
+                self.m.others |= _others(decl)
+                if decl.type == "import_alias" and (of := decl.named_children[-1]).type == "identifier":  # of what may be declared here
+                    self.m.aliases[_text(decl.named_children[0])] = _text(of)
             return
         val = st.child_by_field_name("value")
         if is_default and val is not None:
             v = _unwrap(val) or val
             if v.type == "identifier":  # export default Header
                 self.m.default = _text(v)
-                self.m.exported.add(_text(v))
                 return
             kind = FUNCTION if v.type in FUNC_VALUES else CLASS if v.type == "class" else CONSTANT
             self.add("default", kind, st, prefix=(), sig=[v] if kind != CONSTANT else [], shell=kind == CLASS)
@@ -320,11 +336,10 @@ class _Walker:
                         self.m.reexports.append((a, _string_value(source), n))
                 elif a == "default":
                     self.m.default = n
+                elif a == n:
                     self.m.exported.add(n)
                 else:
-                    self.m.exported.add(n)
-                    if a != n:
-                        self.m.aliases[a] = n
+                    self.m.aliases[a] = n
 
     def commonjs(self, st: Node) -> None:
         # module.exports = { … } is a CommonJS config file's default export
@@ -350,7 +365,7 @@ class _Walker:
                 if inner.type in _DECLS and (self.apart or inner.type not in ("internal_module", "module")):
                     self.declaration(inner, wrapper=wrapper, default=default, decorators=decorators, scope=scope)
             return
-        name = _name(decl)
+        name = self.name(decl)
         if t in ("function_declaration", "generator_function_declaration", "function_signature"):
             if name:
                 self.add(q(name), FUNCTION, decl, show=show, prefix=prefix, decorators=decorators, sig=[decl])
@@ -380,7 +395,7 @@ class _Walker:
                 self.add(q(name), ENUM, decl, show=show, prefix=prefix)
                 body = decl.child_by_field_name("body")
                 for c in (body.named_children if body is not None else ()):
-                    n = _name(c) if c.type == "enum_assignment" else (_text(c) if c.type == "property_identifier" else None)
+                    n = self.name(c) if c.type == "enum_assignment" else (_text(c) if c.type == "property_identifier" else None)
                     if n:
                         self.add(f"{q(name)}.{n}", ATTRIBUTE, c)
         elif t in ("lexical_declaration", "variable_declaration"):
@@ -405,10 +420,10 @@ class _Walker:
                     if v is not None:
                         self.keys(v, q(n), 1, [0])
         elif t in ("internal_module", "module") and self.apart:
-            nm = decl.child_by_field_name("name")
-            if nm is not None and nm.type != "string":  # `declare module "x"` says what is in another module
+            named = decl.child_by_field_name("name")
+            if named is not None and named.type != "string":  # `declare module "x"` says what is in another module
                 ambient = decl.parent is not None and decl.parent.type == "ambient_declaration"
-                self.m.spaces.append(Space("".join(_text(nm).split()), decl, wrapper is not None, ambient))
+                self.m.spaces.append(Space("".join(t for t in tokens([named]) if t[0] not in "()"), decl, wrapper is not None, ambient))
         elif t in ("internal_module", "module"):
             if name and not scope:
                 self.add(name, NAMESPACE, decl, show=show, prefix=prefix)
@@ -426,7 +441,7 @@ class _Walker:
             return
         for st in body.named_children:
             if st.type in ("function_declaration", "generator_function_declaration"):
-                n = _name(st)
+                n = self.name(st)
                 if n:
                     self.add(f"{owner}.{n}", LOCAL, st, sig=[st])
             elif st.type == "lexical_declaration":
@@ -447,7 +462,7 @@ class _Walker:
                 pending.append(c)
                 continue
             if t in ("method_definition", "method_signature", "abstract_method_signature"):
-                n = _name(c)
+                n = self.name(c)
                 if n:
                     # a get/set accessor is a property to its readers, so it is an attribute
                     accessor = any(x.type in ("get", "set") for x in c.children)
@@ -455,7 +470,7 @@ class _Walker:
                     if n == "constructor":
                         self.parameter_properties(c, cls)
             elif t == "public_field_definition":
-                n = _name(c)
+                n = self.name(c)
                 if n:
                     self.add(f"{cls}.{n}", ATTRIBUTE, c, decorators=pending + [d for d in c.children if d.type == "decorator"])
             pending = []
@@ -472,9 +487,11 @@ class _Walker:
                 self.add(f"{cls}.{_text(pat)}", ATTRIBUTE, p)
 
     def type_members(self, body: Node | None, owner: str) -> None:
+        if self.apart:
+            return  # part of the signature of the whole, also beside a class or a constant of that name
         for c in (body.named_children if body is not None else ()):
             if c.type in ("property_signature", "method_signature"):
-                n = _name(c)
+                n = self.name(c)
                 if n:
                     self.add(f"{owner}.{n}", ATTRIBUTE if c.type == "property_signature" else METHOD, c,
                              sig=[c] if c.type == "method_signature" else [])
@@ -498,18 +515,35 @@ class _Walker:
                 if depth < MAX_KEY_DEPTH:
                     self.keys(c.child_by_field_name("value"), f"{prefix}.{kt}", depth + 1, budget)
             elif c.type in ("method_definition", "shorthand_property_identifier"):
-                n = _name(c) if c.type == "method_definition" else _text(c)
+                n = self.name(c) if c.type == "method_definition" else _text(c)
                 if n and _IDENT.match(n):
                     budget[0] += 1
                     self.add(f"{prefix}.{n}", KEY, c, sig=[c] if c.type == "method_definition" else [])
 
 
-def _nameless(decl: Node) -> list[Node]:
-    """What is exported here without an entry of its own: `export import S = Other.S`, and each `{ a, b }` of `export const { a, b } = c`."""
+def _others(decl: Node) -> dict[str, ApiSignature]:
+    """What an `export` says that isn't a symbol to notes: `export import S = Other.S`, and `a` and `c` of `export const { a, b: c } = d`."""
     if decl.type == "import_alias":
-        return [decl]
-    names = [d.child_by_field_name("name") for d in decl.named_children if d.type == "variable_declarator"]
-    return [n for n in names if n is not None and n.type != "identifier"]
+        return {_text(decl.named_children[0]): ApiSignature("|".join(tokens([decl])), _text(decl))}
+    out: dict[str, ApiSignature] = {}
+    for d in decl.named_children:
+        pattern = d.child_by_field_name("name") if d.type == "variable_declarator" else None
+        if pattern is not None and pattern.type != "identifier":
+            out |= {n: ApiSignature(_const_key(d), f"{_text(decl.children[0])} {n}, of {_collapse(_text(pattern))}") for n in _bound(pattern)}
+    return out
+
+
+def _bound(pattern: Node) -> Iterator[str]:
+    """The names that a destructuring pattern binds."""
+    if pattern.type in ("identifier", "shorthand_property_identifier_pattern"):
+        yield _text(pattern)
+    elif pattern.type in ("assignment_pattern", "object_assignment_pattern"):
+        yield from _bound(pattern.child_by_field_name("left") or pattern.named_children[0])
+    elif pattern.type == "pair_pattern":
+        yield from _bound(pattern.child_by_field_name("value") or pattern.named_children[-1])
+    elif pattern.type in ("object_pattern", "array_pattern", "rest_pattern"):
+        for c in pattern.named_children:
+            yield from _bound(c)
 
 
 def _object_of(n: Node | None) -> Node | None:
@@ -705,9 +739,13 @@ def _api_key(d: Decl) -> str:
     if d.kind == ATTRIBUTE:  # a field: name, modifiers, type; not its initial value
         return "|".join(tokens(_fields_except(d.nodes[0], frozenset({"value"}))))
     if d.kind == CONSTANT:
-        ann = d.nodes[0].child_by_field_name("type") if d.nodes[0].type == "variable_declarator" else None
-        return "const:" + ("|".join(tokens([ann])) if ann is not None else "")
+        return _const_key(d.nodes[0])
     return "|".join(list(d.prefix) + _signature(d))
+
+
+def _const_key(n: Node) -> str:
+    ann = n.child_by_field_name("type") if n.type == "variable_declarator" else None
+    return "const:" + ("|".join(tokens([ann])) if ann is not None else "")
 
 
 def _api_text(m: Module, d: Decl) -> str:
@@ -736,39 +774,34 @@ def _api_text(m: Module, d: Decl) -> str:
     return _collapse(text)
 
 
-def _surface(m: Module, *, ambient: bool = False, every: bool = False) -> dict[str, ApiSignature]:
-    """What a module exports, or a namespace, by the name it has there. `every`: that is all of it, whether it says `export` or not."""
-    # local top-level name → the names it is exported under (`export { helper as util }` exports `util`)
-    public: dict[str, set[str]] = {}
-    for q, d in m.decls.items():
-        if "." not in q and (every or "export" in d.prefix):
-            public.setdefault(q, set()).add(q)
-    for s in m.spaces:
-        if every or s.exported:
-            top = s.name.partition(".")[0]
-            public.setdefault(top, set()).add(top)
-    renamed = set(m.aliases.values())
+def _surface(m: Module, ambient: bool, inside: bool = False) -> dict[str, ApiSignature]:
+    """What a module exports, or a namespace (`inside`), by the name it has there. Where nothing runs (`ambient`) that is all of it, with
+    the word `export` or without, unless a list says what is. (A file that is no module exports nothing: all of it is global.) A type, a
+    value and a namespace can share a name. Each is exported or not by itself, but an `export { … }` means all of them."""
+    every = ambient and not m.listed and (inside or m.linked)
+    listed: dict[str, set[str]] = {}  # local name → those that a clause exports it under (`export { helper as util }` exports `util`)
     for local in m.exported:
-        if local not in renamed:
-            public.setdefault(local, set()).add(local)
+        listed.setdefault(local, set()).add(local)
     for alias, local in m.aliases.items():
-        public.setdefault(local, set()).add(alias)
-    if m.default and m.default not in public:
-        public[m.default] = {m.default}
+        listed.setdefault(local, set()).add(alias)
+    if m.default and m.default not in listed:
+        listed[m.default] = {m.default}
+
+    def names(local: str, exported: bool) -> set[str]:
+        return listed.get(local, set()) | ({local} if every or exported else set())
+
     out: dict[str, ApiSignature] = {}
-    for q, d in m.decls.items():
+    classes = {q: exported for q, kind, exported in m.parts if kind == CLASS and "." not in q}
+    for (q, kind, exported), d in m.parts.items():
         top, _, rest = q.partition(".")
-        if top not in public or d.kind in (LOCAL, KEY):
-            continue
-        if rest and m.decls[top].kind in _NO_BODY:
-            continue  # an interface's or enum's members are part of the interface's own signature
-        if rest and (rest.startswith("#") or _is_private(d)):
-            continue
-        sig = ApiSignature(_api_key(replace(d, prefix=tuple(p for p in d.prefix if p != "export")) if every else d), _api_text(m, d))
-        for name in public[top]:
-            out[name + ("." + rest if rest else "")] = sig
+        if kind in (LOCAL, KEY) or rest and (top not in classes or rest.startswith("#") or _is_private(d)):
+            continue  # an enum's members are part of the enum's own signature
+        sig = ApiSignature(_api_key(replace(d, prefix=tuple(p for p in d.prefix if p != "export"))), _api_text(m, d))
+        for name in names(top, classes[top] if rest else exported):
+            full = f"{name}.{rest}" if rest else name
+            out[full] = _together(out.get(full), sig)
     for s in m.spaces:
-        for name in public.get(s.name.partition(".")[0], ()):
+        for name in names(s.name.partition(".")[0], s.exported):
             for q, sig in _space(m, s, ambient or s.ambient).items():
                 full = f"{name}.{q}" if q else name
                 out[full] = _together(out.get(full), sig)
@@ -776,26 +809,33 @@ def _surface(m: Module, *, ambient: bool = False, every: bool = False) -> dict[s
 
 
 def _space(m: Module, s: Space, ambient: bool) -> dict[str, ApiSignature]:
-    """What one declaration of a namespace exports, and under "" the namespace itself: its members have signatures of their own, so all
-    that counts here is what has no entry."""
+    """What one declaration of a namespace exports, and under "" the namespace itself. That is only its name: each thing in it has a
+    signature of its own."""
     name, _, rest = s.name.partition(".")
-    body = s.node.child_by_field_name("body")
     inner = Module(ok=True, source=m.source)
-    listed = False  # by an `export { … }`, and then the rest isn't exported
+    body = s.node.child_by_field_name("body")
     if rest:
         inner.spaces.append(Space(rest, s.node, True, ambient))
     elif body is not None:
         _Walker(inner, apart=True).program(body)
-        listed = any(st.type == "export_statement" and st.child_by_field_name("declaration") is None for st in body.named_children)
-    own = ApiSignature("|".join(tokens(inner.nameless)), _collapse(" ".join([f"namespace {name}", *map(_text, inner.nameless)])))
-    return {"": own, **_surface(inner, ambient=ambient, every=ambient and not listed)}
+        if inner.default:  # a module lists it under its own name, and a namespace has it as `default`
+            inner.aliases["default"], inner.default = inner.default, None
+    out = {"": ApiSignature("", f"namespace {name}"), **_surface(inner, ambient, inside=True)}
+    for q, sig in inner.others.items():
+        out[q] = _together(out.get(q), sig)
+    # What a list has from outside of the namespace is all that can be said of it here.
+    for local in inner.exported:
+        out.setdefault(local, ApiSignature(local, f"export {{ {local} }}"))
+    for alias, local in inner.aliases.items():
+        out.setdefault(alias, ApiSignature(local, f"export {{ {local} as {alias} }}"))
+    return out
 
 
 def _together(a: ApiSignature | None, b: ApiSignature) -> ApiSignature:
-    """Two declarations under one name: of a namespace, of an interface in two of its blocks, or a class and a namespace."""
-    if a is None or not a.key and b.key:
+    """Two declarations under one name: a value and a type, a class and a namespace, or an interface in two blocks of one namespace."""
+    if a is None or not a.key:
         return b
-    return ApiSignature(f"{a.key}|{b.key}", _collapse(f"{a.text} {b.text}")) if b.key else a
+    return ApiSignature(f"{a.key}|{b.key}", _collapse(f"{a.text}; {b.text}")) if b.key else a
 
 
 def _collapse(s: str, limit: int = 300) -> str:
@@ -985,7 +1025,7 @@ class TypeScriptBackend(ModuleLinkingBackend, WholeFileBackend, ApiSurfaceBacken
 
     def exported_api(self, path: str, source: str) -> dict[str, ApiSignature]:
         m = module(path, source, apart=True)
-        return _surface(m, ambient=bool(_DECLARATION_FILE.search(path))) if m is not None and m.ok else {}
+        return _surface(m, bool(_DECLARATION_FILE.search(path))) if m is not None and m.ok else {}
 
 
 BACKEND = TypeScriptBackend()
