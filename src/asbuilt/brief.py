@@ -48,7 +48,11 @@ TRIMMED = "(trimmed to fit hook limit; run `asbuilt brief` for the full view)"
 # sections go, in the same order. How things are in this checkout and which notes to trust aren't in it: nothing else says those.
 _GIVES_WAY = (("read", 3), ("decisions", 2), ("since", 1), ("session", 1), ("status", 3))
 
-MARKS = "`'\"(),;:?!"  # around a word in a sentence
+_ENDS, _AROUND = ".,;:?!", "`'\"()[]*"  # what stands behind a word in a sentence, and on both sides of it
+
+
+def _bare(word: str) -> str:
+    return word.lstrip(_AROUND).rstrip(_AROUND + _ENDS)
 
 
 class Part(NamedTuple):
@@ -471,7 +475,8 @@ class Brief:
 
         def at(said: str) -> tuple[str, list[tuple[str, str]]]:
             """The path in a word, "" if there is none, and what is bound to it, which may be nothing."""
-            for path in (said, said.strip(MARKS)):  # `app/(shop)` is a folder, and in "(see src/a.py)" there is a file
+            # `app/(shop)` is a folder, and in "(see src/a.py)." there is a file. `src/a.py:42` is a line of one.
+            for path in (said.rstrip(_ENDS), re.sub(r"(:\d+)+$", "", _bare(said))):
                 path = path.removeprefix(one(f"{self.repo.resolve()}/")).removeprefix("./")
                 file, _, symbol = path.rstrip("/.").partition("#")
                 there = [(doc, f) for doc, f, s in bound if file and (f == file and symbol in ("", s) or not symbol and f.startswith(file + "/"))]
@@ -489,7 +494,7 @@ class Brief:
                 if all_paths or "/" in said or f == path:
                     by_file.setdefault(doc, set()).add(f)
         known = {symbol for *_, symbol in bound if symbol}
-        all_names = all(w.strip(MARKS) in known for w in words)
+        all_names = all(_bare(w) in known or "/" in found[w][0] for w in words)
         names: set[str] = set()
         for w in words:
             path, _, symbol = w.partition("#")

@@ -846,7 +846,9 @@ def test_a_symbol_that_few_notes_are_bound_to_says_more_than_one_of_many(tmp_pat
 @pytest.mark.parametrize("about, first", [
     (["src/shop/till.py"], ["Till", "Sale"]), (["./src/shop/till.py"], ["Till", "Sale"]), (["`src/shop/till.py`,"], ["Till", "Sale"]),
     (["src/shop/till.py#pay"], ["Sale"]), (["src/shop/"], ["Till", "Sale", "Cart"]), (["src/shop"], ["Till", "Sale", "Cart"]),
-    (["why does src/shop/till.py round the price of a cart"], ["Till", "Sale"]), (["src/shop/till.py", "src/shop/cart.py"], ["Till", "Cart", "Sale"]),
+    (["why does src/shop/till.py round the price of a cart"], ["Till", "Sale"]),
+    (["the price of a cart (see `src/shop/till.py`)."], ["Till", "Sale"]), (["the price of a cart, **src/shop/till.py**"], ["Till", "Sale"]),
+    (["the price of a cart at src/shop/till.py:42:7."], ["Till", "Sale"]), (["the price of a cart in ./src/shop/?"], ["Till", "Sale", "Cart"]), (["src/shop/till.py", "src/shop/cart.py"], ["Till", "Cart", "Sale"]),
     (["src"], ["Till", "Sale", "Cart", "Price"]), (["the src of it"], []), (["src/shop/gone.py"], []), (["src/shop/till.py#gone"], ["Till"])])
 def test_a_path_that_the_task_names_comes_before_any_words(tmp_path, about, first):
     notes = {"Price": "# Price\n\nThe price of a cart, the price, the round price.\n", "Till": "# Till\n\nHere.\n", "Sale": "# Sale\n\nThere.\n", "Cart": "# Cart\n\nIt has wheels.\n"}
@@ -901,8 +903,10 @@ def test_a_task_of_nothing_but_names(tmp_path):
     notes = {"In": "# In\n\nFirst.\n", "Out": "# Out\n\nLast.\n", "Rest": "# Rest\n\nIt waits.\n"}
     bound = [("In", "src/a.py#parse"), ("Out", "src/b.py#render"), ("Rest", "src/c.py")]
     assert [n for n, _ in _ranked(tmp_path, ["parse", "render"], bound, **notes)] == ["In", "Out"]
-    assert [n for n, _ in _ranked(tmp_path, ["`parse`, render?"], bound)] == ["In", "Out"]
+    for said in ("`parse`, render?", "parse render.", "src/a.py render"):
+        assert [n for n, _ in _ranked(tmp_path, [said], bound)] == ["In", "Out"], said
     assert _ranked(tmp_path, ["parse", "waits"], bound) == [("Rest", "Rest")]
+    assert _ranked(tmp_path, ["render src"], bound) == []  # one word for a folder may be a word: "run tests"
     assert _ranked(tmp_path, ["src", "assets"], bound) == []  # there is no `assets`, so both are words
     (tmp_path / "assets").mkdir()
     assert [n for n, _ in _ranked(tmp_path, ["src", "assets"], bound)] == ["In", "Out", "Rest"]  # there is, with nothing bound to it
@@ -913,7 +917,8 @@ def test_folders_as_a_shell_and_a_framework_write_them(tmp_path):
     notes = {"Shop": "# Shop\n\nIt sells.\n", "Rest": "# Rest\n\nIt waits.\n", "Tests": "# How\n\nWhere tests go.\n"}
     bound = [("Shop", "app/(shop)/page.py"), ("Rest", "tests/a.py"), ("Rest", "my code/b.py")]
     assert [n for n, _ in _ranked(tmp_path, ["app/(shop)"], bound, **notes)] == ["Shop"]
-    assert [n for n, _ in _ranked(tmp_path, ["what is in (app/(shop)/page.py)?"], bound)] == ["Shop"]
+    for said in ("what is in (app/(shop)/page.py)?", "what is in app/(shop)?", "it is in app/(shop)."):
+        assert [n for n, _ in _ranked(tmp_path, [said], [("Rest", "app/(shop)/page.py")])] == ["Rest", "Shop"], said
     assert [n for n, _ in _ranked(tmp_path, ["app", "tests"], bound)] == ["Rest", "Shop", "Tests"]  # all of the task is folders
     assert [n for n, _ in _ranked(tmp_path, ["my code"], bound)] == ["Rest"]  # and one with a space in it
     assert [n for n, _ in _ranked(tmp_path, ["where do tests go"], bound)] == ["Tests"]
