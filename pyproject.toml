@@ -1,6 +1,6 @@
 [project]
 name = "asbuilt"
-version = "0.6.0"
+version = "0.6.1"
 description = "Notes about your code that stay true to it: a commit that changes code a note names stops until the note is right again."
 readme = "README.md"
 license = "MIT"

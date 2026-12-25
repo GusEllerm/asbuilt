@@ -2,7 +2,7 @@
 type: session
 status: active
 authority: log
-summary: "The first work after 0.6.0 (D49), on a branch of its own that is stacked on stage 8: brief reads drift.lock once and knows a note in either Unicode form, signatures lists what an exported namespace exports by itself, and CI also tests with the newest tree-sitter. Merged after two reviews by the architect (D51), after the tag v0.6.0."
+summary: "The first work after 0.6.0 (D49), on a branch of its own that is stacked on stage 8: brief reads drift.lock once and knows a note in either Unicode form, signatures lists what an exported namespace exports by itself, and CI also tests with the newest tree-sitter. Merged after two reviews by the architect (D51), after the tag v0.6.0, and prepared for release as 0.6.1 (D52)."
 created: 2026-12-25
 updated: 2026-12-25
 reviewed: 2026-12-25
@@ -17,7 +17,7 @@ Follows [[2026-12-24 Consolidation, Stage 8]].
 
 Three things that stages 3, 6 and 7 left open, by the architect's brief that the user passed on (D49). The branch is `post-0.6/hardening`, on top of `0386436`, the tip of stage 8. It is no part of 0.6.0.
 
-**State at the end: on `main` (`a582ccc`), after the architect's first review (D50) and a second look that passed `d3f563f` (D51).** `v0.6.0` was tagged before that, so nothing of it is released.
+**State at the end: on `main` (`a582ccc`), after the architect's first review (D50) and a second look that passed `d3f563f` (D51).** `v0.6.0` was tagged before that, so nothing of it is in 0.6.0. It goes out as 0.6.1 (D52).
 
 ## `brief`, and names with accents
 
@@ -81,9 +81,16 @@ The job installs from the lock, and then upgrades that one package in the enviro
 - **`brief`, `brief <words>`, `brief <path>` and `coverage`** on copies of ten real projects, brought up to date with 0.5.1: the same as before in all of them. In a sparse checkout without `drift.lock`, `brief <path>` is now the same as in a full one in all ten. Before, it differed in eight.
 - **The CI job's steps,** run in a clean clone: `tree-sitter` 0.27.0, the TypeScript grammar still 0.23.2, `uv.lock` unchanged.
 
+## The release of 0.6.1 (D52)
+
+Only the version, `uv.lock`, the heading in the changelog and the hook's `rev:` in the guide change, on the branch `release/0.6.1`. `src/` is as it was merged with `a582ccc`.
+
+- 1369 tests pass, 1 is skipped. 551 of them are unit tests. ruff and mypy (`strict`) are clean.
+- The wheel and the source archive have nothing of `eval/` or of this vault. Each was installed in a fresh environment and says `asbuilt 0.6.1`.
+- The tag `v0.6.1` goes on the merge commit, when CI on `main` has passed. It publishes to PyPI.
+
 ## Open threads / next steps
 
-- **The version that this goes out with** is not decided. It is under "Unreleased" in the changelog.
 - **`export = X`** is not listed by `signatures`, and neither is `export const { GET, POST } = handler` at the top of a module. Both were so before.
 - **Accents, what is left:** a note that is deleted leaves its stamp under a second name until `compact`. CI runs on Linux, where disk and git agree, so the tests of this say most on a Mac.
 - **A note that names `größe`** still binds nothing: code with such a name is no symbol to notes. Only `signatures` lists it.
