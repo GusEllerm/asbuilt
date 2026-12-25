@@ -226,6 +226,17 @@ def test_a_note_is_found_by_its_best_section():
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("above", ["", "\n \n", "---\nowner: treasury\n---\n\n", "---\nsummary:\ntags:\n---\n"])
+def test_nothing_above_the_first_heading_is_no_section(above):
+    """It would have the note's name and no more, and so be the shortest one with it."""
+    long = "# Relay\n\nIt passes messages on.\n\n## Limits\n\nA card waits for a day.\n"
+    first = above.count("\n") + 1
+    assert _ranked("relay", Relay=above + long) == [("Relay.md", "Relay", first)]
+    assert [(heading, line) for heading, line, _ in vt._chunks(vt.Note("Relay.md", above + long))] == [("Relay", first), ("Limits", first + 4)]
+    assert _ranked("hello", Relay=above + "Hello.\n\n" + long) == [("Relay.md", "", 1)] == _ranked("relay", Relay=above)  # and this is one
+
+
+@pytest.mark.unit
 def test_what_stands_above_the_first_heading_has_the_name_the_summary_and_the_tags():
     note = "---\nsummary: >\n  Where the ledger\n  is kept.\ntags:\n  - billing\n  - monthly\nowner: treasury\n---\nInvoices go out on Fridays.\n\n# Till\n\nCash.\n"
     for task in ("ledger", "billing", "monthly", "fridays"):
@@ -256,7 +267,8 @@ def test_code_in_a_line_and_a_block_that_never_ends():
 
 @pytest.mark.unit
 @pytest.mark.parametrize("text, line", [
-    ("# N\n", 1), ("---\n# a comment\nsummary: x\n---\n\nHello.\n\n# N\n", 8), ("~~~\n# x\n~~~\n# N\n", 4), ("## N\n\n# M\n", 0), ("Hello.\n", 0), ("", 0)])
+    ("# N\n", 1), ("---\n# a comment\nsummary: x\n---\n\nHello.\n\n# N\n", 8), ("~~~\n# x\n~~~\n# N\n", 4), ("## N\n\n# M\n", 0), ("Hello.\n", 0), ("", 0),
+    ("\n\n# N\n", 3), ("Hello.\n\n## N\n\n# M\n", 0), ("# N\n\n# M\n", 1), ("---\nsummary: x\n---\n## N\n\n# M\n", 0)])
 def test_where_the_title_of_a_note_is(text, line):
     assert vt.title_line(vt.Note("N.md", text)) == line
 

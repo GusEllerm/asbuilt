@@ -25,7 +25,7 @@ import subprocess
 import threading
 import time
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import Future, wait
 from pathlib import Path
 from typing import NamedTuple
@@ -48,11 +48,36 @@ TRIMMED = "(trimmed to fit hook limit; run `asbuilt brief` for the full view)"
 # sections go, in the same order. How things are in this checkout and which notes to trust aren't in it: nothing else says those.
 _GIVES_WAY = (("read", 3), ("decisions", 2), ("since", 1), ("session", 1), ("status", 3))
 
-_ENDS, _AROUND = ".,;:?!", "`'\"()[]*"  # what stands behind a word in a sentence, and on both sides of it
+_ENDS, _AROUND = ".,;:?!", "`'\"*"  # what stands behind a word in a sentence, and on both sides of it
+_CLOSED_BY = {"(": ")", "[": "]", ")": "(", "]": "["}  # also from the end
 
 
 def _bare(word: str) -> str:
-    return word.lstrip(_AROUND).rstrip(_AROUND + _ENDS)
+    """A name without what stands around it. It has no brackets of its own."""
+    return word.lstrip(_AROUND + "()[]").rstrip(_AROUND + "()[]" + _ENDS)
+
+
+def _peeled(word: str) -> Iterator[str]:
+    """A path as it is written, and then with one mark less around it each time. A bracket that the path closes itself, as `app/(shop)` does,
+    is part of it; one around all of it is not."""
+    while word:
+        yield word
+        if word[-1] in _ENDS + _AROUND or word[-1] in ")]" and not _its_own(word[::-1]):
+            word = word[:-1]
+        elif word[0] in _AROUND or word[0] in "([" and not _its_own(word):
+            word = word[1:]
+        else:
+            return
+
+
+def _its_own(word: str) -> bool:
+    """Whether the bracket that a word begins with is closed before its end."""
+    depth = 0
+    for i, c in enumerate(word):
+        depth += (c == word[0]) - (c == _CLOSED_BY[word[0]])
+        if not depth:
+            return i < len(word) - 1
+    return False
 
 
 class Part(NamedTuple):
@@ -72,6 +97,8 @@ def _size(text: str) -> int:
 
 
 def _start(text: str, room: int) -> str:
+    if room <= 0:
+        return ""
     return text.encode("utf-16-le", "replace")[:2 * room].decode("utf-16-le", "ignore")  # without half a character at the end
 
 
@@ -80,7 +107,7 @@ def _fitted(parts: list[Part], end: str, room: int) -> str:
     if _size(whole := _text(parts, end)) <= room:
         return whole
     longest = room // 4  # so that no one line costs all the others their place
-    parts = [p._replace(lines=[l if _size(l) <= longest else f"{_start(l, max(longest - 2, 0))} …" for l in p.lines]) for p in parts]
+    parts = [p._replace(lines=[l if _size(l) <= longest else f"{_start(l, longest - 2)} …" for l in p.lines]) for p in parts]
     fits: Callable[[], bool] = lambda: _size(_text(parts, end, TRIMMED)) <= room
     for key, least in _GIVES_WAY:
         for p in (p for p in parts if p.key == key):
@@ -98,7 +125,7 @@ def _fitted(parts: list[Part], end: str, room: int) -> str:
         if _size("\n".join([*kept, line])) > left:
             break
         kept.append(line)
-    shown = "\n".join(kept).rstrip("\n") or _start(_text(parts), max(left, 0))
+    shown = "\n".join(kept).rstrip("\n") or _start(_text(parts), left)
     return _start(f"{shown}\n{TRIMMED}" if shown else TRIMMED, room)
 
 
@@ -394,10 +421,13 @@ class Brief:
 
     def _section(self, hit: SectionHit) -> str:
         """The section to read, where that says more than the name of the note: not if it is the note's own title."""
-        if hit.heading.lower() in ("", hit.note.title.lower()) or hit.line == vt.title_line(hit.note):
+        heading, title = (unicodedata.normalize("NFC", x) for x in (hit.heading, hit.note.title))  # a Mac can have a file's name in the other form
+        if heading.lower() == title.lower() or hit.line == vt.title_line(hit.note):
             return ""
-        name = cut(hit.heading, 100)
-        return f" (§ {name if name.count('`') % 2 == 0 else name.replace('`', '')})"  # half a pair of them would run on into what follows
+        name = cut(heading, 100)
+        if name.count("`") % 2:  # half a pair of them would run on into what follows
+            name = name.replace("`", "").strip()
+        return f" (§ {name})" if name else ""
 
     def _line(self, note: Note, why: str = "", section: str = "") -> str:
         flag = f" **{self.changed[note.rel].upper()}**" if note.rel in self.changed else ""
@@ -448,22 +478,23 @@ class Brief:
     def matched(self, limit: int = 6) -> list[SectionHit]:
         """Notes about the task, each by its best section: those that use its words, and those bound to code that it names. Dated records
         come last. What a binding adds is on the scale of the words' scores, which differs from vault to vault: a symbol counts for more the
-        fewer notes are bound to one of that name, and a path that the task names for more than any words do."""
+        fewer notes are bound to one of that name, and a path that the task names for more than any words and symbols do."""
         task = " ".join(self.about)
         hits = {h.note.rel: h for h in vt.rank_sections(task, self.notes.values())}
         # Titles and headings may have more than the words themselves: `expire` is the start of one, and `cardState` is two. Those come after.
         alike = vt.scores(task, self.notes.values())
         hits = {rel: SectionHit(self.notes[rel], "", 1, 0.0) for rel in alike} | hits
         by_file, by_symbol = self._bound_to_the_task()
-        a_file = max([1.0, *(h.score for h in hits.values())]) + 2.0
-        more = {rel: a_file * len(files) for rel, files in by_file.items()}
-        for bound in by_symbol.values():
-            weight = 1.5 * math.log(1 + (len(self.notes) - len(bound) + 0.5) / (len(bound) + 0.5))
-            for rel in bound:
-                more[rel] = more.get(rel, 0.0) + weight
-        for rel, points in more.items():
+
+        def add(rel: str, points: float) -> None:
             hit = hits.get(rel) or SectionHit(self.notes[rel], "", 1, 0.0)
             hits[rel] = hit._replace(score=hit.score + points)
+        for bound in by_symbol.values():
+            for rel in bound:
+                add(rel, 1.5 * math.log(1 + (len(self.notes) - len(bound) + 0.5) / (len(bound) + 0.5)))
+        a_file = max([1.0, *(h.score for h in hits.values())]) + 2.0
+        for rel, files in by_file.items():
+            add(rel, a_file * len(files))
         return sorted(hits.values(), key=lambda h: (self._dated(h.note), -h.score, -alike.get(h.note.rel, 0), h.note.rel))[:limit]
 
     def _bound_to_the_task(self) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
@@ -475,14 +506,17 @@ class Brief:
 
         def at(said: str) -> tuple[str, list[tuple[str, str]]]:
             """The path in a word, "" if there is none, and what is bound to it, which may be nothing."""
-            # `app/(shop)` is a folder, and in "(see src/a.py)." there is a file. `src/a.py:42` is a line of one.
-            for path in (said.rstrip(_ENDS), re.sub(r"(:\d+)+$", "", _bare(said))):
+            # `app/(shop)` is a folder, and in "(see src/a.py#pay())." there is a file. `src/a.py:42` is a line of one.
+            forms, here = [*_peeled(said), _bare(said)], ""
+            for path in dict.fromkeys((*forms, *(re.sub(r"(:\d+)+$", "", form) for form in forms[-2:]))):
                 path = path.removeprefix(one(f"{self.repo.resolve()}/")).removeprefix("./")
                 file, _, symbol = path.rstrip("/.").partition("#")
                 there = [(doc, f) for doc, f, s in bound if file and (f == file and symbol in ("", s) or not symbol and f.startswith(file + "/"))]
-                if there or file and not path.startswith("/") and os.path.exists(self.repo / file):
+                exists = bool(file) and not path.startswith("/") and os.path.exists(self.repo / file)
+                if there or exists and not symbol:
                     return file, there
-            return "", []
+                here = here or (file if exists else "")  # and no more than that, unless a later form has the symbol right
+            return here, []
         args = [*map(one, self.about)]
         words = [w for a in args for w in a.split()]
         found = {said: at(said) for said in dict.fromkeys((*args, *words))}  # an argument can be a path with a space in it
@@ -494,7 +528,7 @@ class Brief:
                 if all_paths or "/" in said or f == path:
                     by_file.setdefault(doc, set()).add(f)
         known = {symbol for *_, symbol in bound if symbol}
-        all_names = all(_bare(w) in known or "/" in found[w][0] for w in words)
+        all_names = all(_bare(w) in known or "/" in found[w][0] or any(f == found[w][0] for _, f in found[w][1]) for w in words)
         names: set[str] = set()
         for w in words:
             path, _, symbol = w.partition("#")
@@ -516,20 +550,21 @@ class Brief:
         beside the rest, before the brief does without it."""
         until = None if audit_timeout is None else time.monotonic() + audit_timeout
         late = f"drift check timed out (>{audit_timeout:g}s); run asbuilt verify" if audit_timeout is not None else ""
-        to_copy = None if audit_timeout is None else audit_timeout / 2
+        to_copy = None if audit_timeout is None else min(audit_timeout / 2, 4.0)
         audit: Future[tuple[au.VaultAudit | str, Mapping[tuple[str, str], str]]]
         with contextlib.ExitStack() as stack:
             try:
                 # Of a sparse checkout the check needs a complete copy. It is made here, because the thread ends with the command and
-                # wouldn't tidy it up. It gets half of the time: what is too large to copy also takes long to remove.
+                # wouldn't tidy it up. It gets half of the time, and 4 seconds at most: what is too large to copy also takes long to remove.
                 root = stack.enter_context(staged.complete(self.repo, self.vault_rel, to_copy))
                 ws = self.ws if root == self.repo else self.ws.with_files_root(root)
                 audit = _aside(lambda: self.audit(ws, until, late))  # drift takes seconds on a large vault; git and the notes don't wait for it
-            except subprocess.TimeoutExpired:  # what Python 3.12 says of the time in it is what was left of it
+            except subprocess.TimeoutExpired as e:
+                limit = to_copy if to_copy is not None else math.ceil(e.timeout)  # Python 3.12 has in it what was left of the time
                 with contextlib.suppress(drift_io.DriftError):
                     self.lock = drift_io.lock(self.repo)
                 audit = Future()
-                audit.set_result((f"this sparse checkout took too long to complete (>{to_copy:g}s); run asbuilt verify", self.lock))
+                audit.set_result((f"this sparse checkout took too long to complete (>{limit:g}s); run asbuilt verify", self.lock))
             title = next((s.title for s in vt.sections(self.home.text)), "") if self.home else ""
             title = self.repo.resolve().name if title.lower() in ("", *vt.HOMES) else title
             intro = cut(self.home.summary, 350) if self.home else ""

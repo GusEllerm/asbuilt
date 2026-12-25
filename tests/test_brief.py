@@ -14,9 +14,10 @@ from dataclasses import replace
 
 import pytest
 
-from asbuilt import audit as au, brief as br, checker as ck, cli, config, drift_io, gitx, hooks, scaffold, stamp as stp, stamps as st, vault as vt
+from asbuilt import audit as au, brief as br, checker as ck, cli, config, drift_io, gitx, hooks, install, scaffold, staged, stamp as stp, stamps as st, vault as vt
 from asbuilt.checker import ReportDisposition as Is
 from asbuilt.hooks import session_start
+from asbuilt.workspace import RecordStore
 from asbuilt.writer import SetupError
 from _helpers import STAMPS, V, _ack, _commit, _git, _state, _sub, _verify, clone, template
 
@@ -843,9 +844,20 @@ def test_a_symbol_that_few_notes_are_bound_to_says_more_than_one_of_many(tmp_pat
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("others", [0, 15, 200])
+def test_a_file_that_the_task_names_comes_before_any_symbols(tmp_path, others):
+    """The more notes there are, the more a rare symbol says."""
+    notes = {f"Other{i}": f"# Other{i}\n\nOne of many.\n" for i in range(others)} | {
+        "File": "# File\n\nHere.\n", "Symbol": "# Symbol\n\nThere.\n", "Words": "# Words\n\nHow to render, to parse and to render again.\n"}
+    bound = [("File", "src/a.py"), ("Symbol", "src/b.py#render"), ("Symbol", "src/b.py#parse"), ("Words", "src/b.py#render")]
+    assert [n for n, _ in _ranked(tmp_path, ["src/a.py render"], bound, **notes)] == ["File", "Words", "Symbol"]
+    assert [n for n, _ in _ranked(tmp_path, ["what do render() and parse() have to do with src/a.py"], bound)][0] == "File"
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("about, first", [
     (["src/shop/till.py"], ["Till", "Sale"]), (["./src/shop/till.py"], ["Till", "Sale"]), (["`src/shop/till.py`,"], ["Till", "Sale"]),
-    (["src/shop/till.py#pay"], ["Sale"]), (["src/shop/"], ["Till", "Sale", "Cart"]), (["src/shop"], ["Till", "Sale", "Cart"]),
+    (["src/shop/till.py#pay"], ["Sale"]), (["the price of a cart: `src/shop/till.py#pay()`."], ["Sale"]), (["src/shop/"], ["Till", "Sale", "Cart"]), (["src/shop"], ["Till", "Sale", "Cart"]),
     (["why does src/shop/till.py round the price of a cart"], ["Till", "Sale"]),
     (["the price of a cart (see `src/shop/till.py`)."], ["Till", "Sale"]), (["the price of a cart, **src/shop/till.py**"], ["Till", "Sale"]),
     (["the price of a cart at src/shop/till.py:42:7."], ["Till", "Sale"]), (["the price of a cart in ./src/shop/?"], ["Till", "Sale", "Cart"]), (["src/shop/till.py", "src/shop/cart.py"], ["Till", "Cart", "Sale"]),
@@ -906,6 +918,8 @@ def test_a_task_of_nothing_but_names(tmp_path):
     for said in ("`parse`, render?", "parse render.", "src/a.py render"):
         assert [n for n, _ in _ranked(tmp_path, [said], bound)] == ["In", "Out"], said
     assert _ranked(tmp_path, ["parse", "waits"], bound) == [("Rest", "Rest")]
+    for said in ("setup.py render", "`setup.py`: render", "render()  setup.py"):  # a file at the top has no slash
+        assert [n for n, _ in _ranked(tmp_path, [said], [*bound, ("Rest", "setup.py")])] == ["Rest", "Out"], said
     assert _ranked(tmp_path, ["render src"], bound) == []  # one word for a folder may be a word: "run tests"
     assert _ranked(tmp_path, ["src", "assets"], bound) == []  # there is no `assets`, so both are words
     (tmp_path / "assets").mkdir()
@@ -924,6 +938,36 @@ def test_folders_as_a_shell_and_a_framework_write_them(tmp_path):
     assert [n for n, _ in _ranked(tmp_path, ["where do tests go"], bound)] == ["Tests"]
     for said in ("setup.py", "why does `setup.py` do that", "look at setup.py.", "what is in (./setup.py)?"):  # a file at the top has no slash
         assert [n for n, _ in _ranked(tmp_path, [said], [("Rest", "setup.py")])][0] == "Rest", said
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("said", [
+    "`{}`", "(see {}).", "**{}**", "what is in ({})?", "it is in `{}`, or not", "[{}]", "(\"{}\")", "{}:", "*(`{}`)*.", "`{}/page.py`", "({}/page.py:42)", "`./{}/`", "see `{}/page.py:4:2`."])
+@pytest.mark.parametrize("folder", ["app/(shop)", "app/[id]", "app/[[...id]]", "app/(a)/[b]", "(shop)/new", "app/(.)[id]"])
+def test_the_brackets_of_a_folder_are_its_own_whatever_stands_around_it(tmp_path, said, folder):
+    notes = {"Till": "# Till\n\nHere.\n", "Rest": "# Rest\n\nThere.\n"}  # with none of the words
+    assert [n for n, _ in _ranked(tmp_path, [said.format(folder)], [("Till", f"{folder}/page.py"), ("Rest", "app/page.py")], **notes)] == ["Till"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("said", ["{}", "{}?", "(see {}).", "`{}()`.", "{}:42:7", "(`{}:42`)", "\"{}", "./{}, and more"])
+def test_the_symbol_behind_a_path_is_found_whatever_stands_around_it(tmp_path, said):
+    """The file is there, so with some of the marks still on it the path is one already, without the symbol."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/a.py").write_text("")
+    for name in ("Till", "Rest"):
+        _write(tmp_path, f"{name}.md", f"# {name}\n")
+    b = br.Brief(tmp_path, V, [said.format("src/a.py#pay")])
+    b.bind({(f"{V}/Till.md", "src/a.py#pay"): "sig", (f"{V}/Rest.md", "src/a.py#refund"): "sig"})
+    assert b._bound_to_the_task() == ({"Till.md": {"src/a.py"}}, {"pay": {"Till.md"}})
+    b.about = [said.format("src/a.py#gone")]
+    assert b._bound_to_the_task() == ({}, {})
+
+
+@pytest.mark.unit
+def test_a_folder_at_the_top_that_is_all_in_brackets(tmp_path):
+    for said in ("(shop)", "`(shop)`", "((shop))", "**(shop)**,"):
+        assert _ranked(tmp_path, [said], [("Till", "(shop)/page.py")], Till="# Till\n\nHere.\n") == [("Till", "")], said
 
 
 @pytest.mark.unit
@@ -948,6 +992,7 @@ def test_a_dated_record_comes_after_what_is_kept_up(tmp_path):
     ("# Relay\n\nIt relays.\n", "relay", ""), ("It relays.\n", "relay", ""), ("# Something else\n\nIt relays.\n", "relays", ""),
     ("# Relay\n\n## relay\n\nAfter a day.\n", "day", ""), ("---\n# mine\n---\n# My title\n\nA day.\n", "day", ""), ("Hello.\n\n## First\n\nAfter a day.\n", "day", " (§ First)"),
     ("# R\n\n## `put()` and `get()`\n\nA day.\n", "day", " (§ `put()` and `get()`)"), ("# R\n\n## The ` key\n\nA day.\n", "day", " (§ The  key)"),
+    ("# R\n\n## `\n\nA day.\n", "day", ""), ("# R\n\n## `key\n\nA day.\n", "day", " (§ key)"), ("# R\n\n## ` `  `\n\nA day.\n", "day", ""),
     ("# R\n\n## `" + "long " * 30 + "`\n\nA day.\n", "day", " (§ long long")])
 def test_the_line_of_a_note_says_which_section(tmp_path, text, task, shown):
     _write(tmp_path, "Relay.md", text)
@@ -955,6 +1000,15 @@ def test_the_line_of_a_note_says_which_section(tmp_path, text, task, shown):
     b.reading()
     [line] = b.parts[0].lines
     assert line.startswith(f"- `{V}/Relay.md`{shown}") and ("§" in line) == bool(shown) and line.count("`") % 2 == 0 and len(line) < 220
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name, heading", [("Cafe\u0301", "Café"), ("Café", "CAFE\u0301")])
+def test_a_section_with_the_name_of_its_note_in_the_other_form(tmp_path, name, heading):
+    """A Mac can write the name of a file with two characters for `é`."""
+    note = vt.Note(f"{name}.md", f"# How it opens\n\n## {heading}\n\nAt nine.\n")
+    [hit] = vt.rank_sections("nine", [note])
+    assert hit.heading == heading and br.Brief(tmp_path, V)._section(hit) == ""
 
 
 @pytest.mark.unit
@@ -1015,6 +1069,7 @@ def test_a_brief_gives_way_in_order_where_there_is_little_room():
 def test_no_vault_makes_a_brief_longer_than_the_room(line, key):
     parts = [p._replace(lines=[*p.lines, line]) if p.key == key else p for p in _parts()]
     for only in (parts, [br.Part(key, "" if key == "top" else "One", [line])]):
+        assert br._start(line, 0) == br._start(line, -1) == br._fitted(only, "Look things up.", -1) == ""
         for room in (9_500, 200, len(br.TRIMMED) + 1, len(br.TRIMMED), 10, 0):
             out = br._fitted(only, "Look things up.", room)
             assert len(out.encode("utf-16-le")) // 2 <= room and len(out) <= room and (out.endswith(br.TRIMMED) or room < len(br.TRIMMED))
@@ -1090,18 +1145,107 @@ def test_untracked_files_are_copied_within_the_time_too(shop, tmp_path, monkeypa
     assert time.monotonic() - start < 12 and not [*(tmp_path / "tmp").iterdir()]
 
 
-def test_drift_is_stopped_whatever_it_was_asked(shop, tmp_path, hangs, monkeypatch):
-    """For a note whose code has changed it is asked for fingerprints too, after its check."""
-    _sub(shop, "src/pkg/a.py", "return x", "return x + 1")
+@pytest.mark.parametrize("command", ["ls-files -z --others", "diff -z --name-only"])
+def test_git_has_no_longer_to_look_for_them_than_there_is(shop, tmp_path, monkeypatch, command):
+    """A folder with a million files of data takes git longer to read than the hook has."""
+    _git(shop, "sparse-checkout", "set", "docs")
+    git, slow = shutil.which("git"), tmp_path / "bin/git"
+    for made in ("bin", "tmp"):
+        (tmp_path / made).mkdir()
+    slow.write_text(f"#!/bin/sh\ncase \"$*\" in *'{command}'*) echo x >> '{tmp_path}/asked'; exec sleep 20;; esac\nexec '{git}' \"$@\"\n")
+    slow.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{slow.parent}:{os.environ['PATH']}")
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    start = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired), staged.complete(shop, V, 3):
+        pass
+    assert time.monotonic() - start < 15 and not [*(tmp_path / "tmp").iterdir()] and (tmp_path / "asked").exists()
+
+
+def test_a_sparse_checkout_that_git_takes_too_long_over_without_a_limit(shop, monkeypatch):
+    """git has a minute of its own for each command, also where nobody said how long the check may take."""
+    def slow(*_a, **_kw):
+        raise subprocess.TimeoutExpired("git", 59.98)  # Python 3.12 gives what was left of it
+    _git(shop, "sparse-checkout", "set", "docs")
+    monkeypatch.setattr(staged, "tree", slow)
+    out = br.brief(shop, V)
+    assert "- Not checked: this sparse checkout took too long to complete (>60s); run asbuilt verify. Treat" in out and _part(out, "Read next")
+
+
+@pytest.mark.parametrize("given, copying", [(11.0, 4.0), (8.0, 4.0), (3.0, 1.5), (None, None)])
+def test_the_copy_of_a_sparse_checkout_has_half_of_the_time_and_four_seconds_at_most(shop, monkeypatch, given, copying):
+    """The rest is for the check, and to remove the copy."""
+    asked = []
+
+    @contextlib.contextmanager
+    def complete(repo, vault_rel, timeout=None):
+        asked.append(timeout)
+        yield repo
+    monkeypatch.setattr(staged, "complete", complete)
+    br.brief(shop, V, audit_timeout=given)
+    assert asked[0] == copying
+
+
+@pytest.fixture
+def link_hangs(hangs, tmp_path, monkeypatch):
+    """A drift that checks, and hangs when it is asked for a fingerprint."""
     slow = tmp_path / "bin/slow"
     slow.write_text(f"#!/bin/sh\n[ \"$1\" = link ] && exec '{os.environ['ASBUILT_DRIFT']}'\nexec '{shutil.which('drift')}' \"$@\"\n")
     slow.chmod(0o755)
     monkeypatch.setenv("ASBUILT_DRIFT", str(slow))
+    return hangs
+
+
+def test_drift_is_stopped_whatever_it_was_asked(shop, link_hangs):
+    """For a note whose code has changed it is asked for fingerprints too, after its check."""
+    _sub(shop, "src/pkg/a.py", "return x", "return x + 1")
     assert "Not checked: drift check timed out (>5s)" in br.brief(shop, V, audit_timeout=5)
-    assert (pids := hangs.read_text().split())
+    assert (pids := link_hangs.read_text().split())
     for pid in pids:
         with pytest.raises(ProcessLookupError):
             os.kill(int(pid), 0)
+
+
+def test_a_check_that_is_out_of_time_does_nothing_more(shop, link_hangs, monkeypatch):
+    """It would go on beside the rest of the brief, with a folder for each fingerprint that drift has no time for."""
+    for i in range(12):
+        _write(shop, f"N{i:02}.md", f"# N{i:02}\n\n`foo()` is one.\n")
+    with monkeypatch.context() as well:
+        well.delenv("ASBUILT_DRIFT")
+        _commit(shop)
+    _sub(shop, "src/pkg/a.py", "return x", "return x + 1")
+    made, looked, threads = [], [], {*threading.enumerate()}
+    folder, look = tempfile.TemporaryDirectory, gitx.blob_bytes
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", lambda *a, **kw: (made.append(kw.get("prefix")), folder(*a, **kw))[1])
+    monkeypatch.setattr(gitx, "blob_bytes", lambda *a, **kw: (looked.append(a), look(*a, **kw))[1])
+    assert "Not checked: drift check timed out (>5s)" in br.brief(shop, V, audit_timeout=5)
+    assert made == ["asbuilt-fingerprint-"] and len(looked) == 1 and len(link_hangs.read_text().split()) == 1
+    assert not [t for t in threading.enumerate() if t not in threads]
+
+
+@pytest.mark.unit
+def test_there_is_no_fingerprint_without_any_time(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASBUILT_DRIFT", sys.executable)
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", lambda *_a, **_kw: pytest.fail("made a folder"))
+    assert not drift_io.expired()
+    for left, over in ((None, False), (60, False), (0, True), (-1, True)):
+        with drift_io.until(left if left is None else time.monotonic() + left):
+            assert drift_io.expired() == over
+            if over:
+                assert drift_io.fingerprint("a.py#f", b"def f(): pass\n", tmp_path) is None
+    assert not drift_io.expired()
+
+
+def test_notes_that_there_was_no_time_for_are_not_taken_for_checked(shop, monkeypatch):
+    records = RecordStore.at(shop, V)
+    assert (done := au.audit_vault(records)).failed is None and len(done.reports) > 3
+    ask, checked = drift_io.check_json, []
+    monkeypatch.setattr(drift_io, "check_json", lambda *a, **kw: (ask(*a, **kw), drift_io._until.set(time.monotonic()))[0])  # the time ends with it
+    monkeypatch.setattr(ck, "check", lambda *a, **_kw: checked.append(a))
+    with drift_io.until(time.monotonic() + 60):
+        late = au.audit_vault(records, include_unchecked=True, include_ack_counts=True)
+    assert late.failed and "no time left" in late.failed and not checked and [r.note for r in late.reports] == [r.note for r in done.reports]
+    assert {r.state for r in late.reports} == {ck.UNKNOWN}
 
 
 @pytest.mark.unit
@@ -1194,7 +1338,16 @@ def test_a_session_does_not_wait_for_a_drift_that_hangs(shop, hangs):
 
 @pytest.mark.unit
 def test_the_hook_asks_for_what_fits():
-    assert session_start.MAX_CHARS == 9_500 < 10_000 and session_start.AUDIT_TIMEOUT_S == 8 < hooks.DEADLINE_S
+    assert session_start.MAX_CHARS == 9_500 < 10_000 and session_start.AUDIT_TIMEOUT_S == 11
+    [group] = install.claude_hooks({"session-start"})["SessionStart"]
+    assert hooks.DEADLINE_S == 15 < session_start.DEADLINE_S == 20 < group["hooks"][0]["timeout"]
+
+
+@pytest.mark.unit
+def test_the_hook_for_a_new_session_has_a_later_deadline(tmp_path, monkeypatch):
+    left = []
+    monkeypatch.setattr(session_start, "read_input", lambda: (left.append(signal.getitimer(signal.ITIMER_REAL)[0]), {"source": "resume"})[1])
+    assert session_start.main() == 0 and 15 < left[0] <= 20 and signal.getitimer(signal.ITIMER_REAL)[0] == 0
 
 
 def test_what_to_read_next(repo):

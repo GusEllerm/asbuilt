@@ -12,7 +12,7 @@ What changed for people who use asbuilt. How to upgrade is in
   88%, up from 54%. On 186 later ones that weren't used while building it, for 85%, up from 49%.
 - Beside each note is the section that says most about the task: `Relay.md (§ When it stops)`.
 - A function or class counts for more the fewer notes are bound to it. It counted the same if thirty notes were. A file or folder that the
-  task names counts for more than any words, also in the middle of a sentence.
+  task names counts for more than any words and functions, also in the middle of a sentence, in quotes or in brackets.
 - A word in small letters is taken for a function only if it is written as one, `add()`, or if the task is nothing but such names.
   `src/shop.py#add` for a function that has moved finds it too.
 
@@ -21,7 +21,8 @@ What changed for people who use asbuilt. How to upgrade is in
 - `asbuilt init --brief-hook` adds the hook, later runs of `init` keep it, and `--no-brief-hook` takes it out. It runs for new sessions and after
   `/clear`, not for those that are resumed, forked or compacted.
 - What it gives has at most 9,500 characters, because Claude Code cuts what is over 10,000 down to its first 2,000. It says so if it had to trim.
-- If the check of the notes takes longer than 8 seconds, the brief comes without it.
+- If the check of the notes takes longer than 11 seconds, the brief comes without it.
+- The section that `init` writes to `AGENTS.md` asks for `asbuilt brief` only where a hook hasn't given it already.
 
 **`init`**
 

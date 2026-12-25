@@ -370,6 +370,42 @@ def test_a_projects_own_hook_for_a_new_session_is_enough(tmp_path, group, ours_t
     assert group in json.loads((repo / ".claude" / theirs).read_text())["hooks"]["SessionStart"]
 
 
+@pytest.mark.parametrize("local", [None, '{"model": "opus"}', '{\n    "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]}\n}'])
+def test_a_project_with_hooks_of_its_own_gets_no_file_for_nothing(tmp_path, monkeypatch, local):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)  # Claude Code may have had git ignore the file everywhere
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "none"))
+    repo = _new_repo(tmp_path)
+    (repo / ".claude").mkdir()
+    ours, own = repo / ".claude/settings.local.json", {"hooks": {"Stop": [_group("uv run asbuilt hook stop")], "SessionStart": [_group("uv run asbuilt brief")]}}
+    (repo / ".claude/settings.json").write_text(json.dumps(own))
+    if local:
+        ours.write_text(local)
+    w = install.Writer(repo)
+    install.install_claude(repo, brief_hook=True, w=w)
+    assert (ours.read_text() if ours.exists() else None) == local and not (repo / ".gitignore").exists()
+    assert json.loads((repo / ".claude/settings.json").read_text()) == own
+    assert [l for l in w.log if not l.startswith("keep the ")] == [] and len(w.log) == 2
+    install.install_claude(repo, read_gate=True)  # and one that the project hasn't is written, and kept out of git
+    assert _claude(repo, "settings.local.json") == ["read-gate"] and (repo / ".gitignore").read_text() == ".claude/settings.local.json\n"
+    install.install_claude(repo)
+    assert _claude(repo, "settings.local.json") == ["read-gate"]
+
+
+def test_a_hook_of_ours_goes_when_the_project_has_its_own(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "none"))
+    repo = _new_repo(tmp_path)
+    install.install_claude(repo, shared=True)
+    assert not (repo / ".gitignore").exists()  # only the file with this machine's paths is kept out of git
+    (repo / ".claude/settings.json").unlink()
+    install.install_claude(repo)
+    assert _claude(repo, "settings.local.json") == ["stop"]
+    (repo / ".gitignore").unlink()
+    (repo / ".claude/settings.json").write_text(json.dumps({"hooks": {"Stop": [_group("uv run asbuilt hook stop")]}}))
+    install.install_claude(repo)
+    assert _claude(repo, "settings.local.json") == [] and not (repo / ".gitignore").exists()
+
+
 def test_a_hook_of_this_machine_takes_none_away_from_the_others(tmp_path):
     repo = _new_repo(tmp_path)
     install.install_claude(repo, shared=True, brief_hook=True)
@@ -815,6 +851,9 @@ def test_a_hook_that_takes_too_long_answers_that_it_knows_nothing(tmp_path):
     assert p.returncode == 0 and p.stderr == ""
     said = json.loads(p.stdout)["hookSpecificOutput"]  # and nothing of what the hook was about to print
     assert said["hookEventName"] == "PostToolUse" and "timed out after 1s" in said["additionalContext"] and "UNVERIFIED" in said["additionalContext"]
+    its_own = SLOW.replace("hooks.DEADLINE_S = 1\n", "").replace('"PostToolUse"', '"SessionStart", seconds=2')
+    p = subprocess.run([sys.executable, "-c", its_own], capture_output=True, text=True, timeout=20, cwd=tmp_path)
+    assert p.returncode == 0 and "timed out after 2s" in json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"]
 
 
 @pytest.fixture
@@ -849,6 +888,8 @@ def test_a_deadline_leaves_the_alarm_as_it_was(alarm, raises, monkeypatch):
     with hooks.deadline("Stop"):
         pass
     assert signal.alarm(0) == 0 and not rang
+    with hooks.deadline("Stop", seconds=60):  # one that has more to do says so
+        assert 50 < signal.alarm(0) <= 60
 
 
 @pytest.mark.unit

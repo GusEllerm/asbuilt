@@ -21,10 +21,10 @@ def run(repo: str | Path, *args: str, check: bool = True, timeout: int = 60) -> 
     return p.stdout
 
 
-def paths(repo: str | Path, *args: str) -> list[str]:
+def paths(repo: str | Path, *args: str, timeout: float = 60) -> list[str]:
     """The paths a git command lists. `-z`, because git quotes a name with a non-ASCII letter, `"` or `\\`
     otherwise, and `"na\\303\\257ve.py"` matches no file: such a file passed the gate until 0.2.3."""
-    p = subprocess.run(["git", "-C", str(repo), args[0], "-z", *args[1:]], capture_output=True, timeout=60)
+    p = subprocess.run(["git", "-C", str(repo), args[0], "-z", *args[1:]], capture_output=True, timeout=timeout)
     if p.returncode != 0:
         raise GitError(f"git {' '.join(args)}: {p.stderr.decode(errors='replace').strip()}")
     return [x for x in p.stdout.decode("utf-8", "surrogateescape").split("\0") if x]
@@ -62,9 +62,9 @@ def grep(repo: str | Path, *args: str) -> list[str]:
     return [x for x in p.stdout.decode("utf-8", "surrogateescape").split("\0") if x]
 
 
-def unstaged_files(repo: str | Path) -> list[str]:
+def unstaged_files(repo: str | Path, *, timeout: float = 60) -> list[str]:
     """Files whose text here is not what is staged, so not what a commit would contain."""
-    return paths(repo, "diff", "--name-only", "--no-renames")
+    return paths(repo, "diff", "--name-only", "--no-renames", timeout=timeout)
 
 
 def head(repo: str | Path) -> str:

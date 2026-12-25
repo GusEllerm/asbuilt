@@ -78,6 +78,8 @@ def _in_history(git_repo: Path, doc: str, target: str, binding: st.Binding, *, o
         for base in gitx.diff_bases(git_repo, doc, target, binding.sig, own_only=own_only, tips=tips):
             raw = gitx.blob_bytes(git_repo, base, path)
             if raw is None or drift_io.fingerprint(target, raw, git_repo) != binding.sig:
+                if drift_io.expired():  # to find the next one, git searches the history again
+                    break
                 continue
             if _is_from(src := raw.decode("utf-8", "replace"), target, binding):
                 return base, src

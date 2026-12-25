@@ -65,8 +65,9 @@ def _reports(records: RecordStore, notes: list[str], editing: set[str], code: Co
         dj = drift_io.check_json(ws.files_root, git_repo=ws.git_root)
     except drift_io.DriftError as e:
         return [Report(n, ck.UNKNOWN, [f"{ck.CHECKER_ERROR}: {e}"]) for n in notes]
+    late = f"{ck.CHECKER_ERROR}: no time left to check it"  # without drift the check of a note says less than it seems to
     return [ck.check(ws.files_root, ws.vault_rel, n, drift_json=dj, records=records, idx=index, compare_edited=n not in editing, code=code)
-            for n in notes]
+            if not drift_io.expired() else Report(n, ck.UNKNOWN, [late]) for n in notes]
 
 
 class CannotVerify(RuntimeError):

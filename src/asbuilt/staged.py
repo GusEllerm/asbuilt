@@ -80,13 +80,17 @@ def complete(repo: Path, vault_rel: str, timeout: float | None = None) -> Iterat
         return
     start = time.monotonic()
 
-    def in_time() -> None:
-        if timeout is not None and time.monotonic() - start > timeout:
+    def in_time() -> float:
+        """The seconds that are left, or what git usually has where there is no limit."""
+        if timeout is None:
+            return 60
+        if (left := timeout - (time.monotonic() - start)) <= 0:
             raise subprocess.TimeoutExpired("copy", timeout)
+        return left
 
     with tree(repo, vault_rel, timeout) as root:
-        in_time()
-        for p in {*gitx.unstaged_files(repo), *gitx.paths(repo, "ls-files", "--others", "--exclude-standard")}:
+        changed = gitx.unstaged_files(repo, timeout=in_time())
+        for p in {*changed, *gitx.paths(repo, "ls-files", "--others", "--exclude-standard", timeout=in_time())}:
             in_time()  # untracked data can be more files than git has
             if (repo / p).is_file():
                 (root / p).parent.mkdir(parents=True, exist_ok=True)

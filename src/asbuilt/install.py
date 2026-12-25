@@ -140,6 +140,7 @@ def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False,
         if not mine and not had[is_shared]:
             continue
         hooks = cfg["hooks"] = cfg.get("hooks") or {}
+        added = False
         # Drop the commands an earlier `init` wrote, one by one: a group may hold someone else's as well.
         for event, groups in list(hooks.items()):
             kept = [{**g, "hooks": [h for h in g.get("hooks", ()) if not _wrote(h.get("command", ""))]} for g in groups]
@@ -154,10 +155,13 @@ def install_claude(repo: Path, *, shared: bool = False, read_gate: bool = False,
             if own.get(event):
                 w.say(f"CHECK the {event} hook in {w.rel(files[False])}: it does what the one in {w.rel(files[True])} does, so on this machine both run")
             hooks.setdefault(event, []).extend(entries)
+            added = True
+        if not added and not had[is_shared]:
+            continue
         if not hooks:
             del cfg["hooks"]
         w.write(files[is_shared], _dump(cfg, w.read(files[is_shared])))
-        if not is_shared and mine:
+        if not is_shared and added:
             _ignore_local(repo, w)
     return files["stop" in project]
 
@@ -278,8 +282,9 @@ def install_config(repo: Path, vault_rel: str, snapshot_globs: tuple[str, ...] =
 _START, _END = "<!-- >>> asbuilt >>> -->\n", "<!-- <<< asbuilt <<< -->\n"  # `init` replaces what is between them, and nothing else
 AGENTS_BLOCK = "\n" + _START + """## Live documentation (asbuilt)
 
-Before you start, run `asbuilt brief`: where the project stands and how old that is, what changed since, which
-notes to trust and which to read. `asbuilt brief <words or paths>` finds the notes about a task.
+Before you start, run `asbuilt brief` (unless a session hook already gave it to you): where the project stands
+and how old that is, what changed since, which notes to trust and which to read. `asbuilt brief <words or paths>`
+finds the notes about a task.
 
 Notes under `{vault}/` are bound to the code they mention (names in backticks). A pre-commit gate blocks
 any commit that changes code a note mentions until the note is reconciled: edit the note and commit

@@ -464,8 +464,9 @@ def _tags(head: list[str]) -> str:
 
 
 def _chunks(note: Note) -> Iterator[tuple[str, int, str]]:
-    """Each heading with its line and what is right below it, up to the next one of any level; first what stands above them all, with what
-    the frontmatter says of the note. A `#` in a code block is no heading: the block ends at a line with the same marks, as many or more."""
+    """Each heading with its line and what is right below it, up to the next one of any level; first what stands above them all, if
+    anything does, with what the frontmatter says of the note. A `#` in a code block is no heading: the block ends at a line with the same
+    marks, as many or more."""
     lines = note.text.split("\n")
     end = frontmatter_end(lines)
     name = note.rel.removesuffix(".md")
@@ -479,7 +480,8 @@ def _chunks(note: Note) -> Iterator[tuple[str, int, str]]:
         elif m and (m[2][0] == "~" or "`" not in m[3]):  # else it is code in a line of text
             fence, in_item = m[2], bool(m[1].strip())
         elif not fence and (m := _HEADING.match(l)):
-            yield heading, start, "\n".join(text)
+            if heading or any(t.strip() for t in text[1:]):  # with the note's name alone it would be the shortest section that has it
+                yield heading, start, "\n".join(text)
             heading, start, text = m[2], i, [name, m[2]]
             continue
         text.append(l)
@@ -488,7 +490,7 @@ def _chunks(note: Note) -> Iterator[tuple[str, int, str]]:
 
 def title_line(note: Note) -> int:
     """The line of a note's own title, if it opens with one; else 0."""
-    line = next((line for _, line, _ in list(_chunks(note))[1:2]), 0)
+    line = next((line for heading, line, _ in _chunks(note) if heading), 0)
     return line if line and note.text.split("\n")[line - 1].startswith("# ") else 0
 
 
