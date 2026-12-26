@@ -28,7 +28,7 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
   - `workspace.py` has the `Workspace`, the `RecordStore` and the `SnapshotSession`, with one lock per checkout. The engine is `moves`, `planner`, `checker` and `audit`, and `vault.py` knows the vault. `tests/test_architecture.py` holds the layers in place.
   - It reads only what 0.5 and later wrote. **A project from before goes through 0.5.1 first;** the steps are in `docs/guide.md`, and each refusal prints them.
 - **0.6.1 is released** (2026-12-25, D52): on PyPI, from the tag `v0.6.1` on `0a3e800`, with the work that came after 0.6.0. `brief` reads `drift.lock` once and knows names with accents in either form, records under two spellings of a name are joined, `signatures` lists what a namespace exports by itself, and CI also tests with the newest `tree-sitter`. See [[2026-12-25 Hardening after 0.6.0]].
-- **The user's global tool is 0.7.0** (D65), and `verify` ends in all eleven adopters as it did with 0.6.1. Three have the brief at the start of a session. Ten run 0.7.0 through the global tool; the private service has 0.6.1 in its own environment. Four have commits that aren't pushed, by the user's word. See [[2026-12-25 Adopters on 0.7.0]].
+- **The user's global tool is 0.7.0** (D65), and `verify` ends in all eleven adopters as it did with 0.6.1. Nine have the brief at the start of a session (D66), all but Baesian and the private service. Ten run 0.7.0 through the global tool; the private service has 0.6.1 in its own environment. Five have commits that aren't pushed. See [[2026-12-25 Adopters on 0.7.0]].
 - **0.7.0 is released** (2026-12-25, D64): on PyPI, from the tag `v0.7.0` on `8c764d0`. It was built in three stages, each reviewed by the user's architect (D56 to D63). What it brings:
   - **`brief <words or paths>`** ranks notes by section, and `asbuilt init --brief-hook` gives the brief to each new Claude Code session. On the tasks that were held back, the ranking is 1.7 and 2.1 points below plain BM25, where the gate allowed one; the architect accepted that (D57). See [[2026-12-25 0.7.0, Stage 1]].
   - **`verify`** names merged pull requests that a note still calls open, and never fails because of them (P53). See [[2026-12-25 0.7.0, Stage 2]].
@@ -38,7 +38,7 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 - **Open for the user:** [[Decision Log#Open for the user (2026-12-25)]].
 - **Known stale notes in adopters:** ten in Baesian, which `verify` names. Its CI doesn't run `verify`.
 - **Note for agents:** develop in a worktree or on a branch here; the user's global tool is the PyPI release (D20), so neither reaches other projects' gates. While you work: `uv run pytest -m unit` (seconds), `uv run ruff check src tests eval`, `uv run mypy src`; before you hand over, `uv run pytest -n auto`.
-- **Candidate next steps:** the brief at the start of a session for more of the adopters, when the user says so; a faster check for vaults that name much TypeScript (Baesian's takes 10 to 23 seconds, and the hook allows 11); a test of a gate that shows each claim beside the changed code ([[Note Audits 2026-12#A lead for later]]); report drift's gaps upstream (no symbols in `.tsx` with JSX or in `.mjs`, comment-sensitive fingerprints, files over 1 MB, percent-encoded links, file fingerprints blind to lines inside module-level strings); a testbench written by someone else (all so far were built by the user's agents).
+- **Candidate next steps:** a faster check for vaults that name much TypeScript (Baesian's takes 10 to 23 seconds, and the hook allows 11); a test of a gate that shows each claim beside the changed code ([[Note Audits 2026-12#A lead for later]]); report drift's gaps upstream (no symbols in `.tsx` with JSX or in `.mjs`, comment-sensitive fingerprints, files over 1 MB, percent-encoded links, file fingerprints blind to lines inside module-level strings); a testbench written by someone else (all so far were built by the user's agents).
 
 *Update this section at the end of every session, and move what is finished to the next one or to a session log.*
 
@@ -87,7 +87,7 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 - **Seven adopters and the user's machine moved to 0.6.1, in local commits (2026-12-25, D53).** Before that, how much an edit leaves unchecked was measured, and how seldom a workflow file is what an ack is about (D54). See [[2026-12-25 Adopters on 0.6.1]].
 - **The upgrade pushed, and the first stage of 0.7.0 built, reviewed and merged (2026-12-25, D55 to D58).** See [[2026-12-25 0.7.0, Stage 1]].
 - **Files that don't parse, the plan for 0.7.0 cut to three stages, and 0.7.0 released (2026-12-25, D59 to D64).** See [[2026-12-25 A file that does not parse]], [[2026-12-25 0.7.0, Stage 2]] and [[2026-12-25 0.7.0, Stage 3]].
-- **The user's machine moved to 0.7.0, and three adopters took it first (2026-12-25, D65).** See [[2026-12-25 Adopters on 0.7.0]].
+- **The user's machine moved to 0.7.0, and nine adopters have the brief at the start of a session (2026-12-25, D65 and D66).** See [[2026-12-25 Adopters on 0.7.0]].
 
 ## Reading order for a fresh agent
 
