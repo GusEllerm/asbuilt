@@ -31,8 +31,8 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 - **The user's global tool and all eleven adopters are on 0.6.1** (D53, D56). Six are pushed, or have no remote. The private service's pull request is merged. The last four have local commits only, by the user's word. See [[2026-12-25 0.7.0, Stage 1]].
 - **0.7.0 is being built, in three stages** (D55, D56; five until D61). Each is a pull request that waits for the user's architect. The version stays 0.6.1 until the last. P51a, single keys of YAML, is deferred (D54).
   - **Stage 1 is merged and passed the architect's Gate 1** (2026-12-25, D58; pull request 12, `51f824c`). What it brings, on `main` and not released yet: `brief <words or paths>` ranks notes by section, a brief can be told its room and its time, and `asbuilt init --brief-hook` gives it to each new Claude Code session. On the tasks that were held back, the ranking is 1.7 and 2.1 points below plain BM25, where the gate allowed one. The architect accepted that and asked for seven fixes (D57), which are in. See [[2026-12-25 0.7.0, Stage 1]].
-  - **Stage 2 is built and waits for the architect's Gate 2** (branch `0.7/stage-2-merged-prs`): `verify` names merged pull requests that a note still calls open, and never fails because of them (P53). See [[2026-12-25 0.7.0, Stage 2]].
-  - **Stage 3 is next:** tested instructions for an audit in `docs/guide.md`, a plain count where `brief` warns about many acks, the docs, and the release. The audit packet (P52) is cut and the age of single claims (P50) is deferred (D61).
+  - **Stage 2 is merged and passed the architect's Gate 2** (2026-12-25, D62; pull request 14, `a566388`): `verify` names merged pull requests that a note still calls open, and never fails because of them (P53). On `main` and not released yet. See [[2026-12-25 0.7.0, Stage 2]].
+  - **Stage 3 is next, and ends in the release:** tested instructions for an audit in `docs/guide.md`, a plain count where `brief` warns about many acks, the docs, and the release. The audit packet (P52) is cut and the age of single claims (P50) is deferred (D61).
   - **A fix of its own was merged before Stage 2** (2026-12-25, D59, D60; pull request 13, `7d66547`): a syntax error in a file no longer costs a note what it was bound to there. On `main` and not released yet. See [[2026-12-25 A file that does not parse]].
 - **Open for the user:** [[Decision Log#Open for the user (2026-12-25)]].
 - **Known stale notes in adopters:** ten in Baesian, which `verify` names. Its CI doesn't run `verify`.
@@ -85,7 +85,7 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 - **0.6.0 released, the first work after it merged, and 0.6.1 released from that (2026-12-25, D51 and D52).** See [[2026-12-25 Hardening after 0.6.0]].
 - **Seven adopters and the user's machine moved to 0.6.1, in local commits (2026-12-25, D53).** Before that, how much an edit leaves unchecked was measured, and how seldom a workflow file is what an ack is about (D54). See [[2026-12-25 Adopters on 0.6.1]].
 - **The upgrade pushed, and the first stage of 0.7.0 built, reviewed and merged (2026-12-25, D55 to D58).** See [[2026-12-25 0.7.0, Stage 1]].
-- **Files that don't parse, and the plan for 0.7.0 cut to three stages (2026-12-25, D59 to D61).** See [[2026-12-25 A file that does not parse]] and [[2026-12-25 0.7.0, Stage 2]].
+- **Files that don't parse, and the plan for 0.7.0 cut to three stages, and the second of them merged (2026-12-25, D59 to D62).** See [[2026-12-25 A file that does not parse]] and [[2026-12-25 0.7.0, Stage 2]].
 
 ## Reading order for a fresh agent
 
