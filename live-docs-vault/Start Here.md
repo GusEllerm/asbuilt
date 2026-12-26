@@ -29,15 +29,16 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
   - It reads only what 0.5 and later wrote. **A project from before goes through 0.5.1 first;** the steps are in `docs/guide.md`, and each refusal prints them.
 - **0.6.1 is released** (2026-12-25, D52): on PyPI, from the tag `v0.6.1` on `0a3e800`, with the work that came after 0.6.0. `brief` reads `drift.lock` once and knows names with accents in either form, records under two spellings of a name are joined, `signatures` lists what a namespace exports by itself, and CI also tests with the newest `tree-sitter`. See [[2026-12-25 Hardening after 0.6.0]].
 - **The user's global tool and all eleven adopters are on 0.6.1** (D53, D56). Six are pushed, or have no remote. The private service's pull request is merged. The last four have local commits only, by the user's word. See [[2026-12-25 0.7.0, Stage 1]].
-- **0.7.0 is being built, in three stages** (D55, D56; five until D61). Each is a pull request that waits for the user's architect. The version stays 0.6.1 until the last. P51a, single keys of YAML, is deferred (D54).
+- **0.7.0 is being built, in three stages** (D55, D56; five until D61). Each is a pull request that waits for the user's architect. The version on `main` stays 0.6.1 until the last. P51a, single keys of YAML, is deferred (D54).
   - **Stage 1 is merged and passed the architect's Gate 1** (2026-12-25, D58; pull request 12, `51f824c`). What it brings, on `main` and not released yet: `brief <words or paths>` ranks notes by section, a brief can be told its room and its time, and `asbuilt init --brief-hook` gives it to each new Claude Code session. On the tasks that were held back, the ranking is 1.7 and 2.1 points below plain BM25, where the gate allowed one. The architect accepted that and asked for seven fixes (D57), which are in. See [[2026-12-25 0.7.0, Stage 1]].
   - **Stage 2 is merged and passed the architect's Gate 2** (2026-12-25, D62; pull request 14, `a566388`): `verify` names merged pull requests that a note still calls open, and never fails because of them (P53). On `main` and not released yet. See [[2026-12-25 0.7.0, Stage 2]].
-  - **Stage 3 is next, and ends in the release:** tested instructions for an audit in `docs/guide.md`, a plain count where `brief` warns about many acks, the docs, and the release. The audit packet (P52) is cut and the age of single claims (P50) is deferred (D61).
+  - **Stage 3 is built and waits for the architect's Gate 3** (branch `0.7/stage-3-release`): the guide says how to audit a note, `brief` gives the number of acks without advice (D63), the docs are up to date, and the version is 0.7.0. **Nothing is released yet:** the merge, the tag `v0.7.0` and PyPI come after Gate 3. The audit packet (P52) is cut and the age of single claims (P50) is deferred (D61). See [[2026-12-25 0.7.0, Stage 3]].
+  - **Why audits:** 36 notes that were gated and up to date had about five real faults each ([[Note Audits 2026-12]]). An ack answers for one change, not for the note.
   - **A fix of its own was merged before Stage 2** (2026-12-25, D59, D60; pull request 13, `7d66547`): a syntax error in a file no longer costs a note what it was bound to there. On `main` and not released yet. See [[2026-12-25 A file that does not parse]].
 - **Open for the user:** [[Decision Log#Open for the user (2026-12-25)]].
 - **Known stale notes in adopters:** ten in Baesian, which `verify` names. Its CI doesn't run `verify`.
 - **Note for agents:** develop in a worktree or on a branch here; the user's global tool is the PyPI release (D20), so neither reaches other projects' gates. While you work: `uv run pytest -m unit` (seconds), `uv run ruff check src tests eval`, `uv run mypy src`; before you hand over, `uv run pytest -n auto`.
-- **Candidate next steps:** stage 3 of 0.7.0; report drift's gaps upstream (no symbols in `.tsx` with JSX or in `.mjs`, comment-sensitive fingerprints, files over 1 MB, percent-encoded links, file fingerprints blind to lines inside module-level strings); a testbench written by someone else (all so far were built by the user's agents).
+- **Candidate next steps:** the release of 0.7.0, then the adopters; a test of a gate that shows each claim beside the changed code ([[Note Audits 2026-12#A lead for later]]); report drift's gaps upstream (no symbols in `.tsx` with JSX or in `.mjs`, comment-sensitive fingerprints, files over 1 MB, percent-encoded links, file fingerprints blind to lines inside module-level strings); a testbench written by someone else (all so far were built by the user's agents).
 
 *Update this section at the end of every session, and move what is finished to the next one or to a session log.*
 
@@ -85,7 +86,7 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 - **0.6.0 released, the first work after it merged, and 0.6.1 released from that (2026-12-25, D51 and D52).** See [[2026-12-25 Hardening after 0.6.0]].
 - **Seven adopters and the user's machine moved to 0.6.1, in local commits (2026-12-25, D53).** Before that, how much an edit leaves unchecked was measured, and how seldom a workflow file is what an ack is about (D54). See [[2026-12-25 Adopters on 0.6.1]].
 - **The upgrade pushed, and the first stage of 0.7.0 built, reviewed and merged (2026-12-25, D55 to D58).** See [[2026-12-25 0.7.0, Stage 1]].
-- **Files that don't parse, and the plan for 0.7.0 cut to three stages, and the second of them merged (2026-12-25, D59 to D62).** See [[2026-12-25 A file that does not parse]] and [[2026-12-25 0.7.0, Stage 2]].
+- **Files that don't parse, and the plan for 0.7.0 cut to three stages, the second of them merged and the last built (2026-12-25, D59 to D63).** See [[2026-12-25 A file that does not parse]], [[2026-12-25 0.7.0, Stage 2]] and [[2026-12-25 0.7.0, Stage 3]].
 
 ## Reading order for a fresh agent
 
@@ -115,6 +116,7 @@ Quick triage without opening every note: `grep -rh --include='*.md' '^summary:' 
   - [[1a Run 2]]: the same history with the D fixes — what improved, and the precision/recall trade-off that shapes the judge.
   - [[1b Run 1]]: six agent sessions reconciling notes at the commit gate — honest, substantive, two bugs found.
   - [[TS Run 1]]: TypeScript on gravity-works and scheduler-dojo — gate overhead 0.1.4 vs 0.2.0, graded recall, the path-rule threshold curve.
+  - [[Note Audits 2026-12]]: how many faults agents find in notes with and without the gate, and what doesn't point at them.
 - **Reviews:**
   - [[2026-09-21 Design Review]]: three critics, two rounds, and what changed as a result.
   - [[2026-09-22 Implementation Plan Review]]: eleven issues against plan v0.1, most verified on the testbench.
@@ -126,6 +128,7 @@ Quick triage without opening every note: `grep -rh --include='*.md' '^summary:' 
   - [[Obsidian Platform Constraints]]: what Obsidian can and can't do here.
 - **Decisions:** [[Decision Log]]
 - **Sessions** (newest first):
+  - [[2026-12-25 0.7.0, Stage 3]]
   - [[2026-12-25 0.7.0, Stage 2]]
   - [[2026-12-25 A file that does not parse]]
   - [[2026-12-25 0.7.0, Stage 1]]

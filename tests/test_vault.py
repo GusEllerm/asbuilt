@@ -377,6 +377,15 @@ def test_the_repository_that_a_note_says_a_pull_request_is_in(text, hint):
 
 
 @pytest.mark.unit
+def test_the_address_behind_a_number_says_whose_it_is():
+    """Also if the note has that number in a second repository: then the number alone is nobody's."""
+    theirs, ours = "[PR #51](https://github.com/other/repo/pull/51) (open)", f"Unlike {URL}/pull/51."
+    for text in (f"{theirs}\n\n{ours}", f"{ours}\n\n{theirs}"):
+        assert [(pr.repo_hint, pr.snippet) for pr in vt.open_prs(text)] == [("repo", "PR #51 (open)")]
+    assert [pr.repo_hint for pr in vt.open_prs(f"PR #51 (open)\n\n{theirs}\n\n{ours}")] == [None, "repo"]
+
+
+@pytest.mark.unit
 def test_the_words_that_show_where_it_is_said():
     def says(text):
         return [pr.snippet for pr in vt.open_prs(text)]

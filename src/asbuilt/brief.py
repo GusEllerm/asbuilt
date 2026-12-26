@@ -36,7 +36,7 @@ from .config import MemoryConfig, dated_by
 from .vault import Ages, Item, Note, SectionHit, cut, day_of, plain
 from .workspace import RecordStore, Workspace
 
-MANY_ACKS = 5  # rare (7 notes of 572 in five vaults), and what a fresh reader of one found out of date
+MANY_ACKS = 5  # rare (7 notes of 572 in five vaults). Only a count: audits of 36 notes found no clear sign that these have more faults
 DAY = 86400
 
 # Headings that say how to run a project and nothing else: "Run it", "Build and test", "Development".
@@ -411,7 +411,7 @@ class Brief:
         often = sorted(((times, n) for note, times in audit.ack_counts.items() if times >= MANY_ACKS and (n := self.named(note)) in self.notes),
                        reverse=True)
         if often:
-            lines.append(f"- Acked {MANY_ACKS} times or more since anyone edited them, so read their general claims with care: "
+            lines.append(f"- Acked {MANY_ACKS} times or more since anyone edited them: "
                          + ", ".join(f"{note} ({times})" for times, note in often[:6]))
         if dated:
             lines.append(f"- {_n(len(dated), 'dated record')} of what was true then.")

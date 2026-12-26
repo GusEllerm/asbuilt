@@ -593,7 +593,9 @@ def open_prs(text: str) -> list[OpenPR]:
     homes: dict[int, set[str]] = {}  # number → the repositories that the note has it in: with the address once, it is that one everywhere
     for first, block in _blocks(text) if _NUMBER.search(text) else []:
         for pr in _called_open(first, block, homes):
-            found.setdefault((pr.line, pr.number), pr)
+            was = found.setdefault((pr.line, pr.number), pr)
+            if was.repo_hint is None:  # `[PR #51](<address>)` is both, and only the address says whose it is
+                found[pr.line, pr.number] = was._replace(repo_hint=pr.repo_hint)
     return [pr._replace(repo_hint=pr.repo_hint or (next(iter(there)) if len(there := homes.get(pr.number, set())) == 1 else None))
             for _, pr in sorted(found.items())]
 
