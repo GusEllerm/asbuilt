@@ -23,7 +23,7 @@ By the brief of the user's architect, which the user passed on: bring the user's
 - **Ten adopters run it from then on,** because their hooks call the global tool. The eleventh, a private service, has asbuilt in its own environment, at 0.6.1.
 - **Three have `asbuilt init --brief-hook`** and the new line in `AGENTS.md`. They were chosen because their brief takes 1 to 5 seconds. Each hook was run as Claude Code starts it: the brief for a new session, nothing for a resumed one.
 - **One of the three pins asbuilt in its CI.** The pin and the notes that name the version changed in one commit, which was merged by a pull request after its CI had passed. Another is pushed. The third has a local commit, by the user's word.
-- **Six more have the hook and the line** (D66), in local commits that hold nothing else, but for one: there Baesian's own commit hook added the records of two answered cards, as it does with any commit. Uncommitted work in four of them is as it was. Their briefs take 0.3 to 3.4 seconds.
+- **Six more have the hook and the line** (D66), in commits that hold nothing else, but for one: there Baesian's own commit hook added the records of two answered cards, as it does with any commit. Uncommitted work in four of them is as it was. Their briefs take 0.3 to 3.4 seconds.
 - **The guide says what to do when `uv tool upgrade` finds nothing to upgrade,** because the tool was installed with a version. Its steps for projects from before 0.5 use `uv tool install asbuilt@latest`, which works with or without a pin.
 
 ## Checked, without changing a project
@@ -49,4 +49,4 @@ Every file's size and time was compared before and after, and nothing had change
 ## Open threads / next steps
 
 - **Two adopters don't have the hook.** Baesian should wait for a faster check, and the private service needs a step in its own setup, and a pull request for its pin.
-- **Five adopters have commits that aren't pushed.** Two more have no remote.
+- **Three adopters have commits that aren't pushed,** by the user's word. Two more have no remote.
