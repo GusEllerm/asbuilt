@@ -8,6 +8,7 @@ says so (`MemoryConfig`), and then only what it says counts: a note that isn't t
 
 from __future__ import annotations
 
+import bisect
 import datetime as dt
 import functools
 import math
@@ -98,6 +99,20 @@ def first_paragraph(lines: list[str]) -> str:
         elif out:
             break
     return " ".join(out)
+
+
+def _in_code(lines: Iterable[str]) -> Iterator[bool]:
+    """For each line whether it is of a code block, its fences included. The block ends at a line with the same marks, as many or more."""
+    fence, in_item = "", False
+    for l in lines:
+        m = _FENCE.match(l.lstrip() if in_item else l)  # what is in an item is indented, by as much as its mark is wide
+        code = bool(fence)
+        if m and fence:
+            if m[2].startswith(fence) and not m[1].strip() and not m[3].strip():
+                fence, in_item = "", False
+        elif m and (m[2][0] == "~" or "`" not in m[3]):  # else it is code in a line of text
+            fence, in_item, code = m[2], bool(m[1].strip()), True
+        yield code
 
 
 # --- sections, and the entries in them
@@ -465,21 +480,14 @@ def _tags(head: list[str]) -> str:
 
 def _chunks(note: Note) -> Iterator[tuple[str, int, str]]:
     """Each heading with its line and what is right below it, up to the next one of any level; first what stands above them all, if
-    anything does, with what the frontmatter says of the note. A `#` in a code block is no heading: the block ends at a line with the same
-    marks, as many or more."""
+    anything does, with what the frontmatter says of the note. A `#` in a code block is no heading."""
     lines = note.text.split("\n")
     end = frontmatter_end(lines)
     name = note.rel.removesuffix(".md")
-    heading, start, fence, in_item = "", 1, "", False
+    heading, start = "", 1
     text = [name, described(lines[:end]), _tags(lines[:end])]
-    for i, l in enumerate(lines[end:], end + 1):
-        m = _FENCE.match(l.lstrip() if in_item else l)  # what is in an item is indented, by as much as its mark is wide
-        if m and fence:
-            if m[2].startswith(fence) and not m[1].strip() and not m[3].strip():
-                fence, in_item = "", False
-        elif m and (m[2][0] == "~" or "`" not in m[3]):  # else it is code in a line of text
-            fence, in_item = m[2], bool(m[1].strip())
-        elif not fence and (m := _HEADING.match(l)):
+    for i, (l, code) in enumerate(zip(lines[end:], _in_code(lines[end:])), end + 1):
+        if not code and (m := _HEADING.match(l)):
             if heading or any(t.strip() for t in text[1:]):  # with the note's name alone it would be the shortest section that has it
                 yield heading, start, "\n".join(text)
             heading, start, text = m[2], i, [name, m[2]]
@@ -527,3 +535,145 @@ def rank_sections(task: str, notes: Iterable[Note]) -> list[SectionHit]:
         if score > 0 and (n.rel not in best or score > best[n.rel].score):
             best[n.rel] = SectionHit(n, heading, line, score)
     return sorted(best.values(), key=lambda h: (-h.score, h.note.rel, h.line))
+
+
+# --- pull requests that a note calls open
+
+class OpenPR(NamedTuple):
+    """A pull request that a note calls open, or that is in a task which isn't checked off."""
+    number: int
+    line: int
+    repo_hint: str | None  # the repository that the note says it is in, without the owner, who may be another by now
+    snippet: str
+
+
+_BLOCK = re.compile(r"\s*(?:[-*+]|\d+[.)])\s|\s*\||#{1,6}\s")  # an item, a row or a heading: it begins with a line of its own
+_TASK = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s")
+_QUOTE = re.compile(r"^ {0,3}(?:> ?)+(?:\[!\w+\])?")  # with the word that makes it a callout
+_NOT_SAID = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|~~.*?~~|\[\[[^\[\]]*\]\]", re.S)  # code, what is struck out, the names of notes
+_EMPHASIS = re.compile(r"\*|(?<!\w)_+|_+(?!\w)")
+_REF = re.compile(  # an address, `PR #51` or `PR owner/repo#51`; a number alone is no request, but what stands with it isn't about another
+    r"(?<![\w.-])(?:https?://)?(?:[\w-]+\.)*github\.[\w.-]+/[\w.-]+/(?P<at>[\w.-]+)/(?:pull|issues)/(?P<url>\d{1,9})\b[^\s)\]>|]*"
+    r"|(?P<pr>\b(?:PRs?|pull[ -]requests?)\b[\s:,(\[]*)?(?:(?<![\w.-])(?:[\w.-]+/)?(?P<repo>[\w.-]+))?#(?P<n>\d{1,9})\b", re.I)
+_NUMBER = re.compile(r"#\d|/(?:pull|issues)/\d")
+_LISTED = re.compile(r"(?:[\s,/&+–(\[\])]|\b(?:and|or)\b)*")  # between those of one list: `PRs #51, #52 and #53`
+_STOP = re.compile(r"[.!?;](?=[\s)\]\"”]|$)")
+_NEXT = re.compile(r".*(?:[,|)]|\b(?:and|but)\b)", re.I | re.S)  # what is between two requests is about the first up to here
+
+_OPEN_PR = re.compile(
+    r"(?<![\w/-])(?:(?P<waits>(?:waiting|blocked)\s+(?:for|on|by|until)|awaiting)|waiting|blocked"
+    r"|(?:(?:is|are|has|have|does|do)\s*)?(?:not|n['’]t|never)\s+(?:(?:yet|been|be|fully)\s+)*(?:merged?|landed|land)|un-?merged|to be merged|open|pending|(?:an?\s+|in\s+)?draft|WIP|in[ -](?:flight|progress|review)|under review"
+    r"|ready (?:for review|to merge))(?![\w/-])", re.I)
+_NO_LONGER = re.compile(r"(?:\b(?:no|not|never|longer)|n['’]t)\s+$", re.I)
+_IS = r"(?:is|are|remains?|stays?|still|currently|now|yet|also|only|left|an|which|that)"
+# From a request to such a word: nothing but marks, what is in brackets, `is still`, and what the request is for.
+_BESIDE = re.compile(rf"(?:[\s,:|\[\])—–\x02-]|\([^()]*\)|\(|\b{_IS}\b|\b(?:for|by|with|to)\s+(?:(?!that\b|which\b)[\w'’\x02-]+\s+){{1,6}}?(?={_IS}\b))*+", re.I)
+_AND = re.compile(rf"[^,;:()|]*,?\s(?:and|but)\s+(?:{_IS}\s+)*", re.I)  # `is green and waiting`
+_APART = re.compile(rf".*(?:[(\[|]|\s[—–-]\s)\s*(?:{_IS}\s+)*", re.I | re.S)  # `PR #51: a gauge (open)`, or in the next cell
+# And from such a word to a request: `open: PR #51`, `the open upstream PR #51`, `waiting for the review of PR #51`.
+_AHEAD = re.compile(r"[\s:|—–-]*\[?|\s+(?!(?:in|on|from|of|for|by|to|about|after|with|and|or|the|is|are)\s)[\w'’-]*[^\Ws]\s+", re.I)
+_WAITS_FOR = re.compile(r"\s+(?:[\w'’-]+[\s:]+){0,4}\[?", re.I)
+_LABEL = re.compile(rf"\W*(?:{_IS}\s+)*", re.I)  # `In flight (PR #51)`; but `leaves the file open (#51)` only says where that is from
+# `open questions` are something else's. These can come after such a word, and are no noun that it goes with.
+_NO_NOUN = re.compile(r"\s*(?:$|[()\[\]|,.:;!?—–\"”\x02])|\s+(?:-|(?:and|but|or|since|until|till|for|on|at|as|in|with|because|while|after|before|"
+                      r"against|to|by|when|so|if|yet|still|not|again|now|upstream|waiting|awaiting|pending|review|approval|merge|CI|PR|pull)\b)", re.I)
+_ENDS = re.compile(r"\s*(?:$|[)\]|])")
+_ANOTHERS = re.compile(r"\b(?:in|from|of|by|after|since|with|per|via|at|behind|to|on|for|about)\s+(?:[\w-]+\s+){0,2}[(\[]*$", re.I)
+_VERB = re.compile(rf"[\s)\]]*(?!which|that){_IS}\b", re.I)
+_ONCE = re.compile(r"\b(?:once|until|when|after|before|if)\s+$", re.I)
+_LANDS = re.compile(r"[\s)\]]*(?:merges|lands|(?:is|has|gets)\s+(?:been\s+)?(?:merged|landed))\b", re.I)
+_SETTLED = re.compile(r"(?P<ahead>(?:\b(?:not|never|be|once|until|when|if)|n['’]t)\s+(?:(?:yet|been|be|fully|is|it|it['’]s)\s+)*|\bun-)?"
+                      r"\b(?:merged|landed|closed)\b", re.I)
+
+
+def open_prs(text: str) -> list[OpenPR]:
+    """The pull requests that a note calls open, by the words right at them. A word like `open` can be about anything else in the same
+    sentence, and a warning that is wrong comes back every time, so only what is plainly said of the request counts."""
+    found: dict[tuple[int, int], OpenPR] = {}
+    homes: dict[int, set[str]] = {}  # number → the repositories that the note has it in: with the address once, it is that one everywhere
+    for first, block in _blocks(text) if _NUMBER.search(text) else []:
+        for pr in _called_open(first, block, homes):
+            found.setdefault((pr.line, pr.number), pr)
+    return [pr._replace(repo_hint=pr.repo_hint or (next(iter(there)) if len(there := homes.get(pr.number, set())) == 1 else None))
+            for _, pr in sorted(found.items())]
+
+
+def _blocks(text: str) -> Iterator[tuple[int, str]]:
+    """Each paragraph, item, row and heading with its first line, without code blocks and the marks of a quote."""
+    lines = text.split("\n")
+    end = frontmatter_end(lines)
+    lines[end:] = [_QUOTE.sub("", l) for l in lines[end:]]
+    block: list[str] = []
+    first = 0
+    for i, (l, code) in enumerate(zip(lines[end:], _in_code(lines[end:])), end + 1):
+        ends = code or not l.strip()
+        if block and (ends or _BLOCK.match(l) or _HEADING.match(block[-1])):
+            yield first, "\n".join(block)
+            block = []
+        if not ends:
+            first = first if block else i
+            block.append(l)
+    if block:
+        yield first, "\n".join(block)
+
+
+def _called_open(first: int, block: str, homes: dict[int, set[str]]) -> Iterator[OpenPR]:
+    """Those of one block, which starts on line `first`."""
+    task = _TASK.match(block)
+    if not _NUMBER.search(block) or task and task[1] != " ":
+        return
+    # What isn't said, and the requests, become marks as long as they were, so that every place in the text stays where it is.
+    said = _EMPHASIS.sub(lambda m: " " * len(m[0]), _NOT_SAID.sub(lambda m: "\x02" * len(m[0]), block))
+    groups: list[list[re.Match[str]]] = []
+    for m in _REF.finditer(said):
+        if repo := m["at"] or m["repo"]:
+            homes.setdefault(int(m["url"] or m["n"]), set()).add(repo)
+        if groups and _LISTED.fullmatch(said, groups[-1][-1].end(), m.start()):
+            groups[-1].append(m)
+        else:
+            groups.append([m])
+    stops = [0, *(m.end() for m in _STOP.finditer(_REF.sub(lambda m: "\x01" * len(m[0]), said))), len(said)]
+    begin = 0
+    for k, group in enumerate(groups):
+        start, stop = group[0].start(), group[-1].end()
+        begin = max(begin, stops[bisect.bisect_right(stops, start) - 1])
+        end = stops[bisect.bisect_left(stops, stop)]
+        if k + 1 < len(groups) and (then := groups[k + 1][0].start()) < end:
+            end = up_to.end() if (up_to := _NEXT.match(said, stop, then)) else then
+        before, after = said[begin:start], said[stop:end]
+        if any(m["pr"] or m["url"] for m in group) and _is_open(before, after, bool(task)):
+            snippet = _around(block[begin:end], start - begin)
+            for m in group:
+                yield OpenPR(int(m["url"] or m["n"]), first + block.count("\n", 0, m.end()), m["at"] or m["repo"], snippet)
+        begin = end
+
+
+def _around(sentence: str, at: int) -> str:
+    """What somebody needs to find the place: the words from `at` on and a few of those before, without the marks and what links lead to."""
+    if sentence[:at].endswith("]("):
+        at = max(sentence.rfind("[", 0, at), 0)
+    said = plain(re.sub(r"\]\([^)\s]*\)|[*\[\]]", "", f"{sentence[:at]}\x01{sentence[at:]}").rstrip(" ,").lstrip(" ,)"))
+    before, _, after = tidy(said).partition("\x01")
+    return cut(("… " + before[-40:].partition(" ")[2] if len(before) > 40 else before) + after, 100)
+
+
+def _is_open(before: str, after: str, task: bool) -> bool:
+    """Whether a request is called open by what is before and after it in its sentence."""
+    if _ONCE.search(before) and (lands := _LANDS.match(after)):
+        task, after = True, after[lands.end():]
+    if any(not m["ahead"] for m in _SETTLED.finditer(before + "\x01" + after)):
+        return False
+    if task:
+        return True
+    ahead = re.sub(r"\(\[?$", "", before)
+    for m in _OPEN_PR.finditer(ahead):
+        if (_WAITS_FOR if m["waits"] else _AHEAD).fullmatch(ahead, m.end()) and not _NO_LONGER.search(ahead[:m.start()]) \
+                and (ahead == before or _LABEL.fullmatch(ahead[:m.start()])):
+            return True
+    another = _ANOTHERS.search(before) and _VERB.match(after)  # `the questions from PR #51 are open`
+    for m in _OPEN_PR.finditer(after):
+        between = after[:m.start()]
+        if (m["waits"] or _NO_NOUN.match(after, m.end())) and (_BESIDE.fullmatch(between) or _AND.fullmatch(between)) and not another \
+                or _ENDS.match(after, m.end()) and _APART.fullmatch(between):
+            return True
+    return False

@@ -30,6 +30,13 @@ What changed for people who use asbuilt. How to upgrade is in
   the file that it was about to write. The other way round it says that both run on your machine, because the others need the one in
   `settings.json`.
 
+**`verify` names merged pull requests that a note still calls open**
+
+- For a note that says `PR #51 (open)`, `waiting for PR #51` or `- [ ] merge PR #51`, it gives the line and the commit that merged it. Notes without
+  a stamp count too, dated records don't. This never fails the check, and `--json` is as it was. Only the git history that is here is read, so
+  a merge that you haven't fetched, or one whose commit doesn't have the number as GitHub writes it, isn't found.
+- A number is taken for a pull request of this repository, unless the note says whose it is: `PR owner/repo#51` or the address.
+
 **A syntax error no longer costs a note what it was bound to**
 
 - While a file doesn't parse, what a note names in it stays bound as it was last checked. An `ack` with a reason, an edit of the note or
