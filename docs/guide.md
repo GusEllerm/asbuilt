@@ -431,6 +431,9 @@ asbuilt rebind              # binds unedited notes by the new rules
 git add -A && git commit
 ```
 
+If asbuilt was installed with a version, as in `uv tool install asbuilt==0.6.1`, `uv tool upgrade` keeps to that version and says
+"Nothing to upgrade". `uv tool install asbuilt@latest` gets the newest one, and upgrades work from then on.
+
 `rebind` leaves alone a note whose code changed since somebody last checked it, and lists it. A name that is bound to one file
 stays there as long as that code is there. A plain word, such as `status`, that is bound to nothing stays so if only code
 written after the note has that name: `asbuilt coverage` lists those, with what to write if the note does mean that code. What
@@ -460,7 +463,7 @@ The commands above are all that most projects need. What to know:
 blocks the commit, `verify` and `init` end with 2, and each prints what to run. 0.5.1 reads both, and brings a project up to date
 once and for all. `uvx` runs it without installing it.
 
-**1. Get the newest version** on each machine: `uv tool upgrade asbuilt`, or if it still has the old package:
+**1. Get the newest version** on each machine: `uv tool install asbuilt@latest`, or if it still has the old package:
 
 ```sh
 uv tool uninstall livedocs && uv tool install asbuilt
