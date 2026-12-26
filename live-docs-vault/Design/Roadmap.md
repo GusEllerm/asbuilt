@@ -2,7 +2,7 @@
 type: design
 status: active
 authority: specifies
-summary: "Roadmap from the adopter study. Steps 1–4 (fixes, the name asbuilt and a new README, a quieter gate, a briefing for fresh agents) are built as 0.2.3–0.5.0, with what they measured. What came after them is 0.7.0, in three stages: a better brief, a warning about merged pull requests, and tested instructions for an audit."
+summary: "Roadmap from the adopter study. Steps 1–4 (fixes, the name asbuilt and a new README, a quieter gate, a briefing for fresh agents) are built as 0.2.3–0.5.0, with what they measured. What came after them was released as 0.7.0: a better brief, a warning about merged pull requests, and instructions for an audit."
 created: 2026-12-22
 updated: 2026-12-25
 reviewed: 2026-12-22
@@ -71,11 +71,11 @@ The accounts they gave were about as good. Two runs are a hint, not a result: th
 
 ## 5. Later
 
-**0.7.0 has three stages (D61),** each a pull request that waits for the user's architect:
+**0.7.0 was built in three stages (D61) and is released (D64):**
 
 1. `brief` ranks notes by section, fits the room of a hook, and can start every Claude Code session. Merged (D58).
 2. **P53: `verify` warns about merged pull requests that a note still calls open.** From git alone, without failing. Merged (D62).
-3. Instructions for an audit in the guide, a plain count where `brief` warned about many acks (D63), the docs, and the release. Built, and waits for its review.
+3. Instructions for an audit in the guide, a plain count where `brief` warned about many acks (D63), the docs, and the release. Merged (D64).
 
 What step 5 proposed at first, and what became of it:
 
