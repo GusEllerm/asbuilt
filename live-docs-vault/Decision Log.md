@@ -76,6 +76,7 @@ For a decision that needs more than one row, write a note from the [[Decision]] 
 | D58 | 2026-12-25 | **Stage 1 passes the architect's Gate 1 and is merged** (`54a1b8a`, by a merge commit, `51f824c`). The version stays 0.6.1. Stage 2, and the fix for `ack` where the code doesn't parse, wait for the architect's next brief. | user | [[2026-12-25 0.7.0, Stage 1]] |
 | D59 | 2026-12-25 | **The fault with files that don't parse is fixed before Stage 2,** in a small pull request of its own that waits for the architect's review. The rule to hold: a syntax error in a bound file never silently drops or takes over a binding while the note still names it. The version stays 0.6.1. | user | [[2026-12-25 A file that does not parse]] |
 | D60 | 2026-12-25 | **That fix passes the architect's review and is merged** (`5b15603`, by a merge commit, `7d66547`). Code that can't be found in a broken Python file still stops the commit, as Stage 5 chose. An ambiguous name that a broken file leaves with one meaning is deferred, because no binding is lost by it. | user | [[2026-12-25 A file that does not parse]] |
+| D61 | 2026-12-25 | **0.7.0 has three stages, not five.** Stage 1 is merged (D58). Stage 2 is P53: `verify` warns, from git alone, about merged pull requests that a note calls open. Stage 3 is tested instructions for an audit in `docs/guide.md`, a plain count where `brief` warns about many acks, the docs and the release. **P52 is cut, and P50 is closed as a pointer for audits and deferred out of 0.7.0:** the architect's blind audits showed no clear gain from either ([[2026-12-25 0.7.0, Stage 2]]). | user | [[2026-12-25 0.7.0, Stage 2]] |
 | D23 | 2026-10-24 | **Release 0.2.2:** `livedocs coverage` reports mentions that resolve only against files not yet `git add`ed apart from dangling ones, naming the files (from the personal-website session's adoption of 0.2.1). | user | [[2026-10-24 Doc Staleness Review]] |
 | D22 | 2026-10-24 | **The repository `GusEllerm/vault-drift` is public.** GitHub's event log shows it made public on 2026-09-23 at 00:10 UTC by the user, the minute its remote was recorded (`51ebc9b`), so D17's "stays private" (2026-09-24) rested on a mistaken premise; the vault had called it private since. Recorded on 2026-10-24 when the ellerm.com page, which links here, found the discrepancy. Supersedes D17's visibility half. | user | [[2026-10-24 Doc Staleness Review]] |
 | D21 | 2026-10-23 | **Release 0.2.1:** the Obsidian/GUI hook fixes and path rules (P33–P35) and `livedocs signatures` (P36), whose request the user confirmed in this session. | user | [[2026-10-23 TypeScript Support]] |
@@ -131,7 +132,7 @@ From [[TypeScript Support]], built on 2026-10-23 for the personal-website reques
 | P36 | 2026-10-23 | **`livedocs signatures`**: the exported API a commit changes, adds or removes (staged or `--rev`), as JSON, for gates that treat API changes as decisions. Built at the Baesian session's request, which relayed the user's approval (Baesian's D56; not confirmed in this session). Adjacent to livedocs' scope (it reuses the parsers, not the notes). | [[2026-10-23 TypeScript Support]] |
 | P32 | 2026-10-23 | **Member hashes carry their scheme** (`py2:`, `ts1:`, `json1:`; bare = 0.1 Python), each compared with the function that made it. `py2` is stable across CPython minors (0.1's was not: CI on 3.12 failed stamps made on 3.13). *(Not on 3.15 until 0.2.3: P38.)* The TS grammar is pinned exactly; upgrading it is a new scheme. | §2 |
 
-## Roadmap (P37–P49 accepted as D25, built; P50–P52 proposed)
+## Roadmap (P37–P49 accepted as D25, built; P50 and P51a deferred, P52 cut, P53 accepted)
 
 From [[Adopter Study 2026-12]]; the case for each is in [[Roadmap]], and how each was built is [[#Where the proposals stand (agent summary, 2026-10-23)|below]].
 
@@ -150,9 +151,10 @@ From [[Adopter Study 2026-12]]; the case for each is in [[Roadmap]], and how eac
 | P47 | 2026-12-22 | A `brief` command for a fresh agent | [[Roadmap]] §4 |
 | P48 | 2026-12-22 | Scaffold what every adopter adds by hand (Decision Log, dated status, reading order, session protocol) | [[Roadmap]] §4 |
 | P49 | 2026-12-22 | Status claims that expire when a named symbol arrives | [[Roadmap]] §4 |
-| P50 | 2026-12-22 | Freshness per claim | [[Roadmap]] §5 |
-| P51 | 2026-12-22 | Anchors beyond this repo's code: other repositories, CI configuration, numbers from a script and its data | [[Roadmap]] §5 |
-| P52 | 2026-12-22 | An audit command for claims that were never true and notes that disagree | [[Roadmap]] §5 |
+| P50 | 2026-12-22 | Freshness per claim. *(Closed as a pointer for audits, and deferred out of 0.7.0: D61)* | [[Roadmap]] §5 |
+| P51 | 2026-12-22 | Anchors beyond this repo's code: other repositories, CI configuration, numbers from a script and its data. *(P51a, CI configuration, is deferred: D54)* | [[Roadmap]] §5 |
+| P52 | 2026-12-22 | An audit command for claims that were never true and notes that disagree. *(Cut: D61)* | [[Roadmap]] §5 |
+| P53 | 2026-12-25 | `verify` warns about merged pull requests that a note still calls open, from git alone and without failing. *(Accepted: D61)* | [[Roadmap]] §5 |
 
 ## Where the proposals stand (agent summary, 2026-10-23)
 
@@ -227,7 +229,7 @@ Made by agents under D25, within the roadmap. The user can overrule any of them.
 1. **Whether the four other adopters on this machine push their commits** for 0.6.1: [[2026-12-25 0.7.0, Stage 1]].
 2. **Should `"gate": "branch"` be the default,** or recommended for projects that merge through pull requests? 65% of hand acks repeat a note acked the same day. The agent kept every commit as the default, because without a required CI job the branch mode checks nothing.
 3. **Should this vault be gated by its own tool?** It isn't stamped today.
-4. **Accept, change or reject** P8–P28 and P30–P36 (built, never formally accepted), and P50–P52 (P51a is deferred, D54).
+4. **Accept, change or reject** P8–P28 and P30–P36 (built, never formally accepted), and P51 but for P51a (deferred, D54).
 5. The run-1 calibration pass, `results/1a-run1/user-calibration.md`.
 
 ## Contested: resolved

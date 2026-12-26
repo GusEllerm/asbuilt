@@ -2,7 +2,7 @@
 type: design
 status: active
 authority: specifies
-summary: "Roadmap from the adopter study. Steps 1–4 (fixes, the name asbuilt and a new README, a quieter gate, a briefing for fresh agents) are built as 0.2.3–0.5.0, with what they measured. Step 5 (per-claim freshness, an audit command) is being built as 0.7.0, in five stages."
+summary: "Roadmap from the adopter study. Steps 1–4 (fixes, the name asbuilt and a new README, a quieter gate, a briefing for fresh agents) are built as 0.2.3–0.5.0, with what they measured. What came after them is 0.7.0, in three stages: a better brief, a warning about merged pull requests, and tested instructions for an audit."
 created: 2026-12-22
 updated: 2026-12-25
 reviewed: 2026-12-22
@@ -11,7 +11,7 @@ tags: [live-docs, design, roadmap]
 
 # Roadmap
 
-Proposed by an agent from [[Adopter Study 2026-12]]; the user accepted the order on 2026-12-22 and asked for steps 1–4 to be built (D25). Step 5 is being built as 0.7.0 (D56), but for P51. The IDs are rows in [[Decision Log]], which also says how each was built.
+Proposed by an agent from [[Adopter Study 2026-12]]; the user accepted the order on 2026-12-22 and asked for steps 1–4 to be built (D25). Of step 5, only what [[#5. Later]] says is built, as part of 0.7.0 (D61). The IDs are rows in [[Decision Log]], which also says how each was built.
 
 **Status, 2026-12-23: steps 1–4 are built** as 0.2.3 to 0.5.0, and released. What each step measured is in its section.
 
@@ -71,13 +71,21 @@ The accounts they gave were about as good. Two runs are a hint, not a result: th
 
 ## 5. Later
 
-- **P50: freshness per claim,** not per note: which code a sentence depends on, and when it was last confirmed. Measured on 2026-12-25: 55% to 86% of the edits that came with a code change left a claim about that code as it was ([[2026-12-25 Adopters on 0.6.1]]).
+**0.7.0 has three stages (D61),** each a pull request that waits for the user's architect:
+
+1. `brief` ranks notes by section, fits the room of a hook, and can start every Claude Code session. Merged (D58).
+2. **P53: `verify` warns about merged pull requests that a note still calls open.** From git alone, without failing.
+3. Tested instructions for an audit in the guide, a plain count where `brief` warns about many acks, the docs, and the release.
+
+What step 5 proposed at first, and what became of it:
+
+- **P50: freshness per claim,** not per note: which code a sentence depends on, and when it was last confirmed. Measured on 2026-12-25: 55% to 86% of the edits that came with a code change left a claim about that code as it was ([[2026-12-25 Adopters on 0.6.1]]). **Deferred (D61):** as a pointer to what an audit should read, the age of a claim said next to nothing about where the faults were.
 - **P51: anchors beyond this repo's code:** another repository at a pinned commit, CI configuration, and numbers (the script and the data file they came from). **The CI configuration part, P51a, is deferred (D54):** 5 of 828 acks by hand were about a workflow file.
-- **P52: an audit command** that hands an agent a note's claims and the code behind them, for claims that were never true and notes that disagree.
+- **P52: an audit command** that hands an agent a note's claims and the code behind them, for claims that were never true and notes that disagree. **Cut (D61):** a plain second audit found more than the packet did, and needs no code.
 
 ## Not proposed
 
-- An LLM judge inside the gate (D13 stands). P52 is run on request.
+- An LLM judge inside the gate (D13 stands). An audit is run on request, by the guide.
 - Tracking decisions. That is Baesian's job; the scaffold only gives them a place.
 
 ## README outline (P41, built)
