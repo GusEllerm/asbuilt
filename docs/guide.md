@@ -8,6 +8,7 @@ in the order you are likely to need it.
 - [At the commit](#at-the-commit)
 - [Briefing an agent](#briefing-an-agent)
 - [CI](#ci)
+- [Auditing a note](#auditing-a-note)
 - [Settings](#settings)
 - [Commands](#commands)
 - [API signature changes](#api-signature-changes)
@@ -264,12 +265,17 @@ jobs:
 records are [from before 0.5](#from-before-05-or-from-livedocs). It also names, without failing, notes that were committed
 without the gate, that a merge put together, or whose code arrived in a merge, and says why a note is `unknown`.
 
+It warns about merged pull requests that a note still calls open, as in `PR #51 (open)`, `waiting for PR #51` or `- [ ] merge PR #51`,
+and names the line and the commit that merged them. That covers every note but [dated records](#dated-records), also those without a
+stamp. It goes by the commits that the checkout has, and asks nothing of GitHub. A warning never makes `verify` fail, and isn't in `--json`.
+A number is taken for a pull request of this repository. For another one, write `PR owner/repo#51`.
+
 With the [pre-commit](https://pre-commit.com) framework, the gate is as follows. It runs the `asbuilt` on your `PATH`, whatever
 `rev` says:
 
 ```yaml
 - repo: https://github.com/GusEllerm/asbuilt
-  rev: v0.6.1
+  rev: v0.7.0
   hooks: [{ id: asbuilt-gate }]
 ```
 
@@ -281,6 +287,42 @@ names one, and `verify` fails until somebody has looked. To let those through, s
 nothing else in the file changed, also in an `action.yml`. Still asked about is a note that names the file as
 `` `ci.yml#*` ``, or that writes out a version or a commit that changed: with its `v` (`v5`, `v5.1`), or the exact number
 (`5.1.0`). A note that says it in other words ("one major behind", "checkout 5") is not, so write `v5` where it matters.
+
+## Auditing a note
+
+A note that passes the gate can still be wrong. In three gated projects, two audits per note found about five real faults in
+each. An ack says that one change didn't make the note wrong. It doesn't say that the note is right.
+
+So have an agent audit your notes from time to time. **Choose them by how much depends on them:** those that every session
+reads, say, or that somebody follows when a mistake is expensive.
+
+Give the agent this, with the note's path:
+
+```text
+Audit one note of this project's documentation: <path>. Find the statements in it that are wrong.
+
+A fault is a statement that is wrong as the project stands today, and could mislead somebody who relies on it:
+- The code does something else.
+- A name, a value, a condition or an order is different.
+- Something that the note calls missing, open or planned is there, or the other way round.
+- Another note or the commit log shows that it no longer holds.
+
+These are not faults: a line number that has moved, something that the note leaves out, style, a plan, an opinion,
+or a statement that says when it was true ("on 3 September it did X").
+
+Read the whole note first. Then check its statements against the code, the other notes and the commit log.
+Check each fault before you record it. Record its line, what the note says, what is true, and the evidence
+(path:line, or a commit). Leave out a doubt that you couldn't settle. It is fine to find none.
+Don't change any file.
+```
+
+Then:
+
+- **For a note that matters, have it audited twice,** by a second agent that doesn't see the first one's list. In the project where
+  that was compared, two audits of a note found 4.5 faults between them, and one found 3.3.
+- **Correct only the statements that were shown to be wrong.** Don't rewrite the note, and leave the other paragraphs as they are,
+  line breaks included. New wording is one more thing that nobody has checked.
+- **Commit the note.** That stamps it, as [any edit does](#at-the-commit). asbuilt keeps no record of an audit.
 
 ## Settings
 
@@ -414,11 +456,11 @@ The commands above are all that most projects need. What to know:
 
 ### From before 0.5, or from livedocs
 
-`asbuilt` was called `livedocs` until 0.3. 0.6 reads what 0.5 wrote, and nothing older. Where it finds something older, its gate
+`asbuilt` was called `livedocs` until 0.3. Since 0.6 it reads what 0.5 wrote, and nothing older. Where it finds something older, its gate
 blocks the commit, `verify` and `init` end with 2, and each prints what to run. 0.5.1 reads both, and brings a project up to date
 once and for all. `uvx` runs it without installing it.
 
-**1. Get 0.6** on each machine: `uv tool upgrade asbuilt`, or if it still has the old package:
+**1. Get the newest version** on each machine: `uv tool upgrade asbuilt`, or if it still has the old package:
 
 ```sh
 uv tool uninstall livedocs && uv tool install asbuilt
@@ -453,17 +495,17 @@ run the last line again.
 | Where | Instead of | Write |
 |---|---|---|
 | `.asbuilt/config.json` | `"file_anchors": true` | `"path_anchors": "file"` (if it is `false`, delete it) |
-| `.pre-commit-config.yaml` | `livedocs-gate` | `asbuilt-gate`, with `rev: v0.6.1` |
+| `.pre-commit-config.yaml` | `livedocs-gate` | `asbuilt-gate`, with `rev: v0.7.0` |
 | the environment | `LIVEDOCS_VAULT` | `ASBUILT_VAULT` |
 | CI, hooks and scripts of your own | `livedocs` | `asbuilt`; the old command is gone |
 
 Don't leave a hook that still runs `livedocs` 0.2. In a project that has moved, it lets every commit through without checking
 anything, and doesn't say so.
 
-**5. Let 0.6 finish, and commit:**
+**5. Let the new version finish, and commit:**
 
 ```sh
-asbuilt init                  # adds the two lines to AGENTS.md, and records where 0.6 is
+asbuilt init                  # adds the two lines to AGENTS.md, and records where the new version is
 git add -A && git commit
 ```
 
@@ -499,7 +541,8 @@ included. Develop in a separate worktree, or keep the editable install off your 
 ## What it can and can't tell you
 
 - **A committed note was checked by somebody** against the code it names, when that code last changed. `changed` means the
-  code has moved since. It is never a verdict that the note is wrong.
+  code has moved since. It is never a verdict that the note is wrong. Nor does a stamp say that all of the note is right:
+  [audit](#auditing-a-note) the ones that matter.
 - **It doesn't read prose.** *Tokens rotate every 15 minutes* binds nothing. `asbuilt coverage` shows how much of each note
   is checked.
 - **It doesn't follow calls.** What a note says a function *does* can change when something that function calls changes.
@@ -521,7 +564,9 @@ All of this comes from one person's projects, graded by agents. The full account
 - **How often does it ask for nothing?** 26 of those 509 flags (5%) marked a note that the change had made wrong. That is why
   it asks whoever made the change, and gives no verdict.
 - **Do agents answer well?** Six agents making real changes answered 30 times: 8 edits and 22 acks, all correct, and none tried
-  to get around the gate.
+  to get around the gate. Each answer was about one change, so it doesn't mean that an acked note is right. Audits of 36 notes in
+  three gated projects, all up to date with the code they name, found about five real faults in each: [Auditing a
+  note](#auditing-a-note).
 - **What does it cost?** Nine projects had answered 1,704 times by hand with "still right" by December 2026, and edited
   a note 3,674 times. Going back over those, the rules that came with 0.4 (keys, ambiguous names) remove 12% of the
   first and 3% of the second.

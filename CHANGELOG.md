@@ -3,7 +3,7 @@
 What changed for people who use asbuilt. How to upgrade is in
 [the guide](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#upgrading).
 
-## Unreleased
+## 0.7.0
 
 **`brief <words or paths>` looks in all of a note, and says which section to read**
 
@@ -33,8 +33,8 @@ What changed for people who use asbuilt. How to upgrade is in
 **`verify` names merged pull requests that a note still calls open**
 
 - For a note that says `PR #51 (open)`, `waiting for PR #51` or `- [ ] merge PR #51`, it gives the line and the commit that merged it. Notes without
-  a stamp count too, dated records don't. This never fails the check, and `--json` is as it was. Only the git history that is here is read, so
-  a merge that you haven't fetched, or one whose commit doesn't have the number as GitHub writes it, isn't found.
+  a stamp count too, dated records don't. This never fails the check, and `--json` is as it was. Only the commits that the
+  checkout has are read, so a merge that you haven't pulled, or one whose commit doesn't have the number as GitHub writes it, isn't found.
 - A number is taken for a pull request of this repository, unless the note says whose it is: `PR owner/repo#51` or the address.
 
 **A syntax error no longer costs a note what it was bound to**
@@ -44,6 +44,13 @@ What changed for people who use asbuilt. How to upgrade is in
   A change to that code could then pass. `ack` now says that it doesn't cover such a file, and once the file parses again the gate and
   `verify` ask if the code changed. If the code can't be found in a broken Python file at all, the gate stops the commit, as before. An
   `ack` settles that only if the name is gone from the file and one other file has the same code.
+
+**A note that passes the gate can still be wrong**
+
+- The guide has [instructions for auditing a note](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#auditing-a-note), which an agent
+  can follow. In three projects with the gate, two audits per note found about five real faults in each.
+- `brief` names the notes that were acked five times or more since anyone edited them, and how often. It no longer says to read their
+  general claims with care: the same audits found no clear sign that such notes have more faults.
 
 ## 0.6.1
 
