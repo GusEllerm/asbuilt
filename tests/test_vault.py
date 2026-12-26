@@ -1,5 +1,7 @@
 """What the notes of a vault say, and which note is what (`asbuilt.vault`). Nothing here needs git."""
 
+import time
+
 import pytest
 
 from asbuilt import vault as vt
@@ -302,3 +304,94 @@ def test_a_long_question_is_answered_by_the_words_that_only_one_note_has():
              "Cards": "# Cards\n\nA card is a message with a colour.\n", "Home": "# Home\n\nThe service sends messages and cards.\n"}
     question = "When the service cannot deliver a message to somebody, how many times is it sent again, and how long after it fails does that happen?"
     assert _ranked(question, **notes)[0] == ("Relay.md", "Retries", 3) == _ranked("retries", **notes)[0]
+
+
+# --- the pull requests that a note calls open
+
+URL = "https://github.com/globus-labs/hpc-bridge"
+
+
+def _open(text):
+    return [(pr.number, pr.line) for pr in vt.open_prs(text)]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("text", [
+    "PR #51 (open)", "PR #51, which is (open)", "open PR #51", "pull request #51 is pending", "- [ ] wait for PR #51", f"[#51]({URL}/pull/51) (open)",
+    "PR owner/repo#51 (draft)", "PR repo#51 (WIP)", "PULL REQUEST #51 IS OPEN", "PR#51 (open)", f"{URL}/issues/51 is open",
+    # as notes write it: with marks, in brackets, with a cell or a few words between
+    f"> [!note] In flight (PR [#51]({URL}/issues/51), open)", f"- **In flight — PR [#51]({URL}/issues/51) (open):** six scenarios",
+    "*(PR #51, open, caps that at 3)*", "- **PR #51 — OPEN** (`feat/x`): six", "[PR #51 (open)](https://github.com/o/r/pull/51)", "| PR #51 | add gauges | open |",
+    "PR #51: add gauges (open)", "PR #51 (add gauges) — open", "PR #51 for the new store is still pending", "The fix (PR #51, still open) helps",
+    "PR #51 (open since Monday)", "PR #51 is green and still open", "the open upstream PR #51", "Status: open — PR #51", "**In flight** (PR #51): the store",
+    # not merged, or what waits for it
+    "unmerged PR #51", "PR #51 is not yet merged", "PR #51 hasn't merged", "PR #51 is approved but not merged", "PR #51 is open and will be merged tomorrow",
+    "PR #51 — waiting on CI", "PR #51 awaiting merge", "PR #51 is under review", "blocked on PR #51", "waiting for the review of PR #51", "Waiting for review: PR #51",
+    "after PR #51 merges, bump the pin", "- [ ] once PR #51 is merged, tag it", "1. [ ] PR #51", "* [ ] Review and merge PR #51"])
+def test_a_pull_request_that_a_note_calls_open(text):
+    assert _open(text) == [(51, 1)]
+    assert _open(f"---\nsummary: x\n---\n# T\n\nWords.\n\n{text}\n\nMore.\n") == [(51, 8)]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("text", [
+    "merged PR #51", "Fixed in PR #51", "See PR #12", "issue #51", "issue #51 (open)", "#51 (open)", "PR 51 (open)", f"{URL} is open, see PR #51",
+    # quoted, done or struck out
+    "`#51 (open)`", "``PR #51 (open)``", "`PR #51` (open)", "[[2026 PR #51 open]]", "- [x] PR #51 (open)", "- [X] PR #51\n  (open)", "~~PR #51 (open)~~",
+    "```\nPR #51 (open)\n```", "~~~~\nPR #51 (open)\n~~~\nPR #51 (open)\n~~~~", "> ```\n> PR #51 (open)\n> ```", "---\nstatus: PR #51 (open)\n---\n",
+    # it isn't any more
+    "PR #51 is no longer open", "PR #51 isn't open any more", "no longer waiting on PR #51", "PR #51 (open) was merged on 3 Dec", "PR #51 was open for two weeks",
+    "after PR #51 merged, we moved", "PR #51 has landed; the docs are open",
+    # something else is open
+    "The questions from PR #51 are still open", "The remarks in PR #51's review are still open", "See PR #51 for the open questions",
+    "PR #51 adds an open-file limit", "PR #51 fixes the pending queue", "PR #51: draft release notes", "PR #51 added the store. Still open: the docs.",
+    "PR #51 built the store but the docs are still open", "we never need pending results at teardown (PR #51).", "The settings (an open panel, a list) are PR #51.",
+    f"- leaves the file open ([#51]({URL}/pull/51))", "- PR #51\n- open", "PR #51\n\nopen",
+    "## PR #51\nOpen: the docs."])
+def test_a_pull_request_that_a_note_does_not_call_open(text):
+    assert _open(text) == []
+
+
+@pytest.mark.unit
+def test_what_is_said_of_one_pull_request_is_not_said_of_its_neighbour():
+    assert _open("PRs #50, #51 and #52 are open") == [(50, 1), (51, 1), (52, 1)] == _open("Open PRs: #50, #51, #52")
+    assert _open("PR #50 (merged), PR #51 (open)") == _open("PR #51 (open), PR #50 (merged)") == _open("open PR #51 replaces PR #50") == [(51, 1)]
+    assert _open("PR #51 (open), merged PR #50") == _open("That one is merged. PR #51 (open). And that is closed.") == [(51, 1)]
+    assert _open("PR #510 (open), not PR #51") == [(510, 1)]
+
+
+@pytest.mark.unit
+def test_a_sentence_can_go_on_in_the_next_line_and_a_task_in_its_details():
+    assert _open("The work waits on\nPR #51 (open), and PR #52 is still\nopen.\n") == [(51, 2), (52, 2)]
+    assert _open("- [x] The release\n  waits for PR #50.\n  - PR #51 (open)\n- [ ] Next\n  is PR #52.\n") == [(51, 3), (52, 5)]
+    assert _open("PR #51 (open). Again: PR #51 (open)\nand PR #51 (open)\n") == [(51, 1), (51, 2)]  # once a line
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("text, hint", [
+    (f"[#51]({URL}/pull/51) (open)", "hpc-bridge"), (f"PR [#51]({URL}/issues/51) (open)", "hpc-bridge"), ("open PR owner/repo#51", "repo"),
+    ("open PR repo#51", "repo"), ("open PR #51", None), (f"open PR #51. It is {URL}/pull/51", "hpc-bridge"),  # wherever the note says it
+    ("open PR #51, unlike one/a#51 and two/b#51", None), ("open PR other-one/site.github.io#51", "site.github.io")])
+def test_the_repository_that_a_note_says_a_pull_request_is_in(text, hint):
+    assert {pr.repo_hint for pr in vt.open_prs(text) if pr.number == 51} == {hint}
+
+
+@pytest.mark.unit
+def test_the_words_that_show_where_it_is_said():
+    def says(text):
+        return [pr.snippet for pr in vt.open_prs(text)]
+    assert says(f"> [!note] In flight (PR [#51]({URL}/issues/51), open)\n> Two changes ride on it. More.") == ["In flight (PR #51, open) Two changes ride on it."]
+    assert says("- [ ] **Wait** for PR #51") == ["Wait for PR #51"]
+    assert says(f"Then [the gauges]({URL}/pull/51) (open), which show how much is kept, how old it is and who asked for it.") == [
+        "Then the gauges (open), which show how much is kept, how old it is and who asked for it."]
+    long = says(f"{'word ' * 40}and PR #51 (open) goes {'on ' * 60}")[0]
+    assert long.startswith("… ") and "PR #51 (open) goes on" in long and long.endswith("…") and len(long) <= 101
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("text", ["PR #51. " * 5000, "[[" * 20000 + " PR #51", "PR #51 " + "(" * 20000 + "x open", "PR #51 " + "for a b c d e " * 10000 + "open"],
+                         ids=["sentences", "links", "brackets", "words"])
+def test_a_long_line_takes_no_time(text):
+    start = time.perf_counter()
+    vt.open_prs(text)
+    assert time.perf_counter() - start < 2  # a few hundredths; it was seconds when each was looked for again from the start

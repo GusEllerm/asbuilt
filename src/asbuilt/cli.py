@@ -329,7 +329,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     from . import arrivals, audit as au, checker as ck, stamp as stp
     from .workspace import RecordStore
     try:
-        audit = au.audit_vault(RecordStore.at(args.repo, args.vault), include_arrivals=True, include_unchecked=True)
+        audit = au.audit_vault(RecordStore.at(args.repo, args.vault), include_arrivals=True, include_unchecked=True, include_prs=not args.json)
     except au.CannotVerify as e:
         print(f"asbuilt verify: nothing was checked: {e}", file=sys.stderr)
         return 2
@@ -365,6 +365,13 @@ def cmd_verify(args: argparse.Namespace) -> int:
               "`asbuilt ack` binds it: " + arrivals.line(late))
     if never:
         print(f"  {stp.never_stamped(never)}: {', '.join(never[:12])}" + (f" and {len(never) - 12} more" if len(never) > 12 else ""))
+    if audit.merged_prs:
+        print("  merged, but a note still calls it open, which doesn't fail this check. Write what is true now, or `PR owner/repo#<number>` "
+              "if it is in another repository:")
+        for number, commit, date, subject in dict.fromkeys(p[2:6] for p in audit.merged_prs):
+            print(f"    #{number}, merged by {commit} on {date}: {subject}")
+            for p in (p for p in audit.merged_prs if p.number == number):
+                print(f"      {p.note}:{p.line}: “{p.snippet}”")
     if bad:
         print("Code that these notes name changed, and nobody has said whether they are still right. Read each one next to its code, "
               "then edit it, or run `asbuilt ack`.")

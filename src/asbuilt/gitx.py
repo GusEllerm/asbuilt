@@ -79,6 +79,16 @@ def blob_at(repo: str | Path, ref: str, path: str) -> str | None:
     return p.stdout if p.returncode == 0 else None
 
 
+def subjects(repo: str | Path) -> list[tuple[str, str, str]]:
+    """The commits that HEAD has, newest first: short name, day, first line of the message. Nothing if git takes too long over it."""
+    try:  # a message can be in any encoding, and with `log.showSignature` git would check every signature
+        p = subprocess.run(["git", "-C", str(repo), "log", "--no-show-signature", "--format=%h %cs %s"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=60)
+    except subprocess.TimeoutExpired:
+        return []
+    return [(l[0], l[1], l[2]) for l in (line.split(" ", 2) for line in p.stdout.split("\n")) if len(l) == 3]
+
+
 def staged_status(repo: str | Path) -> dict[str, str]:
     """Staged path → A, M, D or T, against HEAD (or nothing, before the first commit)."""
     base = "HEAD" if has_head(repo) else empty_tree(repo)

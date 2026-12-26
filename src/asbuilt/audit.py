@@ -7,15 +7,16 @@ Only `rebind`, at the end, writes anything: it stamps again what the audit finds
 from __future__ import annotations
 
 import functools
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
-from . import arrivals, checker as ck, drift_io, gitx, staged, stamp as stp, stamps as st, symbols as sy
+from . import arrivals, checker as ck, drift_io, gitx, staged, stamp as stp, stamps as st, symbols as sy, vault as vt
 from .checker import Report, ReportDisposition as Is
 from .moves import CodeView
-from .workspace import RecordStore
+from .workspace import RecordStore, Workspace
 
 Index = Callable[[], sy.SymbolIndex]  # makes the index when it is first asked for: a run where no note needs it is a second faster
 
@@ -90,6 +91,17 @@ def check_failed(rs: list[Report]) -> str | None:
     return next((x.removeprefix(ck.CHECKER_ERROR + ": ") for r in rs for x in r.reasons if x.startswith(ck.CHECKER_ERROR)), None)
 
 
+class MergedPR(NamedTuple):
+    """A pull request that a note calls open, and the commit that says it was merged."""
+    note: str
+    line: int
+    number: int
+    commit: str
+    date: str
+    subject: str
+    snippet: str  # what the note says
+
+
 @dataclass(frozen=True)
 class VaultAudit:
     """What the check says of every note with a stamp or a binding, and what that asks for (`ReportDisposition`)."""
@@ -100,6 +112,7 @@ class VaultAudit:
     arrivals: dict[str, list[str]] = field(default_factory=dict)  # notes that name code nothing is bound to yet → the mentions
     unchecked: list[str] = field(default_factory=list)  # committed notes that name something, and have no stamp and no report
     ack_counts: dict[str, int] = field(default_factory=dict)  # how often somebody acked the note's text as it is now, if ever
+    merged_prs: list[MergedPR] = field(default_factory=list)  # that a note still calls open, with a stamp or without. No reason to fail
 
     def those(self, *kinds: Is) -> list[Report]:
         return [r for r in self.reports if self.dispositions[r.note] in kinds]
@@ -126,7 +139,7 @@ class VaultAudit:
 
 
 def audit_vault(records: RecordStore, *, include_arrivals: bool = False, include_unchecked: bool = False, include_ack_counts: bool = False,
-                code: CodeView | None = None, index: Index | None = None) -> VaultAudit:
+                include_prs: bool = False, code: CodeView | None = None, index: Index | None = None) -> VaultAudit:
     """Every stamped note against the code as it is checked out, or as it is in the copy that the records are of. Catches commits
     made with --no-verify, merges and rebases, which pre-commit never sees. Writes nothing. `code`, `index`: from whoever stamps
     notes of the same tree afterwards."""
@@ -134,7 +147,7 @@ def audit_vault(records: RecordStore, *, include_arrivals: bool = False, include
     if not ws.is_copy and gitx.sparse(ws.git_root):  # code that isn't checked out isn't gone
         with staged.complete(ws.git_root, ws.vault_rel) as root:
             return audit_vault(RecordStore.at(root, ws.vault_rel, ws.git_root), include_arrivals=include_arrivals,
-                               include_unchecked=include_unchecked, include_ack_counts=include_ack_counts)
+                               include_unchecked=include_unchecked, include_ack_counts=include_ack_counts, include_prs=include_prs)
     if not ws.vault.is_dir():
         raise CannotVerify(f"there is no vault at {ws.vault_rel}")
     if why := records_missing(records.lock if (ws.files_root / "drift.lock").exists() else None, records.stamps, ws.vault_rel):
@@ -153,13 +166,39 @@ def audit_vault(records: RecordStore, *, include_arrivals: bool = False, include
     return VaultAudit(rs, kinds,
                       arrivals.unbound(records, index, only={n for n, kind in kinds.items() if kind.holds}, code=code) if include_arrivals else {},
                       stp.unchecked(ws.git_root, ws.vault_rel, records) if include_unchecked else [],
-                      _ack_counts(records, [n for n, kind in kinds.items() if kind is not Is.SNAPSHOT]) if include_ack_counts else {})
+                      _ack_counts(records, [n for n, kind in kinds.items() if kind is not Is.SNAPSHOT]) if include_ack_counts else {},
+                      _merged_prs(ws) if include_prs else [])
 
 
 def _ack_counts(records: RecordStore, notes: list[str]) -> dict[str, int]:
     vault = records.ws.vault
     counts = {n: st.acked(records.stamps.for_note(n), st.note_hash(st.read_note(vault, n))) for n in notes if (vault / n).is_file()}
     return {n: times for n, times in counts.items() if times}
+
+
+_MERGE = re.compile(r"merge (?:pull request|PR) #(\d{1,9})\b", re.I)
+_SQUASH = re.compile(r"(?:\s*\(#\d{1,9}\))+\s*$")  # at the end: `Revert "a gauge (#51)"` is no merge
+
+
+def _merged_prs(ws: Workspace) -> list[MergedPR]:
+    """The pull requests that a living note calls open and that HEAD has, by what GitHub writes into the commit. Git is asked only if a
+    note calls one open."""
+    said = [(n.rel, pr) for n in vt.Vault.load(ws.vault, ws.config.memory).notes.values() for pr in vt.open_prs(n.text)
+            if not ws.is_snapshot(n.rel, n.text)]
+    if not said or not gitx.has_head(ws.git_root):
+        return []
+    url = gitx.run(ws.git_root, "remote", "get-url", "origin", check=False).strip()
+    here = re.split(r"[/:\\]", url.rstrip("/").removesuffix("/.git"))[-1].removesuffix(".git") if url else ws.git_root.resolve().name
+    said = [(note, pr) for note, pr in said if pr.repo_hint is None or pr.repo_hint.lower() == here.lower()]
+    squashed: dict[int, tuple[str, str, str]] = {}
+    merged: dict[int, tuple[str, str, str]] = {}
+    for commit in gitx.subjects(ws.git_root) if said else []:  # the oldest of several counts: what came later only speaks of it
+        if m := _MERGE.match(commit[2]):
+            merged[int(m[1])] = commit
+        if m := _SQUASH.search(commit[2]):
+            squashed |= dict.fromkeys(map(int, re.findall(r"\d+", m[0])), commit)
+    landed = squashed | merged
+    return sorted(MergedPR(note, pr.line, pr.number, *landed[pr.number], pr.snippet) for note, pr in said if pr.number in landed)
 
 
 def verify(repo: str | Path, vault_rel: str, *, records: RecordStore | None = None) -> list[Report]:
