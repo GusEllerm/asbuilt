@@ -130,7 +130,7 @@ def test_a_brief_names_notes_acked_again_and_again(shop):
             s = st.load(shop / V).latest(note)
             s.acks = times  # as `test_which_acks_count` gets there
             st.put(shop / V, s)
-        told = "general claims with care: Design/Carts.md (5), A.md (5)" in _part(br.brief(shop, V), "Which notes to trust")
+        told = "- Acked 5 times or more since anyone edited them: Design/Carts.md (5), A.md (5)\n" in _part(br.brief(shop, V), "Which notes to trust")
         assert told == (times == br.MANY_ACKS)
     stp.compact(shop, V)
     assert st.load(shop / V).latest("A.md").acks == 5
@@ -548,7 +548,7 @@ def test_a_note_is_the_one_in_the_records_in_either_unicode_form(tmp_path, disk,
             (Is.UNCOVERED, [ck.WAS_DATED], by_hand, "- 1 note stamped as a dated record and no longer one, so nothing checks it until `asbuilt ack` "
                                                     f"does: {disk}.md")):
         assert _trust(b, au.VaultAudit([ck.Report(note, ck.UNKNOWN, reasons, stamp=stamp)], {note: kind}, ack_counts={note: 7})) == [
-            line, f"- Acked 5 times or more since anyone edited them, so read their general claims with care: {disk}.md (7)"], kind
+            line, f"- Acked 5 times or more since anyone edited them: {disk}.md (7)"], kind
     b.trust(au.VaultAudit([ck.Report(note, ck.CHANGED, stamp=by_hand)], {note: Is.ACTIONABLE}))
     b.bind({(f"{V}/{note}", "src/a.py#foo"): "sig", (f"{V}/Gone.md", "src/a.py"): "sig", ("docs/other/X.md", "src/a.py"): "sig"})
     assert b.bindings == [(f"{disk}.md", "src/a.py#foo"), ("Gone.md", "src/a.py")]
@@ -613,7 +613,7 @@ def test_which_of_the_audits_findings_a_brief_repeats(tmp_path):
     said = _trust(b, au.VaultAudit([ck.Report("A.md", ck.FRESH), ck.Report("Gone.md", ck.UNKNOWN, ["note-missing"])], {"A.md": Is.FRESH, "Gone.md": Is.UNKNOWN},
                                    unchecked=["B.md"], ack_counts={"A.md": br.MANY_ACKS, "B.md": br.MANY_ACKS - 1, "Gone.md": 9}))
     assert said == ["- 1 note checked against the code since it last changed.",
-                    "- Acked 5 times or more since anyone edited them, so read their general claims with care: A.md (5)",
+                    "- Acked 5 times or more since anyone edited them: A.md (5)",
                     "- 2 not bound to code, so nothing checks them. `asbuilt stamp --all` binds those that name something (1)."]
     assert _trust(b, "drift is not there") == ["- Not checked: drift is not there. Treat what notes say about code as unverified."]
 
