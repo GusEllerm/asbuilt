@@ -96,9 +96,13 @@ Measured on 141 commits of a Python project with 70 notes, by replaying its hist
   to something the note didn't name: another method of the class, or a function one call down.
 - **Most flags end in "still right".** About 1 in 20 had made the note wrong. That is why asbuilt asks, rather
   than marking the note as stale. When agents were asked, in six trial changes, all 30 of their answers were correct.
-- **A note that passes can still be wrong.** An answer is about one change, not about the whole note. In three projects with
-  the gate, audits found about five faults per note. The guide has
-  [instructions for an agent to audit one](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#auditing-a-note).
+- **A note that passes can still be wrong.** An answer is about one change, not about the whole note, and an edit can bring in
+  errors of its own. In three projects with the gate, audits found about five faults per note. So `AGENTS.md` asks agents to
+  [check what they wrote](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#check-what-you-wrote)
+  before they commit, a setting makes the commit
+  [stop once for the lines an edit left](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#check-what-you-left),
+  and the guide has
+  [instructions for an agent to audit a note](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#auditing-a-note).
 - **Prose that names no code isn't checked.** Eleven more changes made such a sentence wrong. *Tokens rotate every 15
   minutes* has nothing to compare; `asbuilt coverage` shows how much of each note is checked.
 
@@ -109,8 +113,8 @@ whole.
 
 - [Writing notes that bind](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#writing-notes): what each language
   can name, big files, names defined twice, things that aren't built yet, dated records
-- [At the commit](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#at-the-commit), and asking once per branch
-  instead
+- [At the commit](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#at-the-commit): what stops it, checking
+  what an edit wrote and what it left, and asking once per branch instead
 - [CI](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#ci), for commits that skip the hook, and for merged pull
   requests that a note still calls open
 - [Secret scanners](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#secret-scanners), which can mistake a
