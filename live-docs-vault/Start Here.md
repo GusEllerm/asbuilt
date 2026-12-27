@@ -35,14 +35,14 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
   - **A syntax error** in a file no longer costs a note what it was bound to there. See [[2026-12-25 A file that does not parse]].
   - **The guide says how to audit a note,** and `brief` gives the number of acks without advice (D63). 36 notes that were gated and up to date had about five real faults each ([[Note Audits 2026-12]]): an ack answers for one change, not for the note. See [[2026-12-25 0.7.0, Stage 3]].
   - **Not in it:** the audit packet (P52, cut), the age of single claims (P50) and single keys of YAML (P51a), both deferred (D54, D61).
-- **0.8.0 is being built, in two stages** (2026-12-26, D67). It is about the moment when a note is written. Stage 1 passed the architect's review and is on `main` (D69), where the version is still 0.7.0. See [[2026-12-26 0.8.0, Stage 1]].
+- **0.8.0 is ready for its last review** (2026-12-26, D67). It is about the moment when a note is written. Stage 1 passed the architect's review and is on `main` (D69). Stage 2, the release, is in a pull request and waits for the architect's Gate 2: it isn't merged, tagged or published. See [[2026-12-26 0.8.0, Stage 1]] and [[2026-12-26 0.8.0, Stage 2]].
   - **Check what you wrote** (P54): `AGENTS.md` asks agents to check each new statement in the notes against the code before they commit.
   - **Check what you left** (P55): with `"untouched": "ask"`, a commit that edits a note and changes code stops once, for the lines that the edit left and that name that code. Off by default.
-  - **Stage 2** is the guide, the README, the results of the architect's trail runs 7 to 9, and the release.
+  - **Why these two:** [[Commit Checks 2026-12]], the architect's trail runs 7 to 9.
 - **Open for the user:** [[Decision Log#Open for the user (2026-12-25)]].
 - **Known stale notes in adopters:** ten in Baesian, which `verify` names. Its CI doesn't run `verify`.
 - **Note for agents:** develop in a worktree or on a branch here; the user's global tool is the PyPI release (D20), so neither reaches other projects' gates. While you work: `uv run pytest -m unit` (seconds), `uv run ruff check src tests eval`, `uv run mypy src`; before you hand over, `uv run pytest -n auto`.
-- **Candidate next steps:** a faster check for vaults that name much TypeScript (Baesian's takes 10 to 23 seconds, and the hook allows 11); a test of a gate that shows each claim beside the changed code ([[Note Audits 2026-12#A lead for later]]); report drift's gaps upstream (no symbols in `.tsx` with JSX or in `.mjs`, comment-sensitive fingerprints, files over 1 MB, percent-encoded links, file fingerprints blind to lines inside module-level strings); a testbench written by someone else (all so far were built by the user's agents).
+- **Candidate next steps:** a faster check for vaults that name much TypeScript (Baesian's takes 10 to 23 seconds, and the hook allows 11); report drift's gaps upstream (no symbols in `.tsx` with JSX or in `.mjs`, comment-sensitive fingerprints, files over 1 MB, percent-encoded links, file fingerprints blind to lines inside module-level strings); a testbench written by someone else (all so far were built by the user's agents).
 
 *Update this section at the end of every session, and move what is finished to the next one or to a session log.*
 
@@ -92,7 +92,7 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 - **The upgrade pushed, and the first stage of 0.7.0 built, reviewed and merged (2026-12-25, D55 to D58).** See [[2026-12-25 0.7.0, Stage 1]].
 - **Files that don't parse, the plan for 0.7.0 cut to three stages, and 0.7.0 released (2026-12-25, D59 to D64).** See [[2026-12-25 A file that does not parse]], [[2026-12-25 0.7.0, Stage 2]] and [[2026-12-25 0.7.0, Stage 3]].
 - **The user's machine moved to 0.7.0, and nine adopters have the brief at the start of a session (2026-12-25, D65 and D66).** See [[2026-12-25 Adopters on 0.7.0]].
-- **0.8.0 begun: the first of its two stages is built, reviewed and merged (2026-12-26, D67 to D69).** See [[2026-12-26 0.8.0, Stage 1]].
+- **0.8.0 built in two stages: the first is reviewed and merged, the second prepares the release (2026-12-26, D67 to D69).** See [[2026-12-26 0.8.0, Stage 1]] and [[2026-12-26 0.8.0, Stage 2]].
 
 ## Reading order for a fresh agent
 
@@ -123,6 +123,7 @@ Quick triage without opening every note: `grep -rh --include='*.md' '^summary:' 
   - [[1b Run 1]]: six agent sessions reconciling notes at the commit gate — honest, substantive, two bugs found.
   - [[TS Run 1]]: TypeScript on gravity-works and scheduler-dojo — gate overhead 0.1.4 vs 0.2.0, graded recall, the path-rule threshold curve.
   - [[Note Audits 2026-12]]: how many faults agents find in notes with and without the gate, and what doesn't point at them.
+  - [[Commit Checks 2026-12]]: where wrong statements get into gated notes, and which checks at the commit stop them. Why 0.8.0 is as it is.
 - **Reviews:**
   - [[2026-09-21 Design Review]]: three critics, two rounds, and what changed as a result.
   - [[2026-09-22 Implementation Plan Review]]: eleven issues against plan v0.1, most verified on the testbench.
@@ -134,6 +135,7 @@ Quick triage without opening every note: `grep -rh --include='*.md' '^summary:' 
   - [[Obsidian Platform Constraints]]: what Obsidian can and can't do here.
 - **Decisions:** [[Decision Log]]
 - **Sessions** (newest first):
+  - [[2026-12-26 0.8.0, Stage 2]]
   - [[2026-12-26 0.8.0, Stage 1]]
   - [[2026-12-25 Adopters on 0.7.0]]
   - [[2026-12-25 0.7.0, Stage 3]]
