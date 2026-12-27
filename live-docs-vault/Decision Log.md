@@ -4,7 +4,7 @@ status: active
 authority: specifies
 summary: "Every project decision, with date, who made it (user or agent), and status (accepted, proposed, contested or superseded)."
 created: 2026-09-21
-updated: 2026-12-25
+updated: 2026-12-26
 reviewed: 2026-10-24
 tags: [live-docs, decisions]
 ---
@@ -82,6 +82,7 @@ For a decision that needs more than one row, write a note from the [[Decision]] 
 | D64 | 2026-12-25 | **Stage 3 passes the architect's Gate 3, and asbuilt 0.7.0 is released:** on PyPI, from the tag `v0.7.0` on `8c764d0`, the merge of pull request 15. The user's machine and the adopters stay on 0.6.1 for now. | user | [[2026-12-25 0.7.0, Stage 3]] |
 | D65 | 2026-12-25 | **The user's machine moves to 0.7.0, and three adopters take it first:** the new line in `AGENTS.md` and the brief at the start of a session (`init --brief-hook`), and the pin in the one that pins asbuilt in its CI. Two of them are pushed or merged, and the third keeps a local commit. The other eight stay as they are for now, and run 0.7.0 only where their hooks call the global tool. Supersedes D64's last sentence. | user | [[2026-12-25 Adopters on 0.7.0]] |
 | D66 | 2026-12-25 | **Six more adopters take 0.7.0's line in `AGENTS.md` and the brief at the start of a session.** Two of them are pushed, two have no remote, and two keep local commits. The guide says how to upgrade past an exact version. Baesian, whose check is too slow for the hook, and the private service stay as they are. | user | [[2026-12-25 Adopters on 0.7.0]] |
+| D67 | 2026-12-26 | **0.8.0 is about the moment of writing, in two stages.** Stage 1 is *check what you wrote* (P54), a rule in the section that `init` writes to `AGENTS.md`, for every project, and *check what you left* (P55), which a project turns on with `"untouched": "ask"`. It ends with a pull request that waits for the architect's Gate 1, and the version stays 0.7.0. Stage 2 is the guide, the README, the changelog, a note with the results of the architect's trail runs 7 to 9, and the release. | user | [[2026-12-26 0.8.0, Stage 1]] |
 | D23 | 2026-10-24 | **Release 0.2.2:** `livedocs coverage` reports mentions that resolve only against files not yet `git add`ed apart from dangling ones, naming the files (from the personal-website session's adoption of 0.2.1). | user | [[2026-10-24 Doc Staleness Review]] |
 | D22 | 2026-10-24 | **The repository `GusEllerm/vault-drift` is public.** GitHub's event log shows it made public on 2026-09-23 at 00:10 UTC by the user, the minute its remote was recorded (`51ebc9b`), so D17's "stays private" (2026-09-24) rested on a mistaken premise; the vault had called it private since. Recorded on 2026-10-24 when the ellerm.com page, which links here, found the discrepancy. Supersedes D17's visibility half. | user | [[2026-10-24 Doc Staleness Review]] |
 | D21 | 2026-10-23 | **Release 0.2.1:** the Obsidian/GUI hook fixes and path rules (P33–P35) and `livedocs signatures` (P36), whose request the user confirmed in this session. | user | [[2026-10-23 TypeScript Support]] |
@@ -137,7 +138,7 @@ From [[TypeScript Support]], built on 2026-10-23 for the personal-website reques
 | P36 | 2026-10-23 | **`livedocs signatures`**: the exported API a commit changes, adds or removes (staged or `--rev`), as JSON, for gates that treat API changes as decisions. Built at the Baesian session's request, which relayed the user's approval (Baesian's D56; not confirmed in this session). Adjacent to livedocs' scope (it reuses the parsers, not the notes). | [[2026-10-23 TypeScript Support]] |
 | P32 | 2026-10-23 | **Member hashes carry their scheme** (`py2:`, `ts1:`, `json1:`; bare = 0.1 Python), each compared with the function that made it. `py2` is stable across CPython minors (0.1's was not: CI on 3.12 failed stamps made on 3.13). *(Not on 3.15 until 0.2.3: P38.)* The TS grammar is pinned exactly; upgrading it is a new scheme. | §2 |
 
-## Roadmap (P37–P49 accepted as D25, built; P50 and P51a deferred, P52 cut, P53 accepted)
+## Roadmap (P37–P49 accepted as D25, built; P50 and P51a deferred, P52 cut, P53 to P55 accepted)
 
 From [[Adopter Study 2026-12]]; the case for each is in [[Roadmap]], and how each was built is [[#Where the proposals stand (agent summary, 2026-10-23)|below]].
 
@@ -160,6 +161,8 @@ From [[Adopter Study 2026-12]]; the case for each is in [[Roadmap]], and how eac
 | P51 | 2026-12-22 | Anchors beyond this repo's code: other repositories, CI configuration, numbers from a script and its data. *(P51a, CI configuration, is deferred: D54)* | [[Roadmap]] §5 |
 | P52 | 2026-12-22 | An audit command for claims that were never true and notes that disagree. *(Cut: D61)* | [[Roadmap]] §5 |
 | P53 | 2026-12-25 | `verify` warns about merged pull requests that a note still calls open, from git alone and without failing. *(Accepted: D61)* | [[Roadmap]] §5 |
+| P54 | 2026-12-26 | Check what you wrote: `AGENTS.md` asks for a look at the staged diff of the notes, each new statement against the code, before a commit that changes both. *(Accepted: D67)* | [[2026-12-26 0.8.0, Stage 1]] |
+| P55 | 2026-12-26 | Check what you left: a commit that edits a note and changes code stops once, for the lines that the edit left and that name that code. Off unless a project asks for it. *(Accepted: D67)* | [[2026-12-26 0.8.0, Stage 1]] |
 
 ## Where the proposals stand (agent summary, 2026-10-23)
 
