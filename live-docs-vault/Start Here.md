@@ -35,7 +35,7 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
   - **A syntax error** in a file no longer costs a note what it was bound to there. See [[2026-12-25 A file that does not parse]].
   - **The guide says how to audit a note,** and `brief` gives the number of acks without advice (D63). 36 notes that were gated and up to date had about five real faults each ([[Note Audits 2026-12]]): an ack answers for one change, not for the note. See [[2026-12-25 0.7.0, Stage 3]].
   - **Not in it:** the audit packet (P52, cut), the age of single claims (P50) and single keys of YAML (P51a), both deferred (D54, D61).
-- **0.8.0 is ready for its last review** (2026-12-26, D67). It is about the moment when a note is written. Stage 1 passed the architect's review and is on `main` (D69). Stage 2, the release, is in a pull request and waits for the architect's Gate 2: it isn't merged, tagged or published. See [[2026-12-26 0.8.0, Stage 1]] and [[2026-12-26 0.8.0, Stage 2]].
+- **0.8.0 is released** (2026-12-26, D70): on PyPI, from the tag `v0.8.0` on `ed79010`. It is about the moment when a note is written, and was built in two stages, each reviewed by the user's architect (D67 to D69). The user's machine and the adopters don't have it yet, by the user's word. See [[2026-12-26 0.8.0, Stage 1]] and [[2026-12-26 0.8.0, Stage 2]]. What it brings:
   - **Check what you wrote** (P54): `AGENTS.md` asks agents to check each new statement in the notes against the code before they commit.
   - **Check what you left** (P55): with `"untouched": "ask"`, a commit that edits a note and changes code stops once, for the lines that the edit left and that name that code. Off by default.
   - **Why these two:** [[Commit Checks 2026-12]], the architect's trail runs 7 to 9.
@@ -92,7 +92,7 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 - **The upgrade pushed, and the first stage of 0.7.0 built, reviewed and merged (2026-12-25, D55 to D58).** See [[2026-12-25 0.7.0, Stage 1]].
 - **Files that don't parse, the plan for 0.7.0 cut to three stages, and 0.7.0 released (2026-12-25, D59 to D64).** See [[2026-12-25 A file that does not parse]], [[2026-12-25 0.7.0, Stage 2]] and [[2026-12-25 0.7.0, Stage 3]].
 - **The user's machine moved to 0.7.0, and nine adopters have the brief at the start of a session (2026-12-25, D65 and D66).** See [[2026-12-25 Adopters on 0.7.0]].
-- **0.8.0 built in two stages: the first is reviewed and merged, the second prepares the release (2026-12-26, D67 to D69).** See [[2026-12-26 0.8.0, Stage 1]] and [[2026-12-26 0.8.0, Stage 2]].
+- **0.8.0 built in two stages, and released (2026-12-26, D67 to D70).** See [[2026-12-26 0.8.0, Stage 1]] and [[2026-12-26 0.8.0, Stage 2]].
 
 ## Reading order for a fresh agent
 
