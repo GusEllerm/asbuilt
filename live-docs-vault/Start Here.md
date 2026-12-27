@@ -35,7 +35,7 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
   - **A syntax error** in a file no longer costs a note what it was bound to there. See [[2026-12-25 A file that does not parse]].
   - **The guide says how to audit a note,** and `brief` gives the number of acks without advice (D63). 36 notes that were gated and up to date had about five real faults each ([[Note Audits 2026-12]]): an ack answers for one change, not for the note. See [[2026-12-25 0.7.0, Stage 3]].
   - **Not in it:** the audit packet (P52, cut), the age of single claims (P50) and single keys of YAML (P51a), both deferred (D54, D61).
-- **0.8.0 is being built, in two stages** (2026-12-26, D67). It is about the moment when a note is written. Stage 1 waits in a pull request for the architect's Gate 1, and the version stays 0.7.0. See [[2026-12-26 0.8.0, Stage 1]].
+- **0.8.0 is being built, in two stages** (2026-12-26, D67). It is about the moment when a note is written. Stage 1 is in a pull request and has its first review; the architect looks at the fixes before the merge (D68). The version stays 0.7.0. See [[2026-12-26 0.8.0, Stage 1]].
   - **Check what you wrote** (P54): `AGENTS.md` asks agents to check each new statement in the notes against the code before they commit.
   - **Check what you left** (P55): with `"untouched": "ask"`, a commit that edits a note and changes code stops once, for the lines that the edit left and that name that code. Off by default.
   - **Stage 2** is the guide, the README, the results of the architect's trail runs 7 to 9, and the release.
@@ -92,7 +92,7 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 - **The upgrade pushed, and the first stage of 0.7.0 built, reviewed and merged (2026-12-25, D55 to D58).** See [[2026-12-25 0.7.0, Stage 1]].
 - **Files that don't parse, the plan for 0.7.0 cut to three stages, and 0.7.0 released (2026-12-25, D59 to D64).** See [[2026-12-25 A file that does not parse]], [[2026-12-25 0.7.0, Stage 2]] and [[2026-12-25 0.7.0, Stage 3]].
 - **The user's machine moved to 0.7.0, and nine adopters have the brief at the start of a session (2026-12-25, D65 and D66).** See [[2026-12-25 Adopters on 0.7.0]].
-- **0.8.0 begun: the first of its two stages is built (2026-12-26, D67).** See [[2026-12-26 0.8.0, Stage 1]].
+- **0.8.0 begun: the first of its two stages is built and has its first review (2026-12-26, D67 and D68).** See [[2026-12-26 0.8.0, Stage 1]].
 
 ## Reading order for a fresh agent
 
