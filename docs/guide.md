@@ -178,6 +178,48 @@ the result.
 
 Commands that write the records take turns, so agents can ack in parallel. One that has waited for a minute gives up and says so.
 
+### Check what you wrote
+
+The gate sees that a note was edited, not that the edit is right. In three gated projects, the edits in 28 commits wrote at least
+93 wrong statements into the notes. So the section that `asbuilt init` writes to `AGENTS.md` has this rule, with your vault's path:
+
+```markdown
+When your change edits code and notes, check what you wrote before you commit: read `git diff --staged -- 'docs/vault'`
+and check each new statement against the code as it is now. Correct what is wrong, then commit.
+```
+
+It is a rule and not part of the gate: no commit stops for it. A plain diff of the notes is all the agent needs. Claude Opus kept to
+the rule at the end of long sessions too, and corrected far more of the new errors than without it ([Measured](#measured)).
+
+**For a note that matters, or with a smaller model, give the check to a fresh agent:** one that didn't make the change and has
+nothing else to do. In one round of trials, Claude Sonnet corrected 56% of the known errors as the agent that commits, and 78% as a
+fresh one. With Opus it was 87% and 96%. A fresh agent used about 1.7 times the tokens.
+
+### Check what you left
+
+An edit counts as the answer for the whole note, also for the lines that it didn't touch. If you want to be asked about those, set
+[`"untouched": "ask"`](#settings). A commit that edits a note and changes code then stops once, if the edit left lines that name
+that code:
+
+```text
+asbuilt: commit stopped, once. Lines 5 and 8 of Modules/Sessions.md name code that this commit changes, and your edit left them as they were.
+
+Check each of them against the code as it is now. Correct what is wrong and `git add` the note, and leave what is right as it is. Then commit again, also if nothing was wrong.
+```
+
+- **To answer, commit again.** There is nothing to ack. It stops again only if there are other lines to look at, if a file with that
+  code has changed once more, or if another commit came in between.
+- **It doesn't ask about** a paragraph, list item or table row that the edit changed, a change that can't matter, a note that is new
+  or was never bound, a [dated record](#dated-records), or a commit that changes nothing but notes. Nor can it point at a line that is
+  wrong now but doesn't name the code that changed.
+- **What it has shown** is kept in `.git/asbuilt-untouched.json`, or in a linked worktree in that worktree's own folder under
+  `.git/worktrees/`. It is never committed, and the commit that goes through deletes it.
+- **With [`"gate": "branch"`](#asking-once-per-branch),** a commit on a branch doesn't stop. It prints the same line numbers, and
+  nothing asks about them later, so read them then.
+
+It is off by default, because it stops commits that were about to go through: in five projects, 22 of 64 past commits that edited a
+note and changed code, for 1 to 11 lines each.
+
 ### Asking once per branch
 
 Agents that commit often get asked about the same note again and again: in nine projects, 65% of acks repeated a note that
@@ -275,7 +317,7 @@ With the [pre-commit](https://pre-commit.com) framework, the gate is as follows.
 
 ```yaml
 - repo: https://github.com/GusEllerm/asbuilt
-  rev: v0.7.0
+  rev: v0.8.0
   hooks: [{ id: asbuilt-gate }]
 ```
 
@@ -326,7 +368,15 @@ Then:
 
 ## Settings
 
-`.asbuilt/config.json`, at the root of the repo:
+`.asbuilt/config.json`, at the root of the repo. Only `vault` has to be there:
+
+```json
+{
+  "vault": "docs/vault",
+  "snapshot_globs": ["Sessions/*"],
+  "untouched": "ask"
+}
+```
 
 | Key | Default | |
 |---|---|---|
@@ -334,6 +384,7 @@ Then:
 | `snapshot_globs` | `[]` | notes that are [dated records](#dated-records), as patterns from the vault |
 | `gate` | `"commit"` | `"branch"`: [ask once per branch](#asking-once-per-branch) |
 | `code_roots` | found | where the code is: `["lib", "services/api"]` |
+| `untouched` | `"pass"` | `"ask"`: a commit that edits a note and changes code [stops once](#check-what-you-left), for the lines that name that code and that the edit left as they were |
 | `action_versions` | `"ask"` | `"pass"`: [other versions of the same actions](#when-a-bot-updates-actions) in a GitHub workflow don't ask |
 | `ignore_paths` | `[]` | paths that never bind, and whose commits pass untouched: `["content/**"]` for a site edited from Obsidian |
 | `path_anchors` | `600` | the line limit for [paths to code](#paths-to-code); `"file"`: always the whole file, also for a Python file and a bare module name (`` `server` ``); `"default-export"`: never |
@@ -434,6 +485,11 @@ git add -A && git commit
 If asbuilt was installed with a version, as in `uv tool install asbuilt==0.6.1`, `uv tool upgrade` keeps to that version and says
 "Nothing to upgrade". `uv tool install asbuilt@latest` gets the newest one, and upgrades work from then on.
 
+**Without `asbuilt init`, the agents in a project don't get new instructions.** In 0.8 that is the rule to [check what they
+wrote](#check-what-you-wrote) before they commit. `init` replaces what stands between [its two lines](#every-clone) in `AGENTS.md`, with
+any words of your own in there. A section without those lines that somebody has edited stays as it is, and `init` says nothing about
+the rule: copy it in yourself.
+
 `rebind` leaves alone a note whose code changed since somebody last checked it, and lists it. A name that is bound to one file
 stays there as long as that code is there. A plain word, such as `status`, that is bound to nothing stays so if only code
 written after the note has that name: `asbuilt coverage` lists those, with what to write if the note does mean that code. What
@@ -498,7 +554,7 @@ run the last line again.
 | Where | Instead of | Write |
 |---|---|---|
 | `.asbuilt/config.json` | `"file_anchors": true` | `"path_anchors": "file"` (if it is `false`, delete it) |
-| `.pre-commit-config.yaml` | `livedocs-gate` | `asbuilt-gate`, with `rev: v0.7.0` |
+| `.pre-commit-config.yaml` | `livedocs-gate` | `asbuilt-gate`, with `rev: v0.8.0` |
 | the environment | `LIVEDOCS_VAULT` | `ASBUILT_VAULT` |
 | CI, hooks and scripts of your own | `livedocs` | `asbuilt`; the old command is gone |
 
@@ -570,6 +626,13 @@ All of this comes from one person's projects, graded by agents. The full account
   to get around the gate. Each answer was about one change, so it doesn't mean that an acked note is right. Audits of 36 notes in
   three gated projects, all up to date with the code they name, found about five real faults in each: [Auditing a
   note](#auditing-a-note).
+- **Does an edit make a note right?** Often not. In three gated projects, the edits in 28 commits wrote at least 93 wrong statements
+  into the notes, and left 38 old ones that were wrong by then, 32 of them in paragraphs that the edit didn't touch. Claude Opus
+  then got the same commits to bring through, at the end of a long session. Of the 27 new errors that were known, it corrected 48%
+  without a rule, 83% with a rule in `AGENTS.md` to check the new text and the lines left, and 80% with [the rule for the new
+  text](#check-what-you-wrote) and [a stop for the lines left](#check-what-you-left). Of the 14 old statements in untouched paragraphs
+  that name changed code, it corrected none, 46% and 75%. The full account is
+  [Commit Checks 2026-12](https://github.com/GusEllerm/asbuilt/blob/main/live-docs-vault/Results/Commit%20Checks%202026-12.md).
 - **What does it cost?** Nine projects had answered 1,704 times by hand with "still right" by December 2026, and edited
   a note 3,674 times. Going back over those, the rules that came with 0.4 (keys, ambiguous names) remove 12% of the
   first and 3% of the second.

@@ -3,17 +3,21 @@
 What changed for people who use asbuilt. How to upgrade is in
 [the guide](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#upgrading).
 
-## Unreleased
+## 0.8.0
 
 **What an edit wrote, and what it left**
 
 - **Check what you wrote.** The section that `init` writes to `AGENTS.md` now asks agents to read the staged diff of the notes before a commit
-  that changes code and notes, and to check each new statement against the code. Run `asbuilt init` to get it.
+  that changes code and notes, and to check each new statement against the code. An existing project gets it when you run `asbuilt init`
+  there after the upgrade. If somebody has edited that section and it hasn't got `init`'s two lines around it, `init`
+  leaves it: copy the rule from [the guide](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#check-what-you-wrote).
 - **Check what you left,** if you want it. An edit vouches for the whole note, and whoever made it may not have read the rest. With
   `"untouched": "ask"` in `.asbuilt/config.json`, a commit that edits a note and changes code stops once and gives the lines that name that code
-  and that the edit left as they were. Committing again is the answer, also if nothing was wrong. It asks again only if there is more to look
-  at. New notes and dated records aren't asked about, and on a branch with `"gate": "branch"` the lines are listed without a stop. The
-  default is `"pass"`: nothing changes.
+  and that the edit left as they were. Committing again is the answer, also if nothing was wrong. It stops again only if there is more to look
+  at, or if another commit came in between. New notes, dated records and changes that can't matter aren't asked about, and on a branch with
+  `"gate": "branch"` the lines are listed without a stop. The default is `"pass"`: such a commit goes through as before.
+- When you edit a note that still waited because of earlier commits, the commit names the changes that your edit now answers for. If that check
+  can't run, the commit is blocked, as with every other check that can't run. It used to go through without naming them.
 
 ## 0.7.0
 

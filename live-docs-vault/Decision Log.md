@@ -163,8 +163,8 @@ From [[Adopter Study 2026-12]]; the case for each is in [[Roadmap]], and how eac
 | P51 | 2026-12-22 | Anchors beyond this repo's code: other repositories, CI configuration, numbers from a script and its data. *(P51a, CI configuration, is deferred: D54)* | [[Roadmap]] §5 |
 | P52 | 2026-12-22 | An audit command for claims that were never true and notes that disagree. *(Cut: D61)* | [[Roadmap]] §5 |
 | P53 | 2026-12-25 | `verify` warns about merged pull requests that a note still calls open, from git alone and without failing. *(Accepted: D61)* | [[Roadmap]] §5 |
-| P54 | 2026-12-26 | Check what you wrote: `AGENTS.md` asks for a look at the staged diff of the notes, each new statement against the code, before a commit that changes both. *(Accepted: D67)* | [[2026-12-26 0.8.0, Stage 1]] |
-| P55 | 2026-12-26 | Check what you left: a commit that edits a note and changes code stops once, for the lines that the edit left and that name that code. Off unless a project asks for it. *(Accepted: D67)* | [[2026-12-26 0.8.0, Stage 1]] |
+| P54 | 2026-12-26 | Check what you wrote: `AGENTS.md` asks for a look at the staged diff of the notes, each new statement against the code, before a commit that changes both. *(Accepted: D67)* | [[2026-12-26 0.8.0, Stage 1]], [[Commit Checks 2026-12]] |
+| P55 | 2026-12-26 | Check what you left: a commit that edits a note and changes code stops once, for the lines that the edit left and that name that code. Off unless a project asks for it. *(Accepted: D67)* | [[2026-12-26 0.8.0, Stage 1]], [[Commit Checks 2026-12]] |
 
 ## Where the proposals stand (agent summary, 2026-10-23)
 
