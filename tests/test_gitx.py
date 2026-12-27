@@ -96,3 +96,14 @@ def test_the_history_of_a_binding_is_found_whatever_its_names(repo):
     sig = drift_io.lock(repo)[f"{V}/{note}", f"{code}#odd"]
     assert gitx.diff_base(repo, f"{V}/{note}", f"{code}#odd", sig) == first
     assert list(gitx.diff_bases(repo, f"{V}/{note}", f"{code}#odd", sig)) == [first]
+
+
+def test_each_worktree_has_a_folder_of_its_own(tmp_path, monkeypatch):
+    main, linked = (tmp_path / "main").resolve(), (tmp_path / "linked").resolve()
+    main.mkdir()
+    _git(main, "init", "-q", "-b", "main")
+    _git(main, "commit", "-q", "--allow-empty", "-m", "x")
+    _git(main, "worktree", "add", "-q", str(linked))
+    assert gitx.git_dir(main).resolve() == main / ".git" and gitx.git_dir(linked).resolve() == main / ".git/worktrees/linked"
+    monkeypatch.chdir(tmp_path)
+    assert gitx.git_dir("main").is_dir()  # git says it from there, and not from here

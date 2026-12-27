@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import bisect
 import datetime as dt
+import difflib
 import functools
 import math
 import posixpath
@@ -113,6 +114,58 @@ def _in_code(lines: Iterable[str]) -> Iterator[bool]:
         elif m and (m[2][0] == "~" or "`" not in m[3]):  # else it is code in a line of text
             fence, in_item, code = m[2], bool(m[1].strip()), True
         yield code
+
+
+# --- blocks, and which of them an edit touched
+
+_BLOCK = re.compile(r"\s*(?:[-*+]|\d+[.)])\s|\s*\||#{1,6}\s")  # an item, a row or a heading: it begins with a line of its own
+_QUOTE = re.compile(r"^ {0,3}(?:> ?)+(?:\[!\w+\])?")  # with the word that makes it a callout
+
+
+def _spans(lines: list[str]) -> Iterator[tuple[int, int, bool]]:
+    """Each paragraph, item, row, heading and code block: where it begins, where it ends (as in a slice), and whether it is code."""
+    start: int | None = None
+    was_code = False
+    for i, (l, code) in enumerate(zip(lines, _in_code(lines))):
+        blank = not code and not l.strip()
+        if start is not None and (blank or code != was_code or not code and (_BLOCK.match(l) or _HEADING.match(lines[i - 1]))):
+            yield start, i, was_code
+            start = None
+        if start is None and not blank:
+            start = i
+        was_code = code
+    if start is not None:
+        yield start, len(lines), was_code
+
+
+def _body(lines: list[str]) -> tuple[int, list[str]]:
+    """How many lines the frontmatter has, and those below it without the marks of a quote."""
+    end = frontmatter_end(lines)
+    return end, [_QUOTE.sub("", l) for l in lines[end:]]
+
+
+def block_spans(text: str) -> list[tuple[int, int]]:
+    """The blocks of a note by their first and last line, counted from 1. A code block is one too, its fences included: a name in there is a
+    mention like any other. Lines are counted as `mentions` and `checker` count them."""
+    end, body = _body(text.splitlines())
+    return [(end + a + 1, end + b) for a, b, _code in _spans(body)]
+
+
+def touched_blocks(old_text: str, new_text: str) -> set[tuple[int, int]]:
+    """The blocks of `new_text` that an edit of `old_text` made, changed or put elsewhere. One that lost lines at its beginning or its end has
+    changed too. One whose neighbour came or went hasn't, nor one that lost spaces at the end of a line."""
+    old, new = ([l.rstrip() for l in t.splitlines()] for t in (old_text, new_text))
+    was = {n: a for a, b in block_spans(old_text) for n in range(a, b + 1)}  # line → the block that it was in
+    blocks = block_spans(new_text)
+    out: set[tuple[int, int]] = set()
+    # An empty line is like any other: looking for the place of each takes long in a note that is mostly new, and says nothing.
+    for op, i, i_end, j, j_end in difflib.SequenceMatcher(lambda l: not l, old, new, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        # Lines j+1 to j_end are new. If there are none, something went from between j and j+1, and a block with both in it has changed.
+        tail, head = (i < i_end and n in was and was[n] == was.get(n + 1) for n in (i, i_end))
+        out |= {(a, b) for a, b in blocks if a <= j_end and b > j or tail and b == j or head and a == j_end + 1}
+    return out
 
 
 # --- sections, and the entries in them
@@ -547,9 +600,7 @@ class OpenPR(NamedTuple):
     snippet: str
 
 
-_BLOCK = re.compile(r"\s*(?:[-*+]|\d+[.)])\s|\s*\||#{1,6}\s")  # an item, a row or a heading: it begins with a line of its own
 _TASK = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s")
-_QUOTE = re.compile(r"^ {0,3}(?:> ?)+(?:\[!\w+\])?")  # with the word that makes it a callout
 _NOT_SAID = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|~~.*?~~|\[\[[^\[\]]*\]\]", re.S)  # code, what is struck out, the names of notes
 _EMPHASIS = re.compile(r"\*|(?<!\w)_+|_+(?!\w)")
 _REF = re.compile(  # an address, `PR #51` or `PR owner/repo#51`; a number alone is no request, but what stands with it isn't about another
@@ -602,21 +653,10 @@ def open_prs(text: str) -> list[OpenPR]:
 
 def _blocks(text: str) -> Iterator[tuple[int, str]]:
     """Each paragraph, item, row and heading with its first line, without code blocks and the marks of a quote."""
-    lines = text.split("\n")
-    end = frontmatter_end(lines)
-    lines[end:] = [_QUOTE.sub("", l) for l in lines[end:]]
-    block: list[str] = []
-    first = 0
-    for i, (l, code) in enumerate(zip(lines[end:], _in_code(lines[end:])), end + 1):
-        ends = code or not l.strip()
-        if block and (ends or _BLOCK.match(l) or _HEADING.match(block[-1])):
-            yield first, "\n".join(block)
-            block = []
-        if not ends:
-            first = first if block else i
-            block.append(l)
-    if block:
-        yield first, "\n".join(block)
+    end, body = _body(text.split("\n"))
+    for a, b, code in _spans(body):
+        if not code:
+            yield end + a + 1, "\n".join(body[a:b])
 
 
 def _called_open(first: int, block: str, homes: dict[int, set[str]]) -> Iterator[OpenPR]:

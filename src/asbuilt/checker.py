@@ -333,6 +333,39 @@ def _file_finding(target: str, path: str, was_src: str | None, now_src: str | No
 
 
 MOVED_FROM_NAMED = "moved-from-named-file"  # not mechanical: the note names the file the code left
+_OF_ALL = frozenset({"anchor-missing", MOVED_FROM_NAMED, "file", ARRIVED})  # findings about all that the note has there, whatever name they carry
+
+
+def finding_lines(text: str, stamp: st.Stamp, f: Finding) -> list[int]:
+    """All lines of a note's body that a finding is about. `note_lines` has those of every name that the note has for that piece of code: the
+    line about `Store.load` too when it is `Store.save` that changed. And where an edit put a line with the same name in the place of an older
+    one, it has only the new line."""
+    raws, lines = [raw for raw, _line in stamp.mentions.get(f.target, [])], {*f.note_lines}
+    if f.qualname and f.kind not in _OF_ALL:
+        binding = stamp.bindings.get(f.target)
+        quals = {f.qualname, *(q for q in (binding.qualnames if binding else ()) if q)}
+        if its := [raw for raw in raws if f.qualname in _about(raw, quals, f.target)]:
+            raws, lines = its, set()
+    in_note = text.splitlines()
+    lines |= {n for n, l in enumerate(in_note, 1) if any(f"`{raw}`" in l for raw in raws)}
+    head = mn.frontmatter_end(in_note)
+    return sorted(n for n in lines if n > head)
+
+
+def _about(raw: str, quals: set[str], target: str) -> set[str]:
+    """Which of the names that a note has for this target a mention stands for: those that end as it does (`Store.load`, `load()`), else those
+    with the same last part (`store.load()`). One that is like none of them is the target's other name, or it is a path, which stands for what
+    its file exports by default. A target that is a whole file doesn't say what that is called: mostly as the file is."""
+    said = [names_in(m) for m in mn.mentions(f"`{raw}`")]
+
+    def alike(a: list[str], b: list[str]) -> bool:
+        return all(x == y for x, y in zip(reversed(a), reversed(b)))
+
+    if its := {q for q in quals if any(alike(q.split("."), names) for names in said)} or \
+            {q for q in quals if any(q.rsplit(".", 1)[-1] == names[-1] for names in said)}:
+        return its
+    path, _, top = target.partition("#")
+    return {top} if top or not (module := langs.linking(path)) else {"default", module.default_alias(path) or ""}
 
 
 def _names_path(text: str, path: str) -> bool:

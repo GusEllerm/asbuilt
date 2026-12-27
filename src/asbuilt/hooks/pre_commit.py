@@ -9,10 +9,17 @@ run does.
 
 With `"gate": "branch"` in the config, a commit on another branch than the default one lists the notes that
 wait instead of blocking (P46): the branch is asked once, by `asbuilt ack` or by `asbuilt verify` in CI.
+
+An edit vouches for the whole note, and whoever made it may not have read the rest. With `"untouched": "ask"` a commit that edits
+a note and changes code stops once (P55), for the lines that the edit left as they were and that name that code. What it was stopped for is
+in git's own folder for the checkout, so the same commit passes the second time.
 """
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
+import json
 import os
 import sys
 from collections.abc import Callable
@@ -24,6 +31,7 @@ from . import repo_root, vault_rel_for
 
 if TYPE_CHECKING:
     from ..audit import Index
+    from ..checker import Report
     from ..config import Config
     from ..moves import CodeView
     from ..stamp import StampResult
@@ -189,24 +197,101 @@ def _asks_later(repo: Path, cfg: Config) -> bool:
     return bool(branch) and branch not in gitx.default_branches(repo)
 
 
-def _waited(session: SnapshotSession, changed: list[str], code: CodeView, index: Index) -> list[tuple[str, list[str]]]:
-    """Edited notes that waited on changes made before this commit, with those changes: by earlier commits of a
-    branch, on the branch being merged, or by a merge since, which no gate saw. The edit, or the merge of
-    two, vouches for the whole note, so it must not settle them without a word."""
+class CheckFailed(RuntimeError):
+    """The check could not run, so nothing says how the notes stand."""
+
+
+Untouched = dict[str, list[int]]  # note → its lines that name code this commit changes, and that the edit left as they were
+Shown = set[tuple[str, ...]]  # what those are about: the note, the target, the name in it, and a hash of its file as it is staged
+
+
+def _edits(session: SnapshotSession, changed: list[str], code: CodeView, index: Index) -> tuple[list[tuple[str, list[str]]], Untouched, Shown]:
+    """What the notes that this commit edits leave open, asked before anything is stamped: afterwards each of them is as the code is.
+
+    First those that waited on changes made before this commit, with those changes: by earlier commits of a branch, on the branch being
+    merged, or by a merge since, which no gate saw. The edit, or the merge of two, vouches for the whole note, so it must not settle
+    them without a word. Then, if the project asks for it, the lines of each that the edit left although they name code that changes."""
     from .. import audit as au, checker as ck, gitx
-    repo = session.ws.git_root
-    merging = gitx.merging(repo)
-    prefix = session.ws.doc("")
-    edited = [p[len(prefix):] for p in changed if p.startswith(prefix) and p.endswith(".md") and (session.ws.files_root / p).exists()]
-    if not merging:
-        edited = [n for n in edited if ck.was_waiting(session.records, n, code)]
-    out = [(r.note, ck.waited(repo, r, changed, ["HEAD", *merging])) for r in au.reports(session.records, edited, compare_edited=True, code=code, index=index)
-           if ck.classify_report(r) is ck.ReportDisposition.ACTIONABLE and ck.EDITED in r.reasons]  # a rename settles nothing
-    return [(note, targets) for note, targets in out if targets]
+    ws, records = session.ws, session.records
+    merging = gitx.merging(ws.git_root)
+    prefix = ws.doc("")
+    edited = [p[len(prefix):] for p in changed if p.startswith(prefix) and p.endswith(".md") and (ws.files_root / p).exists()]
+    waiting = edited if merging else [n for n in edited if ck.was_waiting(records, n, code)]
+    asked = [n for n in edited if _is_asked(session, n)] if ws.config.untouched == "ask" and {*changed} - {ws.doc(n) for n in edited} else []
+    reports = au.reports(records, [*waiting, *(n for n in asked if n not in waiting)], compare_edited=True, code=code, index=index)
+    if asked and (failed := au.check_failed(reports)):
+        raise CheckFailed(failed)
+    those = [r for r in reports if ck.classify_report(r) is ck.ReportDisposition.ACTIONABLE and ck.EDITED in r.reasons]  # a rename settles nothing
+    settled = [(r.note, targets) for r in those if r.note in waiting and (targets := ck.waited(ws.git_root, r, changed, ["HEAD", *merging]))]
+    return settled, *_untouched(session, [r for r in those if r.note in asked], {*changed})
+
+
+def _is_asked(session: SnapshotSession, note: str) -> bool:
+    """Whether the lines of a note that an edit leaves have to be true: it is no dated record, and somebody stamped it before."""
+    from .. import stamps as st
+    ws = session.ws
+    return not (config.in_hidden(note) or ws.ignored(ws.doc(note))) and bool(session.records.stamps.for_note(note)) \
+        and not ws.is_snapshot(note, st.read_note(ws.vault, note))
+
+
+def _untouched(session: SnapshotSession, reports: list[Report], changed: set[str]) -> tuple[Untouched, Shown]:
+    """Of notes that this commit edits: the lines that name code which it changes, in blocks (a paragraph, an item, a row) that the edit
+    left as they were."""
+    from .. import checker as ck, gitx, vault as vt
+    ws = session.ws
+    lines: Untouched = {}
+    about: Shown = set()
+    for r in reports:
+        was = gitx.blob_bytes(ws.git_root, "HEAD", ws.doc(r.note))
+        if was is None or r.stamp is None:  # a note that is new here has nothing that was left
+            continue
+        text = (ws.vault / r.note).read_text(encoding="utf-8", errors="replace")
+        blocks, touched = vt.block_spans(text), vt.touched_blocks(was.decode("utf-8", "replace"), text)
+        for f in r.findings:
+            if f.kind in ck.MECHANICAL_KINDS or f.path not in changed:
+                continue
+            if left := [n for n in ck.finding_lines(text, r.stamp, f) if next((b for b in blocks if b[0] <= n <= b[1]), None) not in touched]:
+                lines[r.note] = sorted({*lines.get(r.note, ()), *left})
+                now = ws.files_root / f.path
+                about.add((r.note, f.target, f.qualname, hashlib.sha256(now.read_bytes()).hexdigest() if now.is_file() else ""))
+    return lines, about
+
+
+def _marker(repo: Path) -> Path:
+    """Where it is kept what a commit was stopped for. No part of the repository, because it says nothing about the notes: only that
+    somebody was told, here and on top of this commit."""
+    from .. import gitx
+    return gitx.git_dir(repo) / "asbuilt-untouched.json"
+
+
+def _shown(marker: Path, head: str) -> Shown:
+    """What a commit on top of `head` was already stopped for. If nothing can be read there, nobody was told."""
+    try:
+        said = json.loads(marker.read_bytes())
+        return {tuple(x) for x in said["shown"]} if said["head"] == head else set()
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return set()
+
+
+def _name_them(lines: Untouched) -> tuple[str, str]:
+    """`Lines 7, 13 and 51 of A.md name code that this commit changes, and …`, and what to do about them."""
+    def listed(xs: list[str]) -> str:
+        return " and ".join(filter(None, (", ".join(xs[:-1]), xs[-1])))
+
+    one, notes = sum(map(len, lines.values())) == 1, len(lines)
+    where = listed([f"line{'s' if len(ns) > 1 else ''} {listed([*map(str, ns)])} of {note}" for note, ns in sorted(lines.items())])
+    return (f"{where} name{'s' if one else ''} code that this commit changes, and your edit{'s' if notes > 1 else ''} left "
+            f"{'it as it was' if one else 'them as they were'}.",
+            f"Check {'it' if one else 'each of them'} against the code as it is now.")
+
+
+def _could_not_run(why: str) -> int:
+    print(f"asbuilt: commit blocked: the check could not run ({why}). Commit with --no-verify to skip it; CI's asbuilt verify still checks.")
+    return 1
 
 
 def _check(session: SnapshotSession, changed: list[str], waiting: dict[str, list[str]], later: bool) -> int:
-    from .. import ack, arrivals, audit as au, brief, checker as ck, render, stamp as stp
+    from .. import ack, arrivals, audit as au, brief, checker as ck, gitx, render, stamp as stp, writer
     from ..checker import ReportDisposition as Is
     from ..moves import CodeView
     repo, snap, vault_rel = session.ws.git_root, session.ws.files_root, session.ws.vault_rel
@@ -215,7 +300,10 @@ def _check(session: SnapshotSession, changed: list[str], waiting: dict[str, list
         if raws := waiting.pop(other, None):
             waiting[note] = sorted({*waiting.get(note, ()), *raws})
     index, code = au.indexed(session.records), CodeView(session.ws)  # of the staged tree, for every report and stamp here
-    settled = _waited(session, changed, code, index)
+    try:
+        settled, untouched, about = _edits(session, changed, code, index)
+    except CheckFailed as e:
+        return _could_not_run(str(e))
     # Notes being committed are vouched for at this commit: stamp any staged note whose text differs from
     # its last stamp (new notes included), in the snapshot, so it binds exactly the staged content.
     stamped, wrote, known = _stamp_staged_notes(session, changed, index, code)
@@ -224,9 +312,7 @@ def _check(session: SnapshotSession, changed: list[str], waiting: dict[str, list
     late = {n: raws for n, raws in waiting.items() if n not in mine and (snap / vault_rel / n).exists()}
     reports = au.reports(session.records, sorted({*touched, *late}), compare_edited=True, code=code, index=index)
     if failed := au.check_failed(reports):
-        print(f"asbuilt: commit blocked: the check could not run ({failed}). "
-              "Commit with --no-verify to skip it; CI's asbuilt verify still checks.")
-        return 1
+        return _could_not_run(failed)
     blocking: list[ck.Report] = []
     acked: list[ck.Report] = []
     arrived: dict[str, list[str]] = {}
@@ -263,8 +349,27 @@ def _check(session: SnapshotSession, changed: list[str], waiting: dict[str, list
               f"  {ack.command([r.note for r in blocking])}\n"
               "(a different reason for some: name those, then their own -m). Then commit again.")
         return 1
+    if untouched:
+        where, check = _name_them(untouched)
+        marker, head = _marker(repo), gitx.head(repo)
+        if later:
+            told.append(f"{where} {check}")
+        elif not about <= _shown(marker, head):
+            try:  # first of all: a stop that isn't written down would come back every time
+                writer.replace_file(marker, json.dumps({"head": head, "shown": sorted(about)}).encode())
+            except OSError as e:
+                told.append(f"{where} {check} The commit isn't stopped for them, because {marker} can't be written ({e})")
+            else:
+                session.discard()
+                print(f"asbuilt: commit stopped, once. {where[0].upper()}{where[1:]}\n\n{check} Correct what is wrong and `git add` "
+                      f"{'each note that you change' if len(untouched) > 1 else 'the note'}, and leave what is right as it is. "
+                      "Then commit again, also if nothing was wrong.")
+                return 1
     if twice or wrote or acked:
         session.commit_records()
+    if session.ws.config.untouched == "ask":
+        with contextlib.suppress(OSError):  # it holds for this commit only, and says which that is
+            _marker(repo).unlink(missing_ok=True)
     if acked:
         print("\n".join("asbuilt: auto-acked, because " + line for line in ck.let_through(acked)))
     if stamped:
