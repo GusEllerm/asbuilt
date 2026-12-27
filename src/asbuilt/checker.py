@@ -7,6 +7,7 @@ Never writes anything.
 from __future__ import annotations
 
 import functools
+import itertools
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -333,7 +334,7 @@ def _file_finding(target: str, path: str, was_src: str | None, now_src: str | No
 
 
 MOVED_FROM_NAMED = "moved-from-named-file"  # not mechanical: the note names the file the code left
-_OF_ALL = frozenset({"anchor-missing", MOVED_FROM_NAMED, "file", ARRIVED})  # findings about all that the note has there, whatever name they carry
+_OF_ALL = frozenset({"anchor-missing", MOVED_FROM_NAMED, "file"})  # findings about all that the note has there, whatever name they carry
 
 
 def finding_lines(text: str, stamp: st.Stamp, f: Finding) -> list[int]:
@@ -341,29 +342,34 @@ def finding_lines(text: str, stamp: st.Stamp, f: Finding) -> list[int]:
     line about `Store.load` too when it is `Store.save` that changed. And where an edit put a line with the same name in the place of an older
     one, it has only the new line."""
     raws, lines = [raw for raw, _line in stamp.mentions.get(f.target, [])], {*f.note_lines}
-    if f.qualname and f.kind not in _OF_ALL:
+    if f.kind == ARRIVED:  # about what waited for it, and `note_lines` has only that
+        raws = []
+    elif f.qualname and f.kind not in _OF_ALL:
         binding = stamp.bindings.get(f.target)
         quals = {f.qualname, *(q for q in (binding.qualnames if binding else ()) if q)}
         if its := [raw for raw in raws if f.qualname in _about(raw, quals, f.target)]:
             raws, lines = its, set()
-    in_note = text.splitlines()
-    lines |= {n for n, l in enumerate(in_note, 1) if any(f"`{raw}`" in l for raw in raws)}
+    in_note, spans = text.splitlines(), [re.compile(rf"(?<!`)`{re.escape(raw)}`(?!`)") for raw in raws]
+    lines |= {n for n, l in enumerate(in_note, 1) if any(span.search(l) for span in spans)}
     head = mn.frontmatter_end(in_note)
     return sorted(n for n in lines if n > head)
 
 
 def _about(raw: str, quals: set[str], target: str) -> set[str]:
-    """Which of the names that a note has for this target a mention stands for: those that end as it does (`Store.load`, `load()`), else those
-    with the same last part (`store.load()`). One that is like none of them is the target's other name, or it is a path, which stands for what
-    its file exports by default. A target that is a whole file doesn't say what that is called: mostly as the file is."""
-    said = [names_in(m) for m in mn.mentions(f"`{raw}`")]
+    """Which of the names that a note has for this target a mention stands for: those that have the most parts in common with it, counted from
+    the end (`Store.load`, `load()`, `store.load()`). `path#name` is that name and no other. One that has nothing in common with any is the
+    target's other name, or it is a path, which stands for what its file exports by default. A target that is a whole file doesn't say what
+    that is called: mostly as the file is."""
+    said = [m for m in mn.mentions(f"`{raw}`") if m.symbol or m.kind != mn.PATH]  # `package.json` is about no key `json`
+    if exact := {q for m in said for q in quals if q == m.symbol}:
+        return exact
 
-    def alike(a: list[str], b: list[str]) -> bool:
-        return all(x == y for x, y in zip(reversed(a), reversed(b)))
+    def in_common(a: list[str], b: list[str]) -> int:
+        return len([*itertools.takewhile(lambda parts: parts[0] == parts[1], zip(reversed(a), reversed(b)))])
 
-    if its := {q for q in quals if any(alike(q.split("."), names) for names in said)} or \
-            {q for q in quals if any(q.rsplit(".", 1)[-1] == names[-1] for names in said)}:
-        return its
+    shared = {q: max((in_common(q.split("."), names_in(m)) for m in said), default=0) for q in quals}
+    if most := max(shared.values()):
+        return {q for q, n in shared.items() if n == most}
     path, _, top = target.partition("#")
     return {top} if top or not (module := langs.linking(path)) else {"default", module.default_alias(path) or ""}
 

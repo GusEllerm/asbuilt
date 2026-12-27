@@ -515,6 +515,10 @@ def test_spaces_at_the_end_of_a_line_and_the_frontmatter_touch_nothing(old, new)
     ("- a\n- b\n- c\n  goes on\n", "- a\n- B\n  goes on\n", ["- B   goes on"]),
     ("- a\n- b\nc\nd\n", "- a\n\nnew\n\nd\n", ["new", "d"]),
     ("# H\n\na\nb\n\na\nc\n", "# H\n\na\nc\n", []),  # one that began like the next
+    ("a\n\nb\n\n```\nx\n```\n\n```\ny\n```\n", "a\n\nb\n\n```\ny\n```\n", []),
+    ("x\n\na\nb\n\ny\n", "a\n\nb\n", []),  # one was split, and those around it went
+    ("a\n\nb\n\nc\n", "a\nb\n\nc\n", ["a b"]),  # only an empty line went, and two are one now
+    ("```\na\n\nb\n```\n", "```\na\nb\n```\n", ["``` a b ```"]), ("```\na\n```\n\n```\nb\n```\n", "```\na\n```\n```\nb\n```\n", ["``` a ``` ``` b ```"]),
 ])
 def test_what_went_touches_only_the_block_that_it_was_of(old, new, touched):
     assert _touched(old, new) == touched
@@ -524,3 +528,26 @@ def test_a_long_note_is_compared_line_by_line():
     """In 200 lines or more, difflib passes over those that are there often (`autojunk`), and here all of them would count as new."""
     rows = ["| `flush()` | yes |"] * 300
     assert _touched("\n".join(["| a | b |", *rows, "| c | d |"]), "\n".join(["| A | b |", *rows, "| c | D |"])) == ["| A | b |", "| c | D |"]
+    assert _touched("One.\n\n" + "so on\n" * 300, "so on\n" * 150 + "\n" + "so on\n" * 150) == []
+
+
+@pytest.mark.parametrize("was, now, touched", [
+    ("### Notes\n\n---\n\nNone.", "### Lifecycle\n\n---\n\nNone.", ["### Lifecycle"]),
+    ("---\n\nNone.", "***\n\nNone.", ["***"]),
+    ("### Notes\n\nNone.", "None.", []),
+])
+def test_what_stands_in_a_note_more_than_once_hides_nothing_between(was, now, touched):
+    """The same lines come again below the paragraphs, and a match with those would leave out all that is between."""
+    between = "\n\n".join(f"Paragraph {n} is about `f{n}()`." for n in range(50))
+    old = f"# N\n\n{was}\n\n{between}\n\n{was}\n"
+    assert _touched(old, f"# N\n\n{now}\n\n{between}\n\n{was}\n") == touched
+    assert _touched(old, f"# N\n\n{was}\n\n{between}\n\n{now}\n") == touched
+
+
+def test_a_long_note_that_is_mostly_new_takes_no_time():
+    """By the processor's time, so that a busy machine is no reason to fail. With its empty lines compared, it took 19 seconds."""
+    old = "\n\n".join(f"Paragraph {n} as it was." for n in range(800))
+    new = "\n\n".join(f"Paragraph {n} as it {'was' if n == 7 else 'is'}." for n in range(800))
+    start = time.process_time()
+    assert len(vt.touched_blocks(old, new)) == 799
+    assert time.process_time() - start < 3

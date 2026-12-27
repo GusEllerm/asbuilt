@@ -219,7 +219,7 @@ def _edits(session: SnapshotSession, changed: list[str], code: CodeView, index: 
     waiting = edited if merging else [n for n in edited if ck.was_waiting(records, n, code)]
     asked = [n for n in edited if _is_asked(session, n)] if ws.config.untouched == "ask" and {*changed} - {ws.doc(n) for n in edited} else []
     reports = au.reports(records, [*waiting, *(n for n in asked if n not in waiting)], compare_edited=True, code=code, index=index)
-    if asked and (failed := au.check_failed(reports)):
+    if failed := au.check_failed(reports):
         raise CheckFailed(failed)
     those = [r for r in reports if ck.classify_report(r) is ck.ReportDisposition.ACTIONABLE and ck.EDITED in r.reasons]  # a rename settles nothing
     settled = [(r.note, targets) for r in those if r.note in waiting and (targets := ck.waited(ws.git_root, r, changed, ["HEAD", *merging]))]
@@ -351,10 +351,9 @@ def _check(session: SnapshotSession, changed: list[str], waiting: dict[str, list
         return 1
     if untouched:
         where, check = _name_them(untouched)
-        marker, head = _marker(repo), gitx.head(repo)
         if later:
             told.append(f"{where} {check}")
-        elif not about <= _shown(marker, head):
+        elif not about <= _shown(marker := _marker(repo), head := gitx.head(repo)):
             try:  # first of all: a stop that isn't written down would come back every time
                 writer.replace_file(marker, json.dumps({"head": head, "shown": sorted(about)}).encode())
             except OSError as e:

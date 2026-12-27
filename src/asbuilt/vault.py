@@ -12,6 +12,7 @@ import bisect
 import datetime as dt
 import difflib
 import functools
+import itertools
 import math
 import posixpath
 import re
@@ -151,20 +152,44 @@ def block_spans(text: str) -> list[tuple[int, int]]:
     return [(end + a + 1, end + b) for a, b, _code in _spans(body)]
 
 
+Block = tuple[tuple[int, int], tuple[str, ...]]  # its first and last line, and its text without spaces at the end of a line
+
+
 def touched_blocks(old_text: str, new_text: str) -> set[tuple[int, int]]:
-    """The blocks of `new_text` that an edit of `old_text` made, changed or put elsewhere. One that lost lines at its beginning or its end has
-    changed too. One whose neighbour came or went hasn't, nor one that lost spaces at the end of a line."""
-    old, new = ([l.rstrip() for l in t.splitlines()] for t in (old_text, new_text))
-    was = {n: a for a, b in block_spans(old_text) for n in range(a, b + 1)}  # line → the block that it was in
-    blocks = block_spans(new_text)
+    """The blocks of `new_text` that an edit of `old_text` made, changed, joined or put elsewhere. One that lost lines at its beginning or its
+    end has changed too. One whose neighbour came or went hasn't, nor one that lost spaces at the end of a line.
+
+    Whole blocks are compared first, and lines only between those that stayed, so that a line which is there twice (`---`, `None.`) is not
+    taken for the other one. Empty lines between blocks are left out: they are everywhere, and to look for the place of each takes long."""
+    old, new = ([((a, b), tuple(l.rstrip() for l in lines[a - 1:b])) for a, b in block_spans(text)]
+                for text, lines in ((t, t.splitlines()) for t in (old_text, new_text)))
     out: set[tuple[int, int]] = set()
-    # An empty line is like any other: looking for the place of each takes long in a note that is mostly new, and says nothing.
-    for op, i, i_end, j, j_end in difflib.SequenceMatcher(lambda l: not l, old, new, autojunk=False).get_opcodes():
-        if op == "equal":
-            continue
-        # Lines j+1 to j_end are new. If there are none, something went from between j and j+1, and a block with both in it has changed.
-        tail, head = (i < i_end and n in was and was[n] == was.get(n + 1) for n in (i, i_end))
-        out |= {(a, b) for a, b in blocks if a <= j_end and b > j or tail and b == j or head and a == j_end + 1}
+    for op, i, i_end, j, j_end in difflib.SequenceMatcher(None, [t for _, t in old], [t for _, t in new], autojunk=False).get_opcodes():
+        if op == "insert":
+            out.update(span for span, _ in new[j:j_end])
+        elif op == "replace":
+            out |= _changed(old[i:i_end], new[j:j_end])
+    return out
+
+
+def _changed(old: list[Block], new: list[Block]) -> set[tuple[int, int]]:
+    """Which of the new blocks are more than a piece of an old one that was split."""
+    was, now = ([(line, span) for span, text in blocks for line in text] for blocks in (old, new))
+    came: dict[int, int] = {}  # place among the new lines → among the old ones
+    for i, j, size in difflib.SequenceMatcher(None, [l for l, _ in was], [l for l, _ in now], autojunk=False).get_matching_blocks():
+        came.update(zip(range(j, j + size), range(i, i + size)))
+    kept = {*came.values()}
+
+    def lost(n: int, of: tuple[int, int]) -> bool:
+        return 0 <= n < len(was) and was[n][1] == of and n not in kept
+
+    out = set()
+    for span, lines in itertools.groupby(range(len(now)), key=lambda n: now[n][1]):
+        places = [came.get(n, -1) for n in lines]
+        first, last = places[0], places[-1]
+        same = first >= 0 and places == [*range(first, last + 1)] and was[first][1] == was[last][1]
+        if not same or lost(first - 1, was[first][1]) or lost(last + 1, was[last][1]):
+            out.add(span)
     return out
 
 

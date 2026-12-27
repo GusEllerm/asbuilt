@@ -9,7 +9,7 @@ import pytest
 
 from asbuilt import checker as ck, drift_io, gitx, stamps as st, workspace, writer
 from asbuilt.hooks import pre_commit
-from _helpers import STAMPS, V, _ack, _commit, _git, _note, _state, _sub, _verify
+from _helpers import STAMPS, V, _ack, _commit, _git, _hook, _note, _real, _state, _sub, _verify
 
 STORE = '''class Store:
     size = 1
@@ -420,6 +420,33 @@ def test_the_line_about_a_sibling_is_not_asked_about(asks, capsys):
     assert _stops(asks, capsys) == {"M.md": [3]}
 
 
+def test_a_method_that_arrives_says_nothing_about_the_others(asks, capsys):
+    """They are one target for drift."""
+    _note(asks, "`Store.load()` gives 1.\n\nThere is no export until `Store.export()`.\n\nThe end.")
+    _commit(asks)
+    _sub(asks, STORE_PY, "    def save", "    def export(self):\n        return 3\n\n    def save")
+    _sub(asks, f"{V}/N.md", "The end", "This")
+    assert _stops(asks, capsys) == {"N.md": [5]}
+    assert _stops(asks, capsys) == {}
+
+
+def test_a_name_and_a_longer_one_that_ends_like_it(asks, capsys):
+    """In files where drift knows no names, all of them are one target."""
+    (asks / "package.json").write_text('{"name": "a", "author": {"name": "b"}}\n')
+    (asks / "src/store.tsx").write_text("export function save() { return <b>1</b> }\n\nexport class Shop {\n  save() { return 2 }\n}\n")
+    _note(asks, "`package.json#name` is a.\n\n`package.json#author.name` is b.\n\n`src/store.tsx#save` gives 1.\n\n`Shop.save()` gives 2.\n\nThe end.")
+    _commit(asks)
+    _sub(asks, "package.json", '"a"', '"c"')
+    _sub(asks, "src/store.tsx", "<b>1</b>", "<b>3</b>")
+    _sub(asks, f"{V}/N.md", "The end", "This")
+    assert _stops(asks, capsys) == {"N.md": [3, 7]}
+    assert _stops(asks, capsys) == {}
+    _sub(asks, "package.json", '"b"', '"d"')
+    _sub(asks, "src/store.tsx", "return 2", "return 4")
+    _sub(asks, f"{V}/N.md", "This", "The end")
+    assert _stops(asks, capsys) == {"N.md": [5, 9]}
+
+
 @pytest.mark.parametrize("b, how", [("return y  # as it is", "a comment"), ("return y", "a member that the note doesn't name")])
 def test_a_line_whose_code_did_not_change_is_not_asked_about(asks, b, how, capsys):
     """Another finding about the same note needs somebody, and this one doesn't."""
@@ -472,6 +499,11 @@ def _found(note, bindings, mentions, target, qualname, kind="body"):
     (["config", "config.theme.color"], ["siteConfig", "siteConfig.theme.color"], "config", [1]),  # its other name
     (["config", "config.theme.color"], ["siteConfig", "siteConfig.theme.color"], "config.theme.color", [2]),
     (["Header.title"], ["Page"], "Header.title", [1]),  # none that says so: then all of them
+    # What has more of a name is about that one. `save()` alone can be either.
+    (["save", "Store.save"], ["save()", "Store.save()", "pkg.store.Store.save"], "save", [1]),
+    (["save", "Store.save"], ["save()", "Store.save()", "pkg.store.Store.save"], "Store.save", [1, 2, 3]),
+    (["save", "Store.save"], ["Store.save()", "store.save()"], "save", [2]),  # of a module,
+    (["save", "Store.save"], ["Store.save()", "store.save()"], "Store.save", [1, 2]),  # or as an instance is called
     ([], ["Store"], "Store", [1]),
 ])
 def test_the_lines_of_one_name_among_those_of_a_target(bound, said, qualname, lines):
@@ -502,13 +534,34 @@ def test_keys_with_the_same_last_part_are_told_apart():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("kind, qualname", [("anchor-missing", "Store.save"), (ck.MOVED_FROM_NAMED, "Store.save"), (ck.ARRIVED, "Store.save"),
+@pytest.mark.parametrize("qualname, lines", [("name", [1]), ("author.name", [2]), ("json", [3])])
+def test_a_key_is_not_the_one_below_another_nor_the_end_of_a_path(qualname, lines):
+    said = ["package.json#name", "package.json#author.name", "package.json#json", "package.json"]
+    note = "\n".join(f"`{raw}`" for raw in said)
+    assert _found(note, ["name", "author.name", "json"], [[raw, n] for n, raw in enumerate(said, 1)], "package.json", qualname) == lines
+
+
+@pytest.mark.unit
+def test_only_what_is_between_single_backticks_is_a_mention():
+    note = "`foo()` is here.\n``foo()`` isn't.\n```foo()``` neither."
+    assert _found(note, ["foo"], [["foo()", 1]], "src/a.py#foo", "foo") == [1]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("kind, qualname", [("anchor-missing", "Store.save"), (ck.MOVED_FROM_NAMED, "Store.save"),
                                             ("file", "Store.save"), ("file", "")])
 def test_a_finding_about_the_whole_target_has_all_its_lines(kind, qualname):
     note = "---\nsummary: of `Store.save`\n---\n`Store.load`\n\n`Store.save`\n"
     raws = [["Store.load", 4], ["Store.save", 6]]
     assert _found(note, ["Store.load", "Store.save"], raws, "src/x.py#Store", qualname, kind) == [4, 6]
     assert _found(note, ["Store.load", "Store.save"], raws, "src/x.py#Store", "Store.save") == [6]
+
+
+@pytest.mark.unit
+def test_what_arrives_is_about_the_line_that_waited_for_it():
+    note = "---\nsummary: none until `Store.export()`\n---\n`Store.load()` gives 1.\n\nNo export until `Store.export()`."
+    stamp = st.Stamp("N.md", "", {"src/x.py#Store": st.Binding("", "", ["Store.load"])}, {"src/x.py#Store": [["Store.load()", 4]]}, [], "", "", "")
+    assert ck.finding_lines(note, stamp, ck.Finding("src/x.py#Store", "src/x.py", "Store.export", ck.ARRIVED, None, None, [2, 6], None)) == [6]
 
 
 # --- beside what the gate does anyway
@@ -557,6 +610,60 @@ def test_a_check_that_could_not_run_stops_it_before_anything_is_stamped(asks, mo
         capsys.readouterr()
         assert pre_commit.main() == 1 and "could not run (drift check: bad JSON)" in capsys.readouterr().out and not _marker(asks).exists()
     _commit(asks)
+
+
+def test_a_check_of_what_a_note_waited_on_that_could_not_run_stops_it_in_any_project(asks, monkeypatch, capsys):
+    _settings(asks, untouched="pass")
+    _commit(asks)
+    _sub(asks, A, "return x", "return x + 1")
+    _git(asks, "commit", "-qam", "past the gate")
+    _sub(asks, f"{V}/N.md", "The end", "This")
+    _git(asks, "add", "-A")
+    fail, ask = [drift_io.DriftError("drift check: bad JSON")], drift_io.check_json
+
+    def once(*a, **kw):
+        if fail:
+            raise fail.pop()
+        return ask(*a, **kw)
+    monkeypatch.setattr(drift_io, "check_json", once)
+    capsys.readouterr()
+    assert pre_commit.main() == 1 and "could not run (drift check: bad JSON)" in capsys.readouterr().out
+    assert pre_commit.main() == 0 and "N.md was waiting on src/pkg/a.py#foo" in capsys.readouterr().out
+
+
+def test_a_commit_that_is_amended(asks):
+    """What it is on top of is the commit that it replaces."""
+    _hook(asks)
+    _sub(asks, A, "return x", "return x + 1")
+    _sub(asks, f"{V}/N.md", "gives back what it gets", "adds one")
+    rc, out = _real(asks, "-a")
+    assert rc == 1 and _lines(out) == {"N.md": [5, 8]}
+    assert _real(asks, "-a")[0] == 0 and not _marker(asks).exists()
+    _sub(asks, A, "return x + 1", "return x + 2")
+    _sub(asks, f"{V}/N.md", "takes one argument", "takes a number")
+    rc, out = _real(asks, "-a", "--amend")
+    assert rc == 1 and _lines(out) == {"N.md": [3, 8]} and _marker(asks).exists()
+    rc, out = _real(asks, "-a", "--amend")
+    assert rc == 0 and not _marker(asks).exists(), out
+    assert gitx.run(asks, "rev-list", "--count", "HEAD").strip() == "3" and gitx.changed_files(asks) == [] and _verify() == 0
+
+
+def test_a_commit_of_only_some_paths(asks):
+    """Git has an index of its own for it, which it names in `GIT_INDEX_FILE`."""
+    _hook(asks)
+    _sub(asks, A, "return x", "return x + 1")
+    _sub(asks, f"{V}/N.md", "gives back what it gets", "adds one")
+    _sub(asks, STORE_PY, "return 1", "return 3")
+    _sub(asks, f"{V}/M.md", "keeps it", "is kept")
+    _git(asks, "add", "-A")
+    rc, out = _real(asks, A, f"{V}/N.md")
+    assert rc == 1 and _lines(out) == {"N.md": [5, 8]} and _marker(asks).exists()
+    rc, out = _real(asks, A, f"{V}/N.md")
+    assert rc == 0 and not _marker(asks).exists(), out
+    assert _state(asks, "N.md").state == ck.FRESH
+    rc, out = _real(asks)
+    assert rc == 1 and _lines(out) == {"M.md": [3]}
+    assert _real(asks)[0] == 0 and _verify() == 0
 
 
 def test_each_worktree_is_told_for_itself(asks, tmp_path, monkeypatch, capsys):

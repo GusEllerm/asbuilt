@@ -182,6 +182,14 @@ def test_a_settings_file_that_cannot_be_read_stops_every_command(repo, text, mes
         assert message in said and "config.json" in said and status() == before, command
 
 
+def test_init_keeps_the_settings_that_it_has_no_flag_for(repo):
+    p = repo / ".asbuilt/config.json"
+    mine = {"vault": V, "untouched": "ask", "action_versions": "pass", "snapshot_globs": ["Reviews/*"]}
+    p.write_text(json.dumps(mine))
+    assert cli.main(["init"]) == 0 and json.loads(p.read_text()) == mine
+    assert cli.main(["init", "--vault", V, "--gate", "branch"]) == 0 and json.loads(p.read_text()) == {**mine, "gate": "branch"}
+
+
 def test_init_puts_right_what_its_flags_replace_and_refuses_the_rest(repo, capsys):
     p = repo / ".asbuilt/config.json"
     settings = lambda: json.loads(p.read_text())
