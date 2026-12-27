@@ -36,9 +36,9 @@ def test_a_pattern_finds_a_name_in_either_unicode_form(note, glob):
 @pytest.mark.unit
 def test_what_holds_when_nothing_is_said(tmp_path):
     assert config.load(tmp_path) == config.read({}) == Config()
-    assert Config() == Config(vault=None, snapshot_globs=(), gate="commit", action_versions="ask", code_roots=(), ignore_paths=(),
+    assert Config() == Config(vault=None, snapshot_globs=(), gate="commit", action_versions="ask", untouched="pass", code_roots=(), ignore_paths=(),
                               path_anchors=600, memory=MemoryConfig(home_max_words=2000))
-    keys = {"vault", "snapshot_globs", "gate", "action_versions", "code_roots", "ignore_paths", "path_anchors", "memory", "file_anchors"}
+    keys = {"vault", "snapshot_globs", "gate", "action_versions", "untouched", "code_roots", "ignore_paths", "path_anchors", "memory", "file_anchors"}
     assert config.read(dict.fromkeys(keys)) == Config()  # null, as JSON tools write an unset key
     assert config.read({"of a later version": 1, "memory": {"this too": 1}}) == Config()
 
@@ -46,9 +46,9 @@ def test_what_holds_when_nothing_is_said(tmp_path):
 @pytest.mark.unit
 def test_every_setting_is_read():
     memory = {"home": "Home.md", "decision_log": "Log/Decisions.md", "sessions_dir": "Log", "templates_dir": "T", "home_max_words": 0}
-    raw = {"vault": "docs/vault", "snapshot_globs": ["Reviews/*"], "gate": "branch", "action_versions": "pass", "code_roots": ["src"],
+    raw = {"vault": "docs/vault", "snapshot_globs": ["Reviews/*"], "gate": "branch", "action_versions": "pass", "untouched": "ask", "code_roots": ["src"],
            "ignore_paths": ["content/**"], "path_anchors": "default-export", "memory": memory}
-    assert config.read(json.loads(json.dumps(raw))) == Config("docs/vault", ("Reviews/*",), "branch", "pass", ("src",), ("content/**",),
+    assert config.read(json.loads(json.dumps(raw))) == Config("docs/vault", ("Reviews/*",), "branch", "pass", "ask", ("src",), ("content/**",),
                                                               "default-export", MemoryConfig(**memory))
 
 
@@ -84,6 +84,9 @@ def test_the_setting_that_0_6_dropped_is_refused_whatever_it_says(value, instead
     ({"gate": "Branch"}, '"gate" in config.json is "commit" or "branch", not \'Branch\''),
     ({"gate": ["branch"]}, '"gate" in config.json is "commit" or "branch"'),
     ({"action_versions": True}, '"action_versions" in config.json is "ask" or "pass", not True'),
+    ({"untouched": "Ask"}, '"untouched" in config.json is "pass" or "ask", not \'Ask\''),
+    ({"untouched": True}, '"untouched" in config.json is "pass" or "ask", not True'),
+    ({"untouched": ["ask"]}, '"untouched" in config.json is "pass" or "ask"'),
     ({"path_anchors": "default"}, '"path_anchors" in config.json is "file", "default-export" or a number of lines, not \'default\''),
     ({"path_anchors": True}, '"path_anchors" in config.json is'),  # Python takes it for 1
     ({"path_anchors": -1}, '"path_anchors" in config.json is'),
@@ -177,6 +180,14 @@ def test_a_settings_file_that_cannot_be_read_stops_every_command(repo, text, mes
         assert cli.main(command) == 2, command
         said = capsys.readouterr().err
         assert message in said and "config.json" in said and status() == before, command
+
+
+def test_init_keeps_the_settings_that_it_has_no_flag_for(repo):
+    p = repo / ".asbuilt/config.json"
+    mine = {"vault": V, "untouched": "ask", "action_versions": "pass", "snapshot_globs": ["Reviews/*"]}
+    p.write_text(json.dumps(mine))
+    assert cli.main(["init"]) == 0 and json.loads(p.read_text()) == mine
+    assert cli.main(["init", "--vault", V, "--gate", "branch"]) == 0 and json.loads(p.read_text()) == {**mine, "gate": "branch"}
 
 
 def test_init_puts_right_what_its_flags_replace_and_refuses_the_rest(repo, capsys):

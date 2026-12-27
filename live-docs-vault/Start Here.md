@@ -4,7 +4,7 @@ status: active
 authority: describes
 summary: "Entry point to this vault: what the project is, where it stands, and what to read first."
 created: 2026-09-21
-updated: 2026-12-25
+updated: 2026-12-26
 reviewed: 2026-12-23
 tags: [live-docs, index]
 ---
@@ -19,7 +19,7 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 
 ## Current status
 
-*As of 2026-12-25.*
+*As of 2026-12-26.*
 
 - **Steps 1–4 of the [[Roadmap]] are built, and released as asbuilt 0.5.0** (2026-12-23, D27). livedocs 0.2.3, the last version under that name, went out the same morning (D26).
 - **What 0.5.0 brought:** the stamps file stays small, hashes survive Python 3.15, the name asbuilt (0.6.0 no longer reads the old one), config files bind by key, ambiguous names ask, code that arrives late binds, `asbuilt ack`, `"gate": "branch"`, `asbuilt brief`, claims that expire (*until* and a name), `asbuilt stamp --all`, a new README and guide. How each was built: [[Decision Log#Where the proposals stand (agent summary, 2026-10-23)]].
@@ -35,6 +35,10 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
   - **A syntax error** in a file no longer costs a note what it was bound to there. See [[2026-12-25 A file that does not parse]].
   - **The guide says how to audit a note,** and `brief` gives the number of acks without advice (D63). 36 notes that were gated and up to date had about five real faults each ([[Note Audits 2026-12]]): an ack answers for one change, not for the note. See [[2026-12-25 0.7.0, Stage 3]].
   - **Not in it:** the audit packet (P52, cut), the age of single claims (P50) and single keys of YAML (P51a), both deferred (D54, D61).
+- **0.8.0 is being built, in two stages** (2026-12-26, D67). It is about the moment when a note is written. Stage 1 is in a pull request and has its first review; the architect looks at the fixes before the merge (D68). The version stays 0.7.0. See [[2026-12-26 0.8.0, Stage 1]].
+  - **Check what you wrote** (P54): `AGENTS.md` asks agents to check each new statement in the notes against the code before they commit.
+  - **Check what you left** (P55): with `"untouched": "ask"`, a commit that edits a note and changes code stops once, for the lines that the edit left and that name that code. Off by default.
+  - **Stage 2** is the guide, the README, the results of the architect's trail runs 7 to 9, and the release.
 - **Open for the user:** [[Decision Log#Open for the user (2026-12-25)]].
 - **Known stale notes in adopters:** ten in Baesian, which `verify` names. Its CI doesn't run `verify`.
 - **Note for agents:** develop in a worktree or on a branch here; the user's global tool is the PyPI release (D20), so neither reaches other projects' gates. While you work: `uv run pytest -m unit` (seconds), `uv run ruff check src tests eval`, `uv run mypy src`; before you hand over, `uv run pytest -n auto`.
@@ -88,6 +92,7 @@ This vault is also the long-term memory of the asbuilt project itself. Agents wo
 - **The upgrade pushed, and the first stage of 0.7.0 built, reviewed and merged (2026-12-25, D55 to D58).** See [[2026-12-25 0.7.0, Stage 1]].
 - **Files that don't parse, the plan for 0.7.0 cut to three stages, and 0.7.0 released (2026-12-25, D59 to D64).** See [[2026-12-25 A file that does not parse]], [[2026-12-25 0.7.0, Stage 2]] and [[2026-12-25 0.7.0, Stage 3]].
 - **The user's machine moved to 0.7.0, and nine adopters have the brief at the start of a session (2026-12-25, D65 and D66).** See [[2026-12-25 Adopters on 0.7.0]].
+- **0.8.0 begun: the first of its two stages is built and has its first review (2026-12-26, D67 and D68).** See [[2026-12-26 0.8.0, Stage 1]].
 
 ## Reading order for a fresh agent
 
@@ -129,6 +134,7 @@ Quick triage without opening every note: `grep -rh --include='*.md' '^summary:' 
   - [[Obsidian Platform Constraints]]: what Obsidian can and can't do here.
 - **Decisions:** [[Decision Log]]
 - **Sessions** (newest first):
+  - [[2026-12-26 0.8.0, Stage 1]]
   - [[2026-12-25 Adopters on 0.7.0]]
   - [[2026-12-25 0.7.0, Stage 3]]
   - [[2026-12-25 0.7.0, Stage 2]]

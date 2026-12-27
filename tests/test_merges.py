@@ -3,7 +3,6 @@ change must stay a change, and what either branch bound must stay bound."""
 
 import json
 import subprocess
-import sys
 import tempfile
 
 import pytest
@@ -12,7 +11,7 @@ from asbuilt import checker as ck, cli, config, drift_io, gitx, stamp as stp, st
 from asbuilt.hooks import pre_commit
 from asbuilt.moves import CodeView
 from asbuilt.workspace import RecordStore
-from _helpers import STAMPS, V, _ack, _commit, _git, _state, _sub, _verify
+from _helpers import STAMPS, V, _ack, _commit, _git, _hook, _real, _state, _sub, _verify
 
 
 def _note(r, name, text):
@@ -162,15 +161,8 @@ def test_unparsed_files_are_compared_without_the_lock(files):
 
 @pytest.fixture
 def hooked(repo):
-    hook = repo / ".git/hooks/pre-commit"
-    hook.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m asbuilt.cli hook pre-commit\n')
-    hook.chmod(0o755)
+    _hook(repo)
     return repo
-
-
-def _real(r, *a):
-    p = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x", *a], cwd=r, capture_output=True, text=True)
-    return p.returncode, p.stdout + p.stderr
 
 
 def test_committing_one_path_keeps_the_stamp(hooked):

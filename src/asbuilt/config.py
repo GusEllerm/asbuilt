@@ -85,6 +85,7 @@ class Config:
     snapshot_globs: tuple[str, ...] = ()  # notes that are dated records (see `is_snapshot`)
     gate: str = "commit"  # or "branch": commits on a side branch are asked about once, before the merge
     action_versions: str = "ask"  # or "pass": a GitHub workflow may use other versions of the same actions without a question
+    untouched: str = "pass"  # or "ask": a commit that edits a note stops once for the lines that the edit left and that name code it changes
     code_roots: tuple[str, ...] = ()  # none: found
     ignore_paths: tuple[str, ...] = ()  # out of scope (see `ignored`)
     # Which modules a path in a note binds whole: "file" (each one), "default-export" (none: only the default export binds), or
@@ -137,6 +138,7 @@ def read(raw: dict[str, Any]) -> Config:
         snapshot_globs=_strings(raw, "snapshot_globs"),
         gate=_one_of(raw, "gate", "commit", "branch"),
         action_versions=_one_of(raw, "action_versions", "ask", "pass"),
+        untouched=_one_of(raw, "untouched", "pass", "ask"),
         code_roots=_folders(raw, "code_roots"),
         ignore_paths=_strings(raw, "ignore_paths"),
         path_anchors=_get(raw, "path_anchors", PATH_ANCHOR_MAX_LINES, lambda v: v in ("file", "default-export") or _count(v),

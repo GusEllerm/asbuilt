@@ -6,6 +6,7 @@ import pytest
 
 from asbuilt import vault as vt
 from asbuilt.config import MemoryConfig
+from asbuilt.mentions import mentions
 
 pytestmark = pytest.mark.unit
 
@@ -404,3 +405,149 @@ def test_a_long_line_takes_no_time(text):
     start = time.perf_counter()
     vt.open_prs(text)
     assert time.perf_counter() - start < 2  # a few hundredths; it was seconds when each was looked for again from the start
+
+
+# --- blocks, and which of them an edit touched
+
+BLOCKS = """---
+summary: x
+---
+# Title
+Straight below,
+on two lines.
+
+- one
+  goes on
+- two
+  1. below it
+
+| a | b |
+|---|---|
+| c | d |
+```py
+x = 1
+
+- not an item
+```
+Straight below that.
+
+> [!note] Quoted
+> on two lines
+>
+> - an item
+>   goes on
+
+~~~
+```
+# no heading
+~~~
+"""
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r"])
+def test_the_blocks_of_a_note_and_their_lines(end):
+    assert vt.block_spans(BLOCKS.replace("\n", end)) == [
+        (4, 4), (5, 6), (8, 9), (10, 10), (11, 11), (13, 13), (14, 14), (15, 15), (16, 20), (21, 21), (23, 24), (26, 27), (29, 32)]
+
+
+@pytest.mark.parametrize("text, spans", [
+    ("", []), ("\n \n", []), ("---\na: b\n---\n", []), ("a", [(1, 1)]), ("a\n```\nnever closed\n\nb", [(1, 1), (2, 5)]),
+    ("- ```py\n  x = 1\n  ```\n  after it\n- b", [(1, 3), (4, 4), (5, 5)]),
+    ("a\x0cb\n\nc", [(1, 2), (4, 4)]),  # a form feed ends a line for `mentions`, so it does here
+])
+def test_the_blocks_of_an_odd_note(text, spans):
+    assert vt.block_spans(text) == spans
+
+
+@pytest.mark.parametrize("text", [BLOCKS, "a\x0cb `x_y`\n\n`x_y`", "\u2028a\n\n`x_y`\x85`x_y`"])
+def test_every_mention_is_in_a_block(text):
+    spans = vt.block_spans(text)
+    assert all(any(a <= m.line <= b for a, b in spans) for m in mentions(text))
+
+
+def _touched(old, new):
+    """The blocks that an edit touched, by their text, with a space for each line's end."""
+    lines = new.splitlines()
+    return [" ".join(lines[a - 1:b]) for a, b in sorted(vt.touched_blocks(old, new))]
+
+
+@pytest.mark.parametrize("old, new, touched", [
+    ("a\n\nb\n", "a\n\nb\n", []),
+    ("a\n\nb\n", "a\n\nB\n", ["B"]),
+    ("a\nb\nc\n\nd\n", "a\nB\nc\n\nd\n", ["a B c"]),  # a block is one thing: whoever changes a line of it has read it
+    ("a\n\nb\n", "new\n\na\n\nb\n", ["new"]),  # the others only moved
+    ("a\n\nb\n", "a\n\nnew\n\nb\n", ["new"]),
+    ("- a\n- b\n", "- a\n- new\n- b\n", ["- new"]),
+    ("a\n\nb\n", "a\nmore\n\nb\n", ["a more"]),
+    ("a\nb\n", "a\n\nb\n", []), ("a\nb\n", "a\n\nnew\n\nb\n", ["new"]),  # one that is two now says what it did
+    ("# A\n\na\n", "# B\n\na\n", ["# B"]),
+    ("| a | b |\n|---|---|\n| c | d |\n| e | f |\n", "| a | b |\n|---|---|\n| c | D |\n| e | f |\n", ["| c | D |"]),
+    ("a\n\n```\nx\n\ny\n```\n\nb\n", "a\n\n```\nx\n\nY\n```\n\nb\n", ["``` x  Y ```"]),
+    ("a\n\n~~~\nx\n~~~\nb\n", "a\n\n~~~\nx\n~~~\nB\n", ["B"]),
+    ("a\n\n~~~\nx\n~~~\nb\n", "a\n\n~~~\nx\nmore\n~~~\nb\n", ["~~~ x more ~~~"]),
+])
+def test_an_edit_touches_the_blocks_that_it_changes(old, new, touched):
+    assert _touched(old, new) == touched
+    assert _touched(old.replace("\n", "\r\n"), new) == _touched(old, new.replace("\n", "\r\n")) == touched  # line ends say nothing
+
+
+@pytest.mark.parametrize("old, new", [("a\n\nb  \n", "a \n\nb\n"), ("a\n\nb", "a\n  \nb\n\n"), ("---\nupdated: 1\n---\na\n", "---\nupdated: 2\nmore: x\n---\na\n"),
+                                      ("a\n", "---\nnew: x\n---\na\n"), ("---\nnew: x\n---\na\n", "a\n")])
+def test_spaces_at_the_end_of_a_line_and_the_frontmatter_touch_nothing(old, new):
+    """`stamps.note_hash` leaves the same out."""
+    assert _touched(old, new) == []
+
+
+@pytest.mark.parametrize("old, new, touched", [
+    ("a\nb\nc\n\nd\n", "a\nc\n\nd\n", ["a c"]),  # from inside a block,
+    ("x\n\na\nb\nc\n\nd\n", "x\n\nb\nc\n\nd\n", ["b c"]),  # its beginning
+    ("x\n\na\nb\nc\n\nd\n", "x\n\na\nb\n\nd\n", ["a b"]),  # and its end
+    ("a\nb\n\nc\n", "a\n", ["a"]),  # with all that followed
+    ("a\n\nb\nc\n", "c\n", ["c"]),
+    ("a\n\nb\n", "a\nb\n", ["a b"]),  # two that are one now
+    ("a\n\nb\n\nc\n", "a\n\nc\n", []),  # a whole one: what was next to it says what it did
+    ("- a\n- b\n- c\n", "- a\n- c\n", []),
+    ("| a |\n|---|\n| b |\n| c |\n", "| a |\n|---|\n| c |\n", []),
+    ("a\n- b\n- c\nd\n", "a\n- c\nd\n", []),
+    ("# H\na\n\nb\n", "# H\n\nb\n", []),
+    ("a\n```\nx\n```\nb\n", "a\nb\n", ["a b"]),
+    ("- a\n  goes on\n- b\n- c\n", "- a\n- B\n- c\n", ["- a", "- B"]),  # its end went and the next one changed: one step for difflib
+    ("- a\n- b\n- c\n  goes on\n", "- a\n- B\n  goes on\n", ["- B   goes on"]),
+    ("- a\n- b\nc\nd\n", "- a\n\nnew\n\nd\n", ["new", "d"]),
+    ("# H\n\na\nb\n\na\nc\n", "# H\n\na\nc\n", []),  # one that began like the next
+    ("a\n\nb\n\n```\nx\n```\n\n```\ny\n```\n", "a\n\nb\n\n```\ny\n```\n", []),
+    ("x\n\na\nb\n\ny\n", "a\n\nb\n", []),  # one was split, and those around it went
+    ("a\n\nb\n\nc\n", "a\nb\n\nc\n", ["a b"]),  # only an empty line went, and two are one now
+    ("```\na\n\nb\n```\n", "```\na\nb\n```\n", ["``` a b ```"]), ("```\na\n```\n\n```\nb\n```\n", "```\na\n```\n```\nb\n```\n", ["``` a ``` ``` b ```"]),
+])
+def test_what_went_touches_only_the_block_that_it_was_of(old, new, touched):
+    assert _touched(old, new) == touched
+
+
+def test_a_long_note_is_compared_line_by_line():
+    """In 200 lines or more, difflib passes over those that are there often (`autojunk`), and here all of them would count as new."""
+    rows = ["| `flush()` | yes |"] * 300
+    assert _touched("\n".join(["| a | b |", *rows, "| c | d |"]), "\n".join(["| A | b |", *rows, "| c | D |"])) == ["| A | b |", "| c | D |"]
+    assert _touched("One.\n\n" + "so on\n" * 300, "so on\n" * 150 + "\n" + "so on\n" * 150) == []
+
+
+@pytest.mark.parametrize("was, now, touched", [
+    ("### Notes\n\n---\n\nNone.", "### Lifecycle\n\n---\n\nNone.", ["### Lifecycle"]),
+    ("---\n\nNone.", "***\n\nNone.", ["***"]),
+    ("### Notes\n\nNone.", "None.", []),
+])
+def test_what_stands_in_a_note_more_than_once_hides_nothing_between(was, now, touched):
+    """The same lines come again below the paragraphs, and a match with those would leave out all that is between."""
+    between = "\n\n".join(f"Paragraph {n} is about `f{n}()`." for n in range(50))
+    old = f"# N\n\n{was}\n\n{between}\n\n{was}\n"
+    assert _touched(old, f"# N\n\n{now}\n\n{between}\n\n{was}\n") == touched
+    assert _touched(old, f"# N\n\n{was}\n\n{between}\n\n{now}\n") == touched
+
+
+def test_a_long_note_that_is_mostly_new_takes_no_time():
+    """By the processor's time, so that a busy machine is no reason to fail. With its empty lines compared, it took 19 seconds."""
+    old = "\n\n".join(f"Paragraph {n} as it was." for n in range(800))
+    new = "\n\n".join(f"Paragraph {n} as it {'was' if n == 7 else 'is'}." for n in range(800))
+    start = time.process_time()
+    assert len(vt.touched_blocks(old, new)) == 799
+    assert time.process_time() - start < 3

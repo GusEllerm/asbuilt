@@ -508,6 +508,31 @@ def test_only_what_is_between_the_lines_is_replaced(tmp_path, end, below):
         assert _agents(tmp_path, was)[0] == (above + NOW.lstrip("\n") + below).replace("\n", end)
 
 
+RULE = """When your change edits code and notes, check what you wrote before you commit: read `git diff --staged -- '{}'`
+and check each new statement against the code as it is now. Correct what is wrong, then commit.
+
+"""
+
+
+@pytest.mark.unit
+def test_the_block_asks_whoever_writes_to_check_it():
+    assert install.AGENTS_BLOCK.count("{vault}") == 2 and "{" not in install.AGENTS_BLOCK.replace("{vault}", "")
+    text = install.AGENTS_BLOCK.format(vault="Project notes/v")  # quoted, or git would take a folder with a space in it for two paths
+    assert f"which claims are checked.\n\n{RULE.format('Project notes/v')}In notes, name the code" in text
+
+
+@pytest.mark.unit
+@CRLF
+@pytest.mark.parametrize("words", [BLOCK_0_5_1, NOW.split(START)[1].split(END)[0].replace(RULE.format("docs/vault"), "")], ids=["0.6", "0.7.0"])
+def test_a_block_of_an_earlier_version_gets_the_rule(tmp_path, end, words):
+    """0.6 put its two lines around the words of 0.5.1."""
+    was = "# Rules\n\n" + START + words + END + "\nMine.\n"
+    assert "git diff --staged" not in was
+    text, log = _agents(tmp_path, was.replace("\n", end))
+    assert text == ("# Rules\n" + NOW + "\nMine.\n").replace("\n", end) and log == ["update AGENTS.md"]
+    assert _agents(tmp_path, text) == (text, [])
+
+
 @pytest.mark.unit
 def test_lines_at_the_very_end_or_with_spaces_after_them_count(tmp_path):
     for was in (START + "x\n" + END.strip(), START.replace("\n", "  \n") + "x\n" + END.replace("\n", "\t\n")):

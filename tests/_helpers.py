@@ -3,6 +3,7 @@
 import contextlib
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -25,6 +26,19 @@ def _commit(r, *paths, blocked=False):
     assert pre_commit.main() == int(blocked)
     if not blocked:
         _git(r, "commit", "-qm", "x")
+
+
+def _hook(r):
+    """The gate as a hook of git's, for what `git commit` does before and after it."""
+    hook = r / ".git/hooks/pre-commit"
+    hook.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m asbuilt.cli hook pre-commit\n')
+    hook.chmod(0o755)
+
+
+def _real(r, *a):
+    """`git commit`, with whatever hook there is."""
+    p = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x", *a], cwd=r, capture_output=True, text=True)
+    return p.returncode, p.stdout + p.stderr
 
 
 def _sub(r, path, a, b):

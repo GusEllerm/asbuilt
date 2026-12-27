@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import bisect
 import datetime as dt
+import difflib
 import functools
+import itertools
 import math
 import posixpath
 import re
@@ -113,6 +115,82 @@ def _in_code(lines: Iterable[str]) -> Iterator[bool]:
         elif m and (m[2][0] == "~" or "`" not in m[3]):  # else it is code in a line of text
             fence, in_item, code = m[2], bool(m[1].strip()), True
         yield code
+
+
+# --- blocks, and which of them an edit touched
+
+_BLOCK = re.compile(r"\s*(?:[-*+]|\d+[.)])\s|\s*\||#{1,6}\s")  # an item, a row or a heading: it begins with a line of its own
+_QUOTE = re.compile(r"^ {0,3}(?:> ?)+(?:\[!\w+\])?")  # with the word that makes it a callout
+
+
+def _spans(lines: list[str]) -> Iterator[tuple[int, int, bool]]:
+    """Each paragraph, item, row, heading and code block: where it begins, where it ends (as in a slice), and whether it is code."""
+    start: int | None = None
+    was_code = False
+    for i, (l, code) in enumerate(zip(lines, _in_code(lines))):
+        blank = not code and not l.strip()
+        if start is not None and (blank or code != was_code or not code and (_BLOCK.match(l) or _HEADING.match(lines[i - 1]))):
+            yield start, i, was_code
+            start = None
+        if start is None and not blank:
+            start = i
+        was_code = code
+    if start is not None:
+        yield start, len(lines), was_code
+
+
+def _body(lines: list[str]) -> tuple[int, list[str]]:
+    """How many lines the frontmatter has, and those below it without the marks of a quote."""
+    end = frontmatter_end(lines)
+    return end, [_QUOTE.sub("", l) for l in lines[end:]]
+
+
+def block_spans(text: str) -> list[tuple[int, int]]:
+    """The blocks of a note by their first and last line, counted from 1. A code block is one too, its fences included: a name in there is a
+    mention like any other. Lines are counted as `mentions` and `checker` count them."""
+    end, body = _body(text.splitlines())
+    return [(end + a + 1, end + b) for a, b, _code in _spans(body)]
+
+
+Block = tuple[tuple[int, int], tuple[str, ...]]  # its first and last line, and its text without spaces at the end of a line
+
+
+def touched_blocks(old_text: str, new_text: str) -> set[tuple[int, int]]:
+    """The blocks of `new_text` that an edit of `old_text` made, changed, joined or put elsewhere. One that lost lines at its beginning or its
+    end has changed too. One whose neighbour came or went hasn't, nor one that lost spaces at the end of a line.
+
+    Whole blocks are compared first, and lines only between those that stayed, so that a line which is there twice (`---`, `None.`) is not
+    taken for the other one. Empty lines between blocks are left out: they are everywhere, and to look for the place of each takes long."""
+    old, new = ([((a, b), tuple(l.rstrip() for l in lines[a - 1:b])) for a, b in block_spans(text)]
+                for text, lines in ((t, t.splitlines()) for t in (old_text, new_text)))
+    out: set[tuple[int, int]] = set()
+    for op, i, i_end, j, j_end in difflib.SequenceMatcher(None, [t for _, t in old], [t for _, t in new], autojunk=False).get_opcodes():
+        if op == "insert":
+            out.update(span for span, _ in new[j:j_end])
+        elif op == "replace":
+            out |= _changed(old[i:i_end], new[j:j_end])
+    return out
+
+
+def _changed(old: list[Block], new: list[Block]) -> set[tuple[int, int]]:
+    """Which of the new blocks are more than a piece of an old one that was split."""
+    was, now = ([(line, span) for span, text in blocks for line in text] for blocks in (old, new))
+    came: dict[int, int] = {}  # place among the new lines → among the old ones
+    for i, j, size in difflib.SequenceMatcher(None, [l for l, _ in was], [l for l, _ in now], autojunk=False).get_matching_blocks():
+        came.update(zip(range(j, j + size), range(i, i + size)))
+    kept = {*came.values()}
+
+    def lost(n: int, of: tuple[int, int]) -> bool:
+        return 0 <= n < len(was) and was[n][1] == of and n not in kept
+
+    out = set()
+    for span, lines in itertools.groupby(range(len(now)), key=lambda n: now[n][1]):
+        places = [came.get(n, -1) for n in lines]
+        first, last = places[0], places[-1]
+        same = first >= 0 and places == [*range(first, last + 1)] and was[first][1] == was[last][1]
+        if not same or lost(first - 1, was[first][1]) or lost(last + 1, was[last][1]):
+            out.add(span)
+    return out
 
 
 # --- sections, and the entries in them
@@ -547,9 +625,7 @@ class OpenPR(NamedTuple):
     snippet: str
 
 
-_BLOCK = re.compile(r"\s*(?:[-*+]|\d+[.)])\s|\s*\||#{1,6}\s")  # an item, a row or a heading: it begins with a line of its own
 _TASK = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s")
-_QUOTE = re.compile(r"^ {0,3}(?:> ?)+(?:\[!\w+\])?")  # with the word that makes it a callout
 _NOT_SAID = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|~~.*?~~|\[\[[^\[\]]*\]\]", re.S)  # code, what is struck out, the names of notes
 _EMPHASIS = re.compile(r"\*|(?<!\w)_+|_+(?!\w)")
 _REF = re.compile(  # an address, `PR #51` or `PR owner/repo#51`; a number alone is no request, but what stands with it isn't about another
@@ -602,21 +678,10 @@ def open_prs(text: str) -> list[OpenPR]:
 
 def _blocks(text: str) -> Iterator[tuple[int, str]]:
     """Each paragraph, item, row and heading with its first line, without code blocks and the marks of a quote."""
-    lines = text.split("\n")
-    end = frontmatter_end(lines)
-    lines[end:] = [_QUOTE.sub("", l) for l in lines[end:]]
-    block: list[str] = []
-    first = 0
-    for i, (l, code) in enumerate(zip(lines[end:], _in_code(lines[end:])), end + 1):
-        ends = code or not l.strip()
-        if block and (ends or _BLOCK.match(l) or _HEADING.match(block[-1])):
-            yield first, "\n".join(block)
-            block = []
-        if not ends:
-            first = first if block else i
-            block.append(l)
-    if block:
-        yield first, "\n".join(block)
+    end, body = _body(text.split("\n"))
+    for a, b, code in _spans(body):
+        if not code:
+            yield end + a + 1, "\n".join(body[a:b])
 
 
 def _called_open(first: int, block: str, homes: dict[int, set[str]]) -> Iterator[OpenPR]:

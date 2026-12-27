@@ -421,7 +421,7 @@ def lock_path(vault: str | Path) -> Path:
 
 @functools.lru_cache(maxsize=32)
 def _git_dir(top: str) -> str:
-    return os.path.realpath(os.path.join(top, gitx.run(top, "rev-parse", "--git-dir").strip()))
+    return os.path.realpath(gitx.git_dir(top))
 
 
 @contextlib.contextmanager

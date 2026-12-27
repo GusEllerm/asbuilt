@@ -292,6 +292,9 @@ again (the commit stamps it), or if it is still right run `asbuilt ack <note> ..
 New and edited notes are stamped by the commit that contains them; nothing else to run. `asbuilt affected`
 lists the notes your uncommitted changes touch; `asbuilt coverage` shows which claims are checked.
 
+When your change edits code and notes, check what you wrote before you commit: read `git diff --staged -- '{vault}'`
+and check each new statement against the code as it is now. Correct what is wrong, then commit.
+
 In notes, name the code a sentence is about: `getProjects()`, `Box.area`, `<ProjectCard />`,
 `package.json#scripts.build`. Where several files define a name, write `path/to/file.py#name`. A path to a
 Python file binds nothing by itself, and a path to a JSON or TOML file only says that the file exists. A path to

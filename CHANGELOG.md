@@ -3,6 +3,18 @@
 What changed for people who use asbuilt. How to upgrade is in
 [the guide](https://github.com/GusEllerm/asbuilt/blob/main/docs/guide.md#upgrading).
 
+## Unreleased
+
+**What an edit wrote, and what it left**
+
+- **Check what you wrote.** The section that `init` writes to `AGENTS.md` now asks agents to read the staged diff of the notes before a commit
+  that changes code and notes, and to check each new statement against the code. Run `asbuilt init` to get it.
+- **Check what you left,** if you want it. An edit vouches for the whole note, and whoever made it may not have read the rest. With
+  `"untouched": "ask"` in `.asbuilt/config.json`, a commit that edits a note and changes code stops once and gives the lines that name that code
+  and that the edit left as they were. Committing again is the answer, also if nothing was wrong. It asks again only if there is more to look
+  at. New notes and dated records aren't asked about, and on a branch with `"gate": "branch"` the lines are listed without a stop. The
+  default is `"pass"`: nothing changes.
+
 ## 0.7.0
 
 **`brief <words or paths>` looks in all of a note, and says which section to read**

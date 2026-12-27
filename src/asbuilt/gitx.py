@@ -30,6 +30,12 @@ def paths(repo: str | Path, *args: str, timeout: float = 60) -> list[str]:
     return [x for x in p.stdout.decode("utf-8", "surrogateescape").split("\0") if x]
 
 
+def git_dir(repo: str | Path) -> Path:
+    """Git's own folder for this checkout: a linked worktree has another than the repository it is of. `--git-path` would give the one that
+    they share, for a file that git doesn't know."""
+    return Path(repo) / run(repo, "rev-parse", "--git-dir").rstrip("\n")
+
+
 def tracked(repo: str | Path, path: str) -> bool:
     """Whether git's index has this file, in the checkout or not. Without `:(literal)`, `docs/[v]` finds `docs/v` too, and `:v` nothing."""
     return bool(paths(repo, "ls-files", "--", f":(literal){path}"))
